@@ -1,6 +1,2 @@
-- A card's priority now shows as a bar meter in its title row, as on the desktop.
-- The Terminals sheet lists your earlier Command Terminal conversations, and a tap resumes one.
-
-With the next desktop update:
-- A task the idle timeout paused reads "Paused while idle".
-- The desktop's card Priority and Labels switches hide them on the phone too.
+- Push notifications now come back on their own when the desktop has lost this phone's registration (needs desktop 0.65.0 or later). Before, they stayed off until you restarted the app.
+- Starting a Command Terminal from the phone no longer sometimes replaces the app with an error screen.
