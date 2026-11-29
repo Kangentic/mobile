@@ -1155,8 +1155,10 @@ node scripts/fixExpoDrift.mjs
 
 Commit the result as its own `chore(deps)` commit on its own branch, open a pull request, and remove
 the worktree. Never fold it into a feature PR. A release PR is the one exception: `/release`'s
-preflight runs the online check itself, and on drift takes the fix as its own commit in the release
-PR (the maintainer's call on 2026-10-22).
+preflight runs the online check itself, as `scripts/checkExpoDrift.mjs` from a throwaway worktree
+with `WRITE_ISSUE` unset (so it reports a run that could not reach Expo as `degraded` rather than
+green, and writes no issue), and on drift takes the fix as its own commit in the release PR (the
+maintainer's call on 2026-10-22).
 
 **No auto-PR yet, and why.** A pull request opened with `GITHUB_TOKEN` triggers no `pull_request`
 workflows, and `Release counters (stores)` is required and runs only on `pull_request`, so a bot PR
