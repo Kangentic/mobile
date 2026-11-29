@@ -45,7 +45,7 @@ Then check the resolved release against the table below and **stop with an expla
 blocked.**
 
 **Every row is a claim about external state, so treat it as evidence with an age, not as fact.**
-The table was last revised **2026-11-18**, and each row carries its own date. This matters
+The table was last revised **2026-11-28**, and each row carries its own date. This matters
 because it has already been wrong three times in ways that cost real time: it asserted the Play
 API path was proven when nothing had ever exercised it, it listed data safety as unfilled after
 it had been submitted, and it still called both production paths blocked weeks after both apps
@@ -61,10 +61,10 @@ wastes a 20 minute build and can leave a dangling Play edit.
 | android + internal | **Works** | - |
 | android + closed (alpha) | **Not exercised** (2026-10-07) | Production access means the closed-test gate was passed, but this workflow has never submitted to `alpha`. The `plan` job requires `-f rollout=...` for it. Treat a first dispatch here the way the production row below treats its first one. |
 | android + open (beta) | **Not exercised** (2026-10-07) | Same as closed. |
-| android + production | **Works** (2026-10-07; full release proven 2026-10-19) | The app is live in production and production access is granted (maintainer, 2026-10-07). Dispatch `-f submit_track=production` with **no rollout**: a full `completed` release to every user, by maintainer decision (2026-10-15). **v1.0.0 (vc15) is the first release this workflow submitted to production itself**; it and v1.1.0 went out as staged rollouts under the old rule and were widened to 100% by hand (v1.1.0 was at 100% by 2026-10-15). **v1.2.0 (vc17) is the first full `completed` release it submitted** (2026-10-19, run 39182659113, `Submit (Google Play)` in 1m25s, tagged `android-vc17`). Three Console preconditions, all invisible to the Play API: the service account needs **Release to production** under Users and permissions (its July grant was testing tracks only); Publishing overview must hold **no unsent changes**, or the commit fails with "Changes cannot be sent for review automatically"; and **Managed publishing must be off** (it was, checked 2026-10-15), or a committed release waits for a manual Publish. Either commit failure: fix it, then re-run `submit-play` alone. **The listing screenshots upload themselves** (task #149; the upload was proven against Play on 2026-11-12, run 43296915425, through `store-listing.yml`'s job, and the job inside a release run first ran on v1.5.1, 2026-11-18, run 44440767389, where it read all three shelves in sync and uploaded nothing, so its write path inside a release is still unexercised). After `Submit (Google Play)` commits and tags, the `Listing images (Google Play)` job compares the listing with `store/screenshots/android/` and replaces any shelf that differs, in an edit of its own. It needs a fourth grant, **Manage store presence** (made 2026-11-12), which the release permissions do not include. It runs for a full production release only (never a testing track or a staged rollout, because the listing belongs to the app, not a track), and `-f listing_images=skip` turns it off. Never change listing images in the Console around a release: an unsent change there blocks the commit, and the next sync overwrites it anyway. Step 6 says how to read that job. |
+| android + production | **Works** (2026-10-07; full release proven 2026-10-19; last run v1.6.1, 2026-11-28, run 46201600990) | The app is live in production and production access is granted (maintainer, 2026-10-07). Dispatch `-f submit_track=production` with **no rollout**: a full `completed` release to every user, by maintainer decision (2026-10-15). **v1.0.0 (vc15) is the first release this workflow submitted to production itself**; it and v1.1.0 went out as staged rollouts under the old rule and were widened to 100% by hand (v1.1.0 was at 100% by 2026-10-15). **v1.2.0 (vc17) is the first full `completed` release it submitted** (2026-10-19, run 39182659113, `Submit (Google Play)` in 1m25s, tagged `android-vc17`). Three Console preconditions, all invisible to the Play API: the service account needs **Release to production** under Users and permissions (its July grant was testing tracks only); Publishing overview must hold **no unsent changes**, or the commit fails with "Changes cannot be sent for review automatically"; and **Managed publishing must be off** (it was, checked 2026-10-15), or a committed release waits for a manual Publish. Either commit failure: fix it, then re-run `submit-play` alone. **The listing screenshots upload themselves** (task #149; the upload was proven against Play on 2026-11-12, run 43296915425, through `store-listing.yml`'s job, and the job inside a release run first ran on v1.5.1, 2026-11-18, run 44440767389, where it read all three shelves in sync and uploaded nothing, as it did again on v1.6.1, 2026-11-28, so its write path inside a release is still unexercised). After `Submit (Google Play)` commits and tags, the `Listing images (Google Play)` job compares the listing with `store/screenshots/android/` and replaces any shelf that differs, in an edit of its own. It needs a fourth grant, **Manage store presence** (made 2026-11-12), which the release permissions do not include. It runs for a full production release only (never a testing track or a staged rollout, because the listing belongs to the app, not a track), and `-f listing_images=skip` turns it off. Never change listing images in the Console around a release: an unsent change there blocks the commit, and the next sync overwrites it anyway. Step 6 says how to read that job. |
 | ios + TestFlight internal | **Works** | Needs `ASC_API_KEY_BASE64` + `ASC_KEY_ID` + `ASC_ISSUER_ID`, or `APPLE_ID` + `APPLE_APP_SPECIFIC_PASSWORD`, as GitHub secrets. Check with `gh secret list` before promising it. |
 | ios + TestFlight external | **Unverified since 2026-07-28** | Then: needs a Beta App Review plus a beta description, feedback email, and test information. Not revisited since; check App Store Connect. |
-| ios + App Store | **Works end to end** (2026-10-19: v1.2.0 build 19 reached WAITING_FOR_REVIEW through both stages, run 39182661900) | The app is live on the App Store (maintainer, 2026-10-07). Dispatch `-f target=device -f submit=appstore`. Two stages, each behind its own approval of `app-store-connect`. **Stage 1**, at the end of `Submit (TestFlight)`, creates or updates the App Store version, attaches the build, fills What's New from `store/whatsnew/whatsnew-<locale>`, sets **release automatically after approval** and cancels any planned **7-day phased release**, then reports the review notes, contact details and screenshot counts. **Stage 2**, `Submit (App Review)`, re-applies those settings, refuses without review notes or screenshots, refuses while the listing screenshots are not the committed frames, and submits. Rejecting the second gate leaves a draft version, which can still be submitted by hand with Add for Review. **Needs the ASC API key on the App Manager role**; stage 1 answers a 403 with exactly that. Both active team keys were App Manager when checked (2026-10-15), so this should hold unless the key is replaced. A version created through the API **inherits** the previous version's screenshots and App Review Information (the notes carry the reviewer demo pairing code): 1.2.0 arrived with 7 screenshots, contact details and notes, and stage 1's carry-over (since 2026-10-18) found nothing to copy. The carry-over stays as a safety net; when it does copy, the report names the fields (`Changed: App Review Information carried over from version ...`). **The listing screenshots upload themselves** (task #149, 2026-11-12). A step after stage 1's prepare makes the version's screenshots be the seven frames in `store/screenshots/ios/iphone-6.9/` (1320x2868, in filename order) through the App Asset Library, and writes nothing when they already are. **Proven live on 2026-11-12** on version 1.5.0, which was removed from review for it: 7 frames uploaded, placed and read back in order (run 43299583161), and the version submitted again through stage 2 (run 43300066612). That ran the script from `store-listing.yml`'s job; the step inside stage 1 runs the same command, and **first ran in a release on v1.5.1** (2026-11-18, run 44440772099): it uploaded the one changed frame, placed it, removed the stale placement and read the seven back in order, and stage 2 then found the listing in sync by content hash and submitted. Still read its report (Step 5). Whether or not that step succeeds, stage 2 will not submit a listing that differs from the committed frames, which is what makes the inheritance above safe: a count of 7 used to pass with every one of them left over from an earlier release. `-f listing_images=skip` restores the hand upload and the count-only check (Media Manager, the 6.9-inch slot, the source every smaller iPhone size is derived from; Apple's minimum is **one**, 10 is the cap, and only the first 3 reach install sheets). `ITSAppUsesNonExemptEncryption` is `false` as a reasoned default, not a verified legal conclusion; see the comment in `app.config.ts`. |
+| ios + App Store | **Works end to end** (2026-10-19: v1.2.0 build 19 reached WAITING_FOR_REVIEW through both stages, run 39182661900; last run v1.6.1 build 27, 2026-11-28, run 46201604321, the first device build on the `xcode-27` label and the iOS 27 SDK) | The app is live on the App Store (maintainer, 2026-10-07). Dispatch `-f target=device -f submit=appstore`. Two stages, each behind its own approval of `app-store-connect`. **Stage 1**, at the end of `Submit (TestFlight)`, creates or updates the App Store version, attaches the build, fills What's New from `store/whatsnew/whatsnew-<locale>`, sets **release automatically after approval** and cancels any planned **7-day phased release**, then reports the review notes, contact details and screenshot counts. **Stage 2**, `Submit (App Review)`, re-applies those settings, refuses without review notes or screenshots, refuses while the listing screenshots are not the committed frames, and submits. Rejecting the second gate leaves a draft version, which can still be submitted by hand with Add for Review. **Needs the ASC API key on the App Manager role**; stage 1 answers a 403 with exactly that. Both active team keys were App Manager when checked (2026-10-15), so this should hold unless the key is replaced. A version created through the API **inherits** the previous version's screenshots and App Review Information (the notes carry the reviewer demo pairing code): 1.2.0 arrived with 7 screenshots, contact details and notes, and stage 1's carry-over (since 2026-10-18) found nothing to copy. The carry-over stays as a safety net; when it does copy, the report names the fields (`Changed: App Review Information carried over from version ...`). **The listing screenshots upload themselves** (task #149, 2026-11-12). A step after stage 1's prepare makes the version's screenshots be the seven frames in `store/screenshots/ios/iphone-6.9/` (1320x2868, in filename order) through the App Asset Library, and writes nothing when they already are. **Proven live on 2026-11-12** on version 1.5.0, which was removed from review for it: 7 frames uploaded, placed and read back in order (run 43299583161), and the version submitted again through stage 2 (run 43300066612). That ran the script from `store-listing.yml`'s job; the step inside stage 1 runs the same command, and **first ran in a release on v1.5.1** (2026-11-18, run 44440772099): it uploaded the one changed frame, placed it, removed the stale placement and read the seven back in order, and stage 2 then found the listing in sync by content hash and submitted. Still read its report (Step 5). Whether or not that step succeeds, stage 2 will not submit a listing that differs from the committed frames, which is what makes the inheritance above safe: a count of 7 used to pass with every one of them left over from an earlier release. `-f listing_images=skip` restores the hand upload and the count-only check (Media Manager, the 6.9-inch slot, the source every smaller iPhone size is derived from; Apple's minimum is **one**, 10 is the cap, and only the first 3 reach install sheets). `ITSAppUsesNonExemptEncryption` is `false` as a reasoned default, not a verified legal conclusion; see the comment in `app.config.ts`. |
 
 If the user insists on a blocked path after being told, say plainly that it cannot be done and stop.
 Do not attempt a workaround.
@@ -88,10 +88,13 @@ All of these, and stop on any failure:
   not check out `main`** (the main checkout holds it) **and do not create or switch a local
   branch.** The worktree's own branch is the board's session identity, and `/pull-request` Step
   1.5 forbids renaming it. If `HEAD` is behind, `git rebase origin/main` moves it forward.
+  **In the main checkout** (a session on `main` there, not a board worktree), stay on `main`:
+  Step 3 says how the bump reaches a PR from there.
 - `npm run check:install` passes. A board worktree starts with `node_modules` linked to the main
   checkout's, which can hold an older `@kangentic/protocol` than `package.json` asks for (v1.2.0
   found 0.20.0 against `^0.23.0`), and then typecheck fails in files the release never touched.
-  `npm install` fixes it; run it before `/pull-request`, not halfway through it.
+  The main checkout's own tree goes stale the same way (v1.6.1 found 0.27.0 against `^0.30.0`
+  there). `npm install` fixes it; run it before `/pull-request`, not halfway through it.
 - `main`'s own CI is green: `gh run list --workflow ci.yml --branch main --limit 1`.
 - **`main` is current with Expo's LIVE SDK version list.** Pull-request CI checks the mapping
   offline (`Native config (prebuild)` reads only the installed SDK's own list), and the daily
@@ -100,10 +103,20 @@ All of these, and stop on any failure:
   compares INSTALLED versions, so it would read someone else's. Use a throwaway worktree, outside
   the main checkout and never at a drive root (the session scratchpad is right). It must have its own
   `npm ci`, never over a junction.
-  1. `git worktree add --detach <folder> origin/main`, then `npm ci` there.
-  2. Run `npx expo install --check` there.
-  3. **Green:** `git worktree remove <folder>` and carry on.
-  4. **Drift:** run `node scripts/fixExpoDrift.mjs` there. A non-zero exit on a patch stops the
+  1. `git worktree add --detach <folder> origin/main`, then `npm ci --prefix <folder>`. Name the
+     folder rather than `cd` into it: a `cd` outside the working directories does not carry to the
+     next Bash call.
+  2. Run `node <folder>/scripts/checkExpoDrift.mjs` with `WRITE_ISSUE` unset. It runs
+     `npx expo install --check --json` in that worktree (its root is the script's own checkout)
+     with `EXPO_OFFLINE` removed, and it writes the public `expo-drift` issue only when
+     `WRITE_ISSUE=true`, so here it only reports. Use it rather than a bare
+     `npx expo install --check`: when the CLI cannot reach Expo it falls back to the local list and
+     still reads green, and the script calls that `degraded` and exits 1. A `degraded` or `error`
+     result is not green; re-run it, and stop if it persists.
+  3. **Green** (`main is current with Expo's live SDK version list.`): `git worktree remove <folder>`
+     and carry on.
+  4. **Drift:** run `node <folder>/scripts/fixExpoDrift.mjs` (it also takes its root from its own
+     checkout). A non-zero exit on a patch stops the
      release: tell the user which call site its message names, because a hunk that no longer
      applies needs a person's look.
   5. Otherwise commit there as its own `chore(deps): take Expo's SDK <N> realignment` commit, then
@@ -157,7 +170,7 @@ All of these, and stop on any failure:
 
 ## Step 2a - Ask for the semver bump
 
-`version` in `app.config.ts` is the user-facing version name (`1.2.0` as of 2026-10-19) and is
+`version` in `app.config.ts` is the user-facing version name (`1.6.1` as of 2026-11-28) and is
 hand-managed. Ask with `AskUserQuestion`: **major / minor / patch / none**.
 
 Guidance to give when asking, since the right answer depends on what landed since the last release:
@@ -254,7 +267,11 @@ under it.
 1. **Stay on the branch you are on.** Never `git switch -c` a release branch locally: the remote
    name is `/pull-request`'s job (its Step 1.5), and it pushes with `git push origin HEAD:<name>`.
    v1.2.0 created `release/v1.2.0-vc17-b19` locally, then needed a switch back and a
-   `git merge --ff-only`, which stopped for a permission prompt mid-release.
+   `git merge --ff-only`, which stopped for a permission prompt mid-release. **From the main
+   checkout**, that branch is `main` itself: commit the bump there. `/pull-request` and
+   `/merge-pull-request` each stop in main repo mode, and each carries a `/release` exception that
+   runs their PR flow from there anyway (first used on v1.6.1, PR #170). Never take
+   `/pull-request`'s `/merge-back` fallback for a release.
 2. Edit only the counter for the platform being released: `android.versionCode` for Android,
    `ios.buildNumber` for iOS. Bumping both when releasing one spends a number for nothing, and the
    two are independent. **The default is to release both platforms together** so the stores never
@@ -332,6 +349,10 @@ at 00:51 UTC): the Android `Build (production)` job took **29 minutes** and `Sub
 seconds. iOS took 37 minutes from dispatch to WAITING_FOR_REVIEW, about 12 of them spent waiting
 for the session to notice a pending gate (8 minutes at the first, 3.5 at the second; Android's one
 gate waited 6.7), on ten-minute `gh run watch` loops. That waste is what Step 5's poller removes.
+With the poller, v1.6.1 (2026-11-28, both dispatched at 23:26 UTC) measured: Android
+`Build (production)` 22 minutes, `Submit (Google Play)` 1m26s and `Listing images (Google Play)`
+7s; iOS `Device (signed .ipa)` 22 minutes on the `xcode-27` label, `Submit (TestFlight)` 6m21s
+and `Submit (App Review)` 22s, and 32 minutes from dispatch to WAITING_FOR_REVIEW.
 
 ## Step 5 - The approval gates
 

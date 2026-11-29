@@ -65,6 +65,24 @@ All git commands run from the **current working directory** - never `cd <path> &
 **Main repo mode:** fall back to `/merge-back` behavior and stop. The PR workflow below applies
 to worktree mode only.
 
+**Except under `/release`.** A release cut from the main checkout (a session on `main` there,
+not a board worktree) still needs this PR: `main` is protected, `/release` forbids `/merge-back`,
+and `Release counters (stores)` runs on pull requests only. Run the workflow below from the main
+checkout, with these differences (first used on v1.6.1, PR #170):
+
+- The project root is the current directory, and the source branch is `main`.
+- The bump is committed on local `main` (Step 1). It stays there, unpushed to `main`, until
+  `/merge-pull-request` realigns `main` after the merge, so start no board task from the main
+  checkout in that window.
+- Step 1.5 takes `<desc>` from the arguments `/release` passes. There is no task, so skip
+  `kangentic_get_current_task` there and Step 5b's link.
+- Step 4's `git push origin HEAD:<branch>` leaves local `main` where it is.
+- Step 0's typecheck can fail on route types in files nobody touched: the main checkout's
+  gitignored `.expo/types/router.d.ts` goes stale. With `main`'s CI green and the route file
+  present under `app/`, run `CI=1 npx expo start --port <a spare port>` in the background, stop
+  that Metro once the file names the route, and run the typecheck again.
+- Print no outcome line: nothing on the board reads this turn.
+
 ## Step 0 - Local gate
 
 The point of this skill is to offload checks to CI. Keep the local gate fast:

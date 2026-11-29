@@ -45,7 +45,17 @@ All git commands run from the **current working directory** - never `cd <path> &
 
 1. **Detect mode:** worktree mode requires CWD to contain `.kangentic/worktrees/`. If this is
    the main repo (no worktree), stop and tell the user this skill runs from a task worktree (the
-   Merge column); a direct push from the main checkout is `/merge-back`.
+   Merge column); a direct push from the main checkout is `/merge-back`. **Except under
+   `/release`**, when the release PR was opened from the main checkout under `/pull-request`'s
+   matching exception (first used on v1.6.1, PR #170). Then run the steps below from the main
+   checkout, with these differences:
+   - The project root is the current directory, and the source branch is `main`.
+   - Step 0 takes `<pr>` from the PR `/pull-request` just opened. There is no task, so no
+     `<taskId>` and no board refresh.
+   - Step 3's realign runs on local `main` itself. The rebase drops the merged bump by patch-id,
+     which leaves `git status -sb` reading `## main...origin/main`, so Step 4 has nothing left
+     to fast-forward.
+   - Print no outcome line: nothing on the board reads this turn.
 2. Get the current branch: `git rev-parse --abbrev-ref HEAD`. If `HEAD` (detached), warn and
    stop.
 3. Derive the project root: two directories above `.kangentic/worktrees/<slug>/`.
