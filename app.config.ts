@@ -794,8 +794,9 @@ const config: ExpoConfig = {
           // 2026-09-13: an FCM data message to a KILLED app produced
           // `Cannot initialize app loader` / `ClassNotFoundException:
           // expo.modules.adapters.react.apploader.RNHeadlessAppLoader`, and
-          // `expo-task-manager` then dereferenced the resulting null
-          // (TaskService.executeTask:426) and killed the broadcast process.
+          // `expo-task-manager` then dereferenced the resulting null (the
+          // `loadApp` call in TaskService.executeTask) and killed the
+          // broadcast process.
           // Two of those in a row get the whole app marked am_proc_bad.
           // Upstream has known this shape since expo/expo#7398.
           //
