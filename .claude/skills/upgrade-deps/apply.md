@@ -86,14 +86,19 @@ For each phase:
    that did not resolve, a flag lost at an unchanged version, or a patch that no longer matches the
    lockfile.
    - **A patched package moved** (`patch` on a member, or the patch line in `lockdiff`): read the
-     brief's `patches` finding, then the call site in the installed copy. If it is still unguarded,
-     check `npx patch-package` applied the hunk, rename `patches/<package>+<old>.patch` to the new
-     version, and record the re-pin in `CLAUDE.md`'s `patches/` note, all in the SAME commit as the
-     lockfile: CI's `node_modules` cache key hashes `patches/**`. If the hunk no longer applies,
-     regenerate it by hand from an edited copy, with every path prefixed `node_modules/<package>/`;
-     patch-package silently rejects a package-relative path. If upstream fixed the call site, delete
-     the patch, drop the `expo.autolinking.buildFromSource` entries that exist only for it, and
-     rewrite the `CLAUDE.md` note to say why it went.
+     brief's `patches` finding, then EACH call site the patch guards in the installed copy. A patch
+     can carry several fixes that land upstream at different times: expo-task-manager's carries
+     the null-loader guard (upstream as expo/expo#54355) and the `sEvents` lock (Sentry MOBILE-M,
+     no upstream fix), so the first landing does NOT make the patch obsolete. If a call site is
+     still unguarded, check `npx patch-package` applied its hunk, rename
+     `patches/<package>+<old>.patch` to the new version, and record the re-pin in `CLAUDE.md`'s
+     `patches/` note, all in the SAME commit as the lockfile: CI's `node_modules` cache key hashes
+     `patches/**`. If a hunk no longer applies, regenerate the patch as one `git diff` from the
+     pristine file to an edited copy, with every path prefixed `node_modules/<package>/`;
+     patch-package silently rejects a package-relative path. If upstream fixed ONE call site, drop
+     only that hunk and its test assertions. Only when upstream fixed every one, delete the patch,
+     drop the `expo.autolinking.buildFromSource` entries that exist only for it, and rewrite the
+     `CLAUDE.md` note to say why it went.
    - A package that gains an install script runs it in CI and is blocked locally by npm 12. The
      brief must have explained it as a signal. If it did not, stop the phase.
 3. **Do the migration steps**, then replace deprecated APIs, then remove the workarounds the release

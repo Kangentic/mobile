@@ -19,8 +19,9 @@
  *      lockfile.
  *   3. `npx patch-package --error-on-fail`, which re-applies every patch (one that
  *      is already applied passes) and exits non-zero when a hunk no longer fits. That
- *      is the point where a person must check the guarded call site before anything
- *      ships; see the expo-task-manager note under patches/ in CLAUDE.md.
+ *      is the point where a person must check the guarded call sites before anything
+ *      ships, one by one, because a patch can carry fixes that land upstream at
+ *      different times; see the expo-task-manager note under patches/ in CLAUDE.md.
  *   4. The ONLINE `npx expo install --check`, whose exit code this script returns.
  *
  * EXPO_OFFLINE is removed from every command's environment, so a shell that carries
@@ -54,9 +55,12 @@ import { patchedPackages, stalePatches } from './upgrade-deps.mjs';
 const REPOSITORY_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const PATCH_HINT =
-  'A patch no longer applies to the version Expo now expects. Check the call site it guards before anything ships: ' +
-  'for expo-task-manager that is the null HeadlessAppLoader guard in TaskService.executeTask (see the patches/ note in CLAUDE.md). ' +
-  'Regenerate the hunk against the new version, name the file after that version, and commit both with the lockfile.';
+  'A patch no longer applies to the version Expo now expects. Check every call site it guards before anything ships. ' +
+  'For expo-task-manager there are two, in TaskService.java: the null HeadlessAppLoader guard in executeTask, and the ' +
+  'synchronized (sEvents) lock in executeTask, notifyTaskFinished and the keepalive runnables (Sentry MOBILE-M). ' +
+  'Upstream fixed the first in expo/expo#54355 and not the second, so drop only a hunk upstream fixed ' +
+  '(see the patches/ note in CLAUDE.md). Regenerate the rest against the new version, name the file after that ' +
+  'version, and commit both with the lockfile.';
 
 /**
  * @typedef {{ name: string, file: string, patchedVersion: string, resolved: string | null }} StalePatch

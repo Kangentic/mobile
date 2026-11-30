@@ -1136,8 +1136,9 @@ Expo moved SDK 58 to `expo` ~58.1.0):
 3. A re-apply with `npx patch-package --error-on-fail`.
 4. The online check.
 
-It exits non-zero, naming the call site to check, when a hunk no longer applies; that is the one step
-a person must look at.
+It exits non-zero, naming the call sites to check, when a hunk no longer applies; that is the one step
+a person must look at. Check each call site on its own: a patch can carry several fixes, and
+upstream fixing one does not make the others obsolete.
 
 Run it in a fresh worktree off `origin/main` with its own `npm ci`, outside the main checkout and
 never at a drive root. Never run it in a task worktree. Its `node_modules` is normally a junction to
@@ -3053,14 +3054,14 @@ record's `tag` field** (the value in the event payload, not an `adb logcat -s` f
 - **Tag `NULL`, with an integer id** - the app posted it through Notifee. This is the working path.
   The line that actually proves OUR task ran is
   `TaskService: Finished task 'kangentic-background-push' with eventId '<id>'.`
-  (`expo-task-manager`'s `TaskService.java:213`). That is the one to grep for: it names the task, so
-  it cannot be confused with any other headless work.
+  (`expo-task-manager`'s `TaskService.notifyTaskFinished`). That is the one to grep for: it names the
+  task, so it cannot be confused with any other headless work.
 
   Do not settle for the surrounding bracket. `TaskService: Started headless task <id> to keep JS
   timers alive for '<appScopeKey>'` and `Finished headless task <id> for '<appScopeKey>'`
-  (`TaskService.java:663,704`) are the timer-keepalive pair, and neither carries a task name: they
-  say a headless JS context started and stopped for this app, NOT that
-  `kangentic-background-push` itself ran.
+  (`TaskService.invokeStartHeadlessTask` and `maybeFinishHeadlessTask`) are the timer-keepalive
+  pair, and neither carries a task name: they say a headless JS context started and stopped for this
+  app, NOT that `kangentic-background-push` itself ran.
 - **Tag `FCM-Notification:<number>`** - the FIREBASE SDK drew it, which means the message carried an
   FCM `android.notification` block, which means `onMessageReceived` was never called and our task
   never ran. The payload was silently dropped. The cause is on the DESKTOP send path: a `title`,
@@ -3112,16 +3113,18 @@ Finished task` line is the genuine no-delivery case.
 `expo.modules.adapters.react.apploader.RNHeadlessAppLoader`. Nothing references it statically:
 `AppLoaderProvider` resolves it by name from a manifest meta-data string through `Class.forName`, so
 minification sees an unused class. `expo-task-manager` then dereferenced the resulting null at
-`TaskService.executeTask:426`, the one call site of three in that file that is unguarded. The fix is
-the `-keep` rule in `app.config.ts` plus `patches/expo-task-manager+58.0.14.patch` (57.0.17 until the
-SDK drift bump of 2026-09-18, then 57.0.19 until the one of 2026-10-03, then 57.0.21 until the one
-of 2026-11-05, then 57.0.22 until SDK 58; the call site was still unguarded at all of them. The hunk
-applied unchanged each time until 58.0.13, where upstream renamed the Java package to lowercase
-`expo.modules.taskmanager`, so the patch's paths and index line were regenerated. The call site is
-line 427 there, and it was still unguarded at 58.0.14, where only the filename moved), and the patch is
-inert without the `expo.autolinking.buildFromSource` entries in `package.json`. `tests/unit/appConfigPushDelivery.test.ts`
+the `loadApp` call in `TaskService.executeTask`, the one call site of three in that file that is
+unguarded. The fix is the `-keep` rule in `app.config.ts` plus
+`patches/expo-task-manager+58.0.14.patch` (57.0.17 until the SDK drift bump of 2026-09-18, then
+57.0.19 until the one of 2026-10-03, then 57.0.21 until the one of 2026-11-05, then 57.0.22 until
+SDK 58; the call site was still unguarded at all of them. The hunk applied unchanged each time until
+58.0.13, where upstream renamed the Java package to lowercase `expo.modules.taskmanager`, so the
+patch's paths and index line were regenerated. It was still unguarded at 58.0.14, where only the
+filename moved), and the patch is inert without the `expo.autolinking.buildFromSource` entries in `package.json`. `tests/unit/appConfigPushDelivery.test.ts`
 pins all three, because removing any one of them breaks push with a green pipeline and no other
-signal.
+signal. Upstream merged the same null guard as expo/expo#54355 on 2026-11-27 (in the 59 canary, in
+no 58.x release yet), so this hunk can go once the installed version carries it. The patch file
+cannot: it also carries the fix below, which upstream does not have.
 
 **Why no tier caught it, which is the part worth remembering.** It needs a release build (there is
 no R8 in a dev client) AND a killed app (a connected phone is presence-suppressed by the desktop,
@@ -3140,6 +3143,44 @@ on a path that crashes is not evidence of anything.** Stop the crash first, then
 `-keepattributes SourceFile,LineNumberTable` (also in `app.config.ts`) is why this was diagnosable
 at all. Without it the crash frame read `TaskService.executeTask(...:134)`, a line number that
 resolves to nothing in either the source or the 73 MB production mapping file.
+
+#### Fourth: a WARM app crashed on two pushes close together (Sentry MOBILE-M)
+
+**Seen 2026-11-30**, once, on a user's 1.6.1 install from Play. The app had been in the background
+for about 12.6 hours with its process still alive, so this was not a cold headless launch. A push
+threw a `NullPointerException` at `TaskService.executeTask`, inside `appEvents.add(eventId)`, on
+Firebase's intent worker thread, and the uncaught exception killed the process. That push never
+rendered. Unlike the killed-app crash above, Sentry DID see this one: the process was warm, so
+`Sentry.init()` had already run and the Android SDK's uncaught-exception handler caught it.
+
+**Cause (read out of the source, not reproduced).** `sEvents`, expo-task-manager's static map of
+the events in flight, was a plain `HashMap` with no lock. `executeTask` runs on whichever thread
+delivered the event (Firebase's worker for a push). `notifyTaskFinished` runs on the expo-modules
+`AsyncFunction` queue, a separate `HandlerThread`. `executeTask` read `sEvents.get(appScopeKey)`
+twice, and a finish that emptied and unmapped the list between the two reads made the second read
+null. The trigger is inferred, not observed: two pushes close together, such as a sealed clear
+followed by a new wait, so that push N+1 arrives while push N's JS task is reporting finished. The
+receive task awaits the decrypt, the clears, the channels and the display before it returns
+(`src/notifications/backgroundPushTask.ts`), so that window is real.
+
+**The fix is the patch's lock hunks**, which upstream does not have (its `main` still reads twice).
+Every `sEvents` and `sTaskCallbacks` access in `TaskService.java` goes under
+`synchronized (sEvents)`, with only map and list operations inside the lock, so it can never join a
+lock cycle. `executeTask` reads the list once and adds to it in the same critical section, and the
+keepalive's finish runnable leaves a batch that went live after the finish was posted with its
+keepalive running. The proof that no interleaving can throw, add to an unmapped list, or end the
+keepalive under live events is the hunk's own comment at the `sEvents` declaration.
+`tests/unit/expoTaskManagerPatch.test.ts` pins it, including that the patch file still exists:
+deleting it once #54355 ships would quietly bring this crash back.
+
+**A null guard at the `add` is NOT this fix.** It stops the exception and keeps the race: the event
+lands in a list that is already out of the map, or in a fresh list while `isFirstEvent` stays false,
+which skips the keepalive start and lets background JS timers pause mid-task.
+
+**No device test can prove it; only Sentry can show it failed.** A device burst (several waits and
+their clears, sent quickly to a backgrounded release build) supports the fix but cannot prove it,
+because the race depends on timing. A new MOBILE-M event on a build that carries this hunk means the
+fix did not hold.
 
 ## Crash reporting (Sentry)
 

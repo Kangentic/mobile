@@ -109,7 +109,11 @@ with typescript-eslint blocks the `typescript` group and not typescript-eslint's
 ## Patches
 
 `patches/expo-task-manager+58.0.14.patch` names the version it was cut against, and patch-package
-only warns when the installed version differs, then drops the patch the day the hunk stops applying.
+only warns when the installed version differs, then drops the patch the day a hunk stops applying.
+It carries two fixes to `TaskService.java`, and upstream status is checked per fix: the null
+`HeadlessAppLoader` guard is upstream as expo/expo#54355, and the `sEvents` lock (Sentry MOBILE-M)
+is not. Upstream fixing one call site removes that hunk, never the whole patch; see `CLAUDE.md`'s
+`patches/` note and the developer guide's push troubleshooting.
 CI's `node_modules` cache key hashes `patches/**`, so a rename belongs in the same commit as the
 lockfile. The inventory reports `stalePatches` whenever the lockfile and a patch name disagree, a
 member that carries a patch is flagged `patched`, and `lockdiff` exits 1 on a stale patch after every
