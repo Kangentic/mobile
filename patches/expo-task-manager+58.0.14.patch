@@ -1,8 +1,139 @@
 diff --git a/node_modules/expo-task-manager/android/src/main/java/expo/modules/taskmanager/TaskService.java b/node_modules/expo-task-manager/android/src/main/java/expo/modules/taskmanager/TaskService.java
-index 94e95b2..6cfb410 100644
+index d5b9721..e58d1bf 100644
 --- a/node_modules/expo-task-manager/android/src/main/java/expo/modules/taskmanager/TaskService.java
 +++ b/node_modules/expo-task-manager/android/src/main/java/expo/modules/taskmanager/TaskService.java
-@@ -424,7 +424,23 @@ public class TaskService implements SingletonModule, TaskServiceInterface {
+@@ -72,11 +72,38 @@ public class TaskService implements SingletonModule, TaskServiceInterface {
+   private static final Map<String, WeakReference<TaskManagerInterface>> sHeadlessTaskManagers = new HashMap<>();
+ 
+   // { "<appScopeKey>": List(eventIds...) }
++  //
++  // Guarded by its own monitor: every access to sEvents, to the lists inside it, and to
++  // sTaskCallbacks happens inside synchronized (sEvents). executeTask runs on whichever thread
++  // delivered the event (a Firebase worker for a push), notifyTaskFinished runs on the
++  // expo-modules AsyncFunction queue, and the keepalive runnables run on the UI thread. Without
++  // the lock, executeTask read sEvents twice, and a finish that emptied and unmapped the list
++  // between the two reads made the second one null: a NullPointerException at appEvents.add()
++  // that killed a warm app's process when two pushes arrived close together.
++  //
++  // Only map and list operations run under the lock. Nothing that leaves this class (JS, the
++  // ReactHost, the app loader, a UI-thread post, Log) is called while holding it, so it can never
++  // be part of a lock cycle. With that:
++  //  (a) executeTask reads the list once, creates it when absent and adds to it in one critical
++  //      section, so the list it adds to is never null.
++  //  (b) A list is unmapped only under the lock: by notifyTaskFinished once it is empty, or
++  //      whole by the loadApp failure path. The add happens in the same critical section as the
++  //      get, so an eventId never lands in a list that is no longer in sEvents.
++  //  (c) Every change of sEvents[appScopeKey] between absent and present posts one keepalive
++  //      runnable to the UI thread AFTER the change: a start from executeTask (isFirstEvent), a
++  //      finish from notifyTaskFinished or the loadApp failure path. The runnables can run in
++  //      either order, so each one re-reads sEvents under the lock and moves the keepalive toward
++  //      it: a start only starts while events are live and no keepalive is running, a finish
++  //      only finishes while none are live. sHeadlessTaskIds is touched only on the UI thread,
++  //      which runs them one at a time, so the last runnable to run sees the final state and
++  //      leaves a keepalive running exactly while events are live. (HEADLESS_TASK_TIMEOUT_MS is
++  //      the one deliberate exception: a safety net that ends a keepalive regardless.)
+   private static final Map<String, List<String>> sEvents = new HashMap<>();
+ 
+   private TasksAndEventsRepository mTasksAndEventsRepository;
+ 
+   // Map of callbacks for task execution events. Schema: { "<eventId>": TaskExecutionCallback }
++  // Guarded by synchronized (sEvents), like sEvents itself.
+   private static final Map<String, TaskExecutionCallback> sTaskCallbacks = new HashMap<>();
+ 
+   // Tracks headless JS task IDs per appScopeKey, used to keep JS timers alive
+@@ -211,30 +238,41 @@ public class TaskService implements SingletonModule, TaskServiceInterface {
+   @Override
+   public void notifyTaskFinished(String taskName, final String appScopeKey, Map<String, Object> response) {
+     String eventId = (String) response.get("eventId");
+-    List<String> appEvents = sEvents.get(appScopeKey);
++    // One critical section for the whole check-then-act (see sEvents).
++    boolean batchFinished = false;
++    TaskExecutionCallback taskCallback;
++    synchronized (sEvents) {
++      List<String> appEvents = sEvents.get(appScopeKey);
++      if (appEvents != null) {
++        appEvents.remove(eventId);
++
++        if (appEvents.isEmpty()) {
++          sEvents.remove(appScopeKey);
++          batchFinished = true;
++        }
++      }
++      taskCallback = sTaskCallbacks.remove(eventId);
++    }
+ 
+     Log.i(TAG, "Finished task '" + taskName + "' with eventId '" + eventId + "'.");
+ 
+-    if (appEvents != null) {
+-      appEvents.remove(eventId);
++    if (batchFinished) {
++      maybeFinishHeadlessTask(appScopeKey);
+ 
+-      if (appEvents.isEmpty()) {
+-        sEvents.remove(appScopeKey);
+-        maybeFinishHeadlessTask(appScopeKey);
+-
+-        // Invalidate app record but after 2 seconds delay so we can still take batched events.
+-        Handler handler = new Handler();
+-        handler.postDelayed(() -> {
+-          if (!sEvents.containsKey(appScopeKey)) {
+-            invalidateAppRecord(appScopeKey);
+-          }
+-        }, 2000);
+-      }
++      // Invalidate app record but after 2 seconds delay so we can still take batched events.
++      Handler handler = new Handler();
++      handler.postDelayed(() -> {
++        boolean eventsLive;
++        synchronized (sEvents) {
++          eventsLive = sEvents.containsKey(appScopeKey);
++        }
++        if (!eventsLive) {
++          invalidateAppRecord(appScopeKey);
++        }
++      }, 2000);
+     }
+ 
+     // Invoke task callback
+-    TaskExecutionCallback taskCallback = sTaskCallbacks.remove(eventId);
+-
+     if (taskCallback != null) {
+       taskCallback.onFinished(response);
+     }
+@@ -392,18 +430,21 @@ public class TaskService implements SingletonModule, TaskServiceInterface {
+ 
+     String eventId = executionInfo.getString("eventId");
+ 
+-    if (callback != null) {
+-      sTaskCallbacks.put(eventId, callback);
+-    }
++    // Read the list ONCE, create it when absent and add to it, all in one critical section.
++    // The old second read returned null when notifyTaskFinished emptied and unmapped the list
++    // between the two (see sEvents).
++    boolean isFirstEvent;
++    synchronized (sEvents) {
++      if (callback != null) {
++        sTaskCallbacks.put(eventId, callback);
++      }
+ 
+-    boolean isFirstEvent = sEvents.get(appScopeKey) == null;
+-    final List<String> appEvents;
+-    if (isFirstEvent) {
+-      appEvents = new ArrayList<>();
+-      appEvents.add(eventId);
+-      sEvents.put(appScopeKey, appEvents);
+-    } else {
+-      appEvents = sEvents.get(appScopeKey);
++      List<String> appEvents = sEvents.get(appScopeKey);
++      isFirstEvent = appEvents == null;
++      if (isFirstEvent) {
++        appEvents = new ArrayList<>();
++        sEvents.put(appScopeKey, appEvents);
++      }
+       appEvents.add(eventId);
+     }
+ 
+@@ -427,13 +468,31 @@ public class TaskService implements SingletonModule, TaskServiceInterface {
      }
      mTasksAndEventsRepository.putEventForAppScopeKey(appScopeKey, body);
  
@@ -27,3 +158,43 @@ index 94e95b2..6cfb410 100644
        new HeadlessAppLoader.Params(appScopeKey, task.getAppUrl()),
        () -> {
        },
+       success -> {
+         if (!success) {
+-          sEvents.remove(appScopeKey);
++          synchronized (sEvents) {
++            sEvents.remove(appScopeKey);
++          }
+           maybeFinishHeadlessTask(appScopeKey);
+           mTasksAndEventsRepository.removeEvents(appScopeKey);
+ 
+@@ -661,7 +720,11 @@ public class TaskService implements SingletonModule, TaskServiceInterface {
+ 
+     UiThreadUtil.runOnUiThread(() -> {
+       // The events may be done already, e.g. when the cold-start listener fires late.
+-      if (!sEvents.containsKey(appScopeKey)) {
++      boolean eventsLive;
++      synchronized (sEvents) {
++        eventsLive = sEvents.containsKey(appScopeKey);
++      }
++      if (!eventsLive) {
+         return;
+       }
+       // Don't replace a keepalive that is still running, its ID would never be finished.
+@@ -701,6 +764,17 @@ public class TaskService implements SingletonModule, TaskServiceInterface {
+     // Run on UI thread to match startTask and ensure sHeadlessTaskIds
+     // is only accessed from the UI thread.
+     UiThreadUtil.runOnUiThread(() -> {
++      // A new batch may have started since this finish was posted, and its start runnable can
++      // run before or after this one. Leave a running keepalive to that batch rather than end
++      // it under its live events (see sEvents, property c).
++      boolean eventsLive;
++      synchronized (sEvents) {
++        eventsLive = sEvents.containsKey(appScopeKey);
++      }
++      if (eventsLive) {
++        return;
++      }
++
+       Integer taskId = sHeadlessTaskIds.remove(appScopeKey);
+       if (taskId == null) return;
+ 

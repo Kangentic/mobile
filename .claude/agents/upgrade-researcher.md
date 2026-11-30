@@ -121,11 +121,14 @@ anything the notes make you doubt.
    another exact pin, and only if its recorded reason still holds at the target. A pin held for a fix
    must show the fix is still in the target.
 
-   **A member with a `patch`:** read the patch file and find its call site in the target's source
-   (`gh api` on the repo at that tag, or WebFetch on unpkg). Say whether the call site is still
-   unguarded, so the patch still applies and is still needed, or whether upstream fixed it, so the
-   patch and anything kept only for it (`expo.autolinking.buildFromSource` in `package.json`) come
-   out. Whether the hunk applies cleanly is for the task to prove: put it in `unverified`.
+   **A member with a `patch`:** read the patch file and find EACH call site its hunks guard in the
+   target's source (`gh api` on the repo at that tag, or WebFetch on unpkg). A patch can carry
+   several fixes: expo-task-manager's carries the null-loader guard (upstream as expo/expo#54355)
+   and the `sEvents` lock (Sentry MOBILE-M, no upstream fix). For each, say whether it is still
+   unguarded, so its hunk still applies and is still needed, or whether upstream fixed it, so that
+   hunk comes out. Only when upstream fixed every one do the patch and anything kept only for it
+   (`expo.autolinking.buildFromSource` in `package.json`) come out. Whether the hunks apply
+   cleanly is for the task to prove: put it in `unverified`.
 5. **List what the release gives us. We want all of it.**
    - Workarounds it makes removable: grep near the package's imports for upstream issue links and
      comments like "until X ships", and the patches above.

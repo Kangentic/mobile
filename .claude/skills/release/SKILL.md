@@ -117,8 +117,9 @@ All of these, and stop on any failure:
      and carry on.
   4. **Drift:** run `node <folder>/scripts/fixExpoDrift.mjs` (it also takes its root from its own
      checkout). A non-zero exit on a patch stops the
-     release: tell the user which call site its message names, because a hunk that no longer
-     applies needs a person's look.
+     release: tell the user which call sites its message names, because a hunk that no longer
+     applies needs a person's look, one call site at a time (a patch can carry fixes that land
+     upstream separately).
   5. Otherwise commit there as its own `chore(deps): take Expo's SDK <N> realignment` commit, then
      `git cherry-pick <sha>` it onto this branch. It is clean, because this branch sits at
      `origin/main` (above).
