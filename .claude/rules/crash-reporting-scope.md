@@ -421,7 +421,14 @@ and `CapabilityError` (`src/channel/verbClient.ts`) puts the desktop-supplied `r
 string verbatim into its message. `scrubEvent` deliberately never touches `exception.value` on
 an uncaught event - reporting the message is the point of a crash reporter - so such a message
 ships as-is. Truncating or genericizing peer-supplied error text at its construction site is
-the fix if this ever matters; until then it is a named gap, not an unbroken invariant.
+the fix if this ever matters; until then it is a named gap, not an unbroken invariant. Since
+@sentry/react-native 8.37.0 the uncaught path also takes a render error that escapes every
+boundary. React 19 reports one straight to `ExceptionsManager.handleException` as a fatal,
+skipping `ErrorUtils`. The SDK now wraps that call and sends the fatal through the same global
+handler, so `beforeSend` and `scrubEvent` apply and its message ships as on any uncaught event.
+A non-fatal call passes through uncaptured, so a boundary-caught error is still reported once, by
+`reportCaughtError`. Read in the installed `dist/js/integrations/reactnativeerrorhandlers.js`,
+task #168; no crash-test row throws during render.
 
 **The door trades diagnosability for the redaction, deliberately.** Every bare `Error` caught at
 one site shares one issue (the fingerprint is site, class name, verb, and a refusal code when

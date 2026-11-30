@@ -760,6 +760,9 @@ configured, and `.claude/rules/crash-reporting-scope.md` is the rule that keeps 
   `app/_layout.tsx`, and `src/screens/task/FeedErrorBoundary.tsx` around each chat feed), and that
   makes reporting MORE load-bearing rather than less: React hands a
   caught error to the boundary instead of to `ErrorUtils`, so the global handler never sees it.
+  A render error that escapes every boundary is the other case: since @sentry/react-native 8.37.0
+  it reaches Sentry as a fatal through the global handler's path, so `scrubEvent` applies and its
+  message ships as it does on any uncaught crash.
   `reportCaughtError` in `src/observability/crashReporting.ts` is the capture path that stops a
   boundary trading a visible crash for an invisible one. `reportHandledError`, beside it, is the
   door for failures the app catches and shows the user (a failed send, a failed create, an
