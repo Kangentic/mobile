@@ -14,7 +14,10 @@
  *   #11388) on code paths 4.7.2 never ran here, and nothing in the app tags a
  *   shared view (task #168). A screen that adopts one turns the flag on in the
  *   same change; with the flag off, a sharedTransitionTag would simply never
- *   animate, so the second test fails first to say so.
+ *   animate, so the second test fails first to say so. The scan matches the
+ *   name anywhere in a file, a comment included, on purpose: a tag it missed
+ *   would fail silently on device, and a comment it catches only needs
+ *   rewording.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -70,7 +73,7 @@ describe('reanimated static feature flags', () => {
       .filter((filePath) => /sharedTransitionTag|SharedTransition/.test(readFileSync(filePath, 'utf8')));
     expect(
       sharedTransitionUsers,
-      'a source file uses a shared transition: turn ENABLE_SHARED_ELEMENT_TRANSITIONS on in the same change and update this test',
+      'a source file names a shared transition. If it uses one, turn ENABLE_SHARED_ELEMENT_TRANSITIONS on in the same change and update this test; if only a comment names it, reword the comment',
     ).toEqual([]);
   });
 });
