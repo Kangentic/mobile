@@ -299,7 +299,10 @@ different strengths of evidence, kept apart on purpose (see
   2026-11-18: unchanged. An SDK upgrade is exactly when to repeat this, because nothing in the
   test suite can see the native half of the sync. The delivered events below were first read
   from 8.34.0 builds and then repeated on both platforms from the rebased 8.36.0 build, with the
-  same result; the developer guide has both sets.
+  same result; the developer guide has both sets. At 8.37.0 (task #168) the delivered events were
+  repeated on Android only (sentry-android 8.66.0): the same tags and trail, and one new key, a
+  random `parent_span_id` in the native trace context. The native source reads were not repeated
+  at 8.37.0, and iOS was not run.
 - **Observed on a delivered event** (2026-11-18; the crash reporting section of
   `docs/developer-guide.md` has the runs, the event times and the trails): a native crash on
   Android (the Java uncaught path) and on the iOS simulator each carried `screen`, `lens` and

@@ -1202,11 +1202,11 @@ notes and source.
 | Package | SDK 58 maps | Held at | Why | Verified by |
 |---|---|---|---|---|
 | `react-native-gesture-handler` | `~3.3.0` | `~3.5.0` | Android fixes on the paths the terminal pinch and list presses use: 3.4 cancels gestures on a native `ACTION_CANCEL` (#4589), fixes an NPE when a cancel finishes a handler mid-transition (#4584), and stops the tap that halts a fling from also firing a press (#4548); 3.5 cancels native touches before terminal event cleanup (#4637). If 3.5.0 misbehaves on a device, fall back to the mapping | TerminalPane suites; device pinch, pan and fit |
-| `react-native-reanimated` | `4.7.1` | `4.8.0` | One minor past the mapping, an exact pin, taken for an Android launch crash: 4.7.x parsed the system transition animation scale as a string while its native proxy installed, so a device that stores it as `1,0` could not start the app (#10816, fixed in 4.8.0 by #10824 and not in 4.7.2; read from `NativeProxy.kt` at both tags, not reproduced here). It keeps every 4.7.2 Android layout-animation fix that earned the previous hold (task #151). The one that mattered: an entering view stays visible when its only frame is dropped under reduced motion, which is the shape `ConnectionBanner`'s `FadeIn` has on the CI emulator (all three animation scales at 0). Whether that is what left the session swap veil invisible on paired E2E run 37559159800 is probable, not proven, so the veil still has no `entering` (`.claude/rules/motion-conventions.md`). 4.8.0 also runs mappers only when an input changes (#11372, read from source, not measured here). Shared element transitions, on by default from 4.8.0, are turned off in `package.json` because nothing in the app has a `sharedTransitionTag` (`reanimatedStaticFlags.test.ts` pins both). 4.8.0 needs `react-native-screens` 4.27 or newer on Android (#11388); the app has ~4.30.1. Pairs with `react-native-worklets` 0.14.0 (4.8.x accepts only 0.14.x). If 4.8.0 misbehaves on a device, fall back to 4.7.2 with worklets 0.13.1, not to the mapping | `ConnectionBanner`, `SessionSwapVeil`, session-swap, `AgentStatusIcon` and `SectionLandingPulse` suites at 4.8.0 (task #168). The banner is the app's only `entering`, and the demo's in-process desktop never degrades the channel, so it rests on its suite and on the paired E2E suite in CI, whose emulator runs with animation scales at 0 |
-| `react-native-worklets` | `0.13.0` | `0.14.0` | `react-native-reanimated` 4.8.0, held for its Android launch crash fix, accepts only worklets 0.14.x, so this moves as its partner (task #168). Its own gains, read from the release notes and source and not measured here: the UI runtime requests a native frame only when work is queued (#11372), and on Android the frame queue stays paused in a process with no Activity and no headless JS task, such as the killed-app push process (#11400). `expo-modules-core` 58.2.0 compiles its worklets adapter against these headers; the stable API header is unchanged from 0.13.1, and Expo's own 0.14.0 bump touched only the peer range. If it misbehaves, fall back together with reanimated to 0.13.1 and 4.7.2 | `backgroundPushTask.test.ts` at 0.14.0 (task #168) |
-| `react-native-svg` | `15.16.0` | `15.16.2` | Two patches past the mapping, and nothing in either reaches this app. 15.16.1: SwiftPM support and React Native 0.89 JNI calls, neither of which this app uses yet. 15.16.2 (task #168): TypeScript types for React Native's strict TypeScript API (a narrowed `SvgProps`), null-coalescing on two native-handle reads this app never calls, the Android touch sound moved into a platform file (this app attaches no press handler to any svg element), and two web-only fixes. No native or codegen change. Taken so the package reads latest | `npm run typecheck` (the narrowed `SvgProps` reaches lucide's icons) and the component suites that render svg hosts (task #168) |
+| `react-native-reanimated` | `4.7.1` | `4.8.0` | One minor past the mapping, an exact pin, taken for an Android launch crash: 4.7.x parsed the system transition animation scale as a string while its native proxy installed, so a device that stores it as `1,0` could not start the app (#10816, fixed in 4.8.0 by #10824 and not in 4.7.2; read from `NativeProxy.kt` at both tags, not reproduced here). It keeps every 4.7.2 Android layout-animation fix that earned the previous hold (task #151). The one that mattered: an entering view stays visible when its only frame is dropped under reduced motion, which is the shape `ConnectionBanner`'s `FadeIn` has on the CI emulator (all three animation scales at 0). Whether that is what left the session swap veil invisible on paired E2E run 37559159800 is probable, not proven, so the veil still has no `entering` (`.claude/rules/motion-conventions.md`). 4.8.0 also runs mappers only when an input changes (#11372, read from source, not measured here). Shared element transitions, on by default from 4.8.0, are turned off in `package.json` because nothing in the app has a `sharedTransitionTag` (`reanimatedStaticFlags.test.ts` pins both). 4.8.0 needs `react-native-screens` 4.27 or newer on Android (#11388); the app has ~4.30.1. Pairs with `react-native-worklets` 0.14.0 (4.8.x accepts only 0.14.x). If 4.8.0 misbehaves on a device, fall back to 4.7.2 with worklets 0.13.1, not to the mapping | `ConnectionBanner`, `SessionSwapVeil`, session-swap, `AgentStatusIcon` and `SectionLandingPulse` suites at 4.8.0, and a release build on the Android emulator (task #168): the flag reached every ABI's CMake arguments, a cold launch with `logcat -b crash` empty, five open-and-pop cycles of a session whose spinner turned with no blank pop (as on a 4.7.2 build in the same run), the swap veil showed and cleared, and retention settled (see "Dependency upgrade, 2026-11-30 (task #168)"). The banner is the app's only `entering`, and the demo's in-process desktop never degrades the channel, so it rests on its suite and on the paired E2E suite in CI, whose emulator runs with animation scales at 0. The iOS simulator compile is owed |
+| `react-native-worklets` | `0.13.0` | `0.14.0` | `react-native-reanimated` 4.8.0, held for its Android launch crash fix, accepts only worklets 0.14.x, so this moves as its partner (task #168). Its own gains, read from the release notes and source and not measured here: the UI runtime requests a native frame only when work is queued (#11372), and on Android the frame queue stays paused in a process with no Activity and no headless JS task, such as the killed-app push process (#11400). `expo-modules-core` 58.2.0 compiles its worklets adapter against these headers; the stable API header is unchanged from 0.13.1, and Expo's own 0.14.0 bump touched only the peer range. If it misbehaves, fall back together with reanimated to 0.13.1 and 4.7.2 | `backgroundPushTask.test.ts` at 0.14.0, and the Android release build with reanimated 4.8.0 (task #168), which compiled `expo-modules-core`'s worklets adapter and launched. Owed: the `build-ios.yml` simulator compile of the iOS adapter, and a push to a killed Android app, the process shape #11400 changes |
+| `react-native-svg` | `15.16.0` | `15.16.2` | Two patches past the mapping, and nothing in either reaches this app. 15.16.1: SwiftPM support and React Native 0.89 JNI calls, neither of which this app uses yet. 15.16.2 (task #168): TypeScript types for React Native's strict TypeScript API (a narrowed `SvgProps`), null-coalescing on two native-handle reads this app never calls, the Android touch sound moved into a platform file (this app attaches no press handler to any svg element), and two web-only fixes. No native or codegen change. Taken so the package reads latest | `npm run typecheck` (the narrowed `SvgProps` reaches lucide's icons), the component suites that render svg hosts, and a release build on the Android emulator where the status spinners, lucide icons, brandmark and a completed task's Summary drew (task #168) |
 | `react-native-pager-view` | `9.0.7` | `10.0.3` | Android fixes the Board sits on, all still in the 10.0.3 source: a mostly vertical drag goes to the scrollview under the pager (#1218), `setPage` reaches pages added in the same commit (#1212), a swiped pager reports settling until it rests (#1201), pages added to an empty pager show (#1197). 10.0.3 adds iOS fixes the Board reaches: the scroll delegate no longer re-adopts itself when the page count changes (#1147, a stack overflow on 10.0.0), a `setPage` sent mid-slide keeps its target, and a page safe-area hang is fixed (#1237, in 10.0.2). It also changes Android `setPage`, which now scrolls past every page between the current one and the target, where 10.0.0 jumped next to the target first. 10 makes `PagerView` a function component (#1213); `useRef<PagerView>` and `setPage(index)` both still hold, and `setPage` gained an optional second argument. If 10.0.3 misbehaves on a device, fall back to the mapping | Board on the emulator, release build (task #151): swipes, vertical list drags, chip-to-page sync and a chip tap to a far column. The paired board-move flow in CI. No phone has run 10.0.3 yet |
-| `@sentry/react-native` | `~8.28.1` | `~8.37.0` | 8.33 writes a fatal JS error to disk on Android before the process exits, where it was being lost (#6937), and stops importing expo-router's removed `router-store` module (#6923). 8.37 adds what the mapping lacks: an uncaught React 19 render error, which React reports straight to `ExceptionsManager` and so skips `ErrorUtils`, is now captured as a fatal through the global handler's path, `scrubEvent` included (#7043; a non-fatal call passes through, so a boundary-caught error is still reported once, read in the installed handler). It also pushes the JS scope's random trace id to the native scope after init, tracing off or not, and Metro now strips the web replay and feedback packages from native bundles. Privacy posture kept: three data-adding default integrations dropped, and the installed default list is pinned by `crashReporting.test.ts`, which 8.35, 8.36 and 8.37 leave unchanged. 8.37's `attachJsHangFlamegraph` and `metricKitHangReportingMode` are opt-in and unset. The two pushes it gained earlier, `uiProfilingIntegration` and `jsHangTrackingIntegration`, are opt-in and this app sets neither option, and 8.35's experimental `enableWatchdogTerminationsV2` and Android `enableUserInteractionBreadcrumbs` stay at their defaults. 8.30's `device.connection_effective_type` (4g, 5g) is covered by "connection type" in the privacy policy. 8.36 bundles sentry-android 8.64, which fixes a main-thread hang at start or foreground, and sentry-cocoa 9.35, which no longer crashes at SDK start on a corrupt stored report; 8.37 bundles sentry-android 8.66 and sentry-cocoa 9.36, which fixes an `EXC_GUARD` crash inside `SentrySDK.start` (all read from the release notes) | `crashReporting.test.ts` and the scrubber, context and confinement suites at 8.37.0 (task #168). The release build launch and the crash-test readback at 8.37.0 are owed |
+| `@sentry/react-native` | `~8.28.1` | `~8.37.0` | 8.33 writes a fatal JS error to disk on Android before the process exits, where it was being lost (#6937), and stops importing expo-router's removed `router-store` module (#6923). 8.37 adds what the mapping lacks: an uncaught React 19 render error, which React reports straight to `ExceptionsManager` and so skips `ErrorUtils`, is now captured as a fatal through the global handler's path, `scrubEvent` included (#7043; a non-fatal call passes through, so a boundary-caught error is still reported once, read in the installed handler). It also pushes the JS scope's random trace id to the native scope after init, tracing off or not, and Metro now strips the web replay and feedback packages from native bundles. Privacy posture kept: three data-adding default integrations dropped, and the installed default list is pinned by `crashReporting.test.ts`, which 8.35, 8.36 and 8.37 leave unchanged. 8.37's `attachJsHangFlamegraph` and `metricKitHangReportingMode` are opt-in and unset. The two pushes it gained earlier, `uiProfilingIntegration` and `jsHangTrackingIntegration`, are opt-in and this app sets neither option, and 8.35's experimental `enableWatchdogTerminationsV2` and Android `enableUserInteractionBreadcrumbs` stay at their defaults. 8.30's `device.connection_effective_type` (4g, 5g) is covered by "connection type" in the privacy policy. 8.36 bundles sentry-android 8.64, which fixes a main-thread hang at start or foreground, and sentry-cocoa 9.35, which no longer crashes at SDK start on a corrupt stored report; 8.37 bundles sentry-android 8.66 and sentry-cocoa 9.36, which fixes an `EXC_GUARD` crash inside `SentrySDK.start` (all read from the release notes) | `crashReporting.test.ts` and the scrubber, context and confinement suites at 8.37.0, an Android release build cold launch past the splash, and the Android crash-test readback at 8.37.0, which also shows the trace sync (task #168; see the crash reporting section). The iOS readback at 8.37.0 is owed |
 
 **Held at the mapping, deliberately:** `react` 19.3.0 (19.3.1 is out and `react-native`'s peer range
 allows it, but `expo install --check` is a required gate and expects exactly 19.3.0, so it moves when
@@ -3792,6 +3792,35 @@ above:
   `app.navigation` entry on its trail is `/`: no `/pair` entry. On the earlier build the same
   hang had carried one.
 
+*Repeated at @sentry/react-native 8.37.0 on Android only (task #168, 2026-11-30).* This was a local
+x86_64 release build of the branch on the demo-paired `kangentic_profile` AVD (API 36). The DSN
+came from the repository variable and the crash-test flag was set as an environment variable for
+that build only. Both probe flows ran with the Maestro CLI. For the native crash, a scratchpad copy
+of `crash-test-native.yaml` sent the handled canary first, so one launch produced a JS event and a
+native crash.
+
+- The JS throw arrived as MOBILE-N at 20:57:12Z (`mechanism: onerror`, `handled: no`, fatal), from
+  the JS SDK at 8.37.0, with **one event**. That throw goes through `ErrorUtils`, then React
+  Native's default handler, then `ExceptionsManager.handleException`, which 8.37.0 now wraps. The
+  count of one is the wrap's forward guard holding on a delivered event, not just in the source.
+- The handled canary (MOBILE-6, 20:57:10Z) has the same payload keys as the 8.36.0 canary of
+  2026-11-18 23:51:24Z: tags, contexts and every context's own keys, compared key by key. Its value
+  is still the fixed `handled at crash-test`.
+- The native crash (MOBILE-2, 21:01:24Z, sentry-android 8.66.0, `mechanism: expoReactHost`) has
+  `screen: /settings`, `lens: none` and the same trail, with one `/task/[taskId] chat` entry on
+  arrival. Against the 8.36.0 native crash of 23:53:18Z it gains exactly one key,
+  `contexts.trace.parent_span_id`, and no longer carries a `debugmeta` entry.
+- **The trace sync, observed.** That native crash and the canary from the same launch (21:01:22Z)
+  share one `trace_id`. The native event's `parent_span_id` is another random span id from the JS
+  scope. These are random ids with no content, and neither docs/privacy-policy.md nor
+  docs/security.md makes any claim about trace ids, so neither changed.
+- No top-level `expo_constants` or `turbo_module` context. `react_native_context` carries
+  `turbo_module: true` and `expo: true` as booleans, as it did at 8.36.0. No console, fetch or
+  pairing-screen crumb. A JS event's only `user` field is still the server-side `geo`.
+
+Not repeated: iOS at 8.37.0 (sentry-cocoa 9.36.0), and any render error. No crash-test row throws
+during render, so the new render-error capture rests on the installed handler, read for task #168.
+
 *Still not observed, and why.* A watchdog termination: no row can cause one and a simulator
 build never reports one (`SentryWatchdogTerminationLogic` returns early on a simulator), so for
 that event the tags and trail rest on sentry-cocoa's source, read at 9.33.0 and again at 9.35.0
@@ -5133,6 +5162,73 @@ it needs two seconds of a degraded channel, and the in-process desktop never deg
 **Not proven here.** iOS: the compile, the pod install and a launch for all four native moves, and
 how headings and lists draw on 1.2.0. The Sentry crash-test readback at 8.36.0 on both platforms.
 Any phone. The 4.7.1 mapper and idle CPU measurements were not repeated on 4.7.2.
+
+### Dependency upgrade, 2026-11-30 (task #168)
+
+Task #168 took `react-native-reanimated` 4.8.0 with `react-native-worklets` 0.14.0,
+`@sentry/react-native` 8.37.0 and `react-native-svg` 15.16.2, ended the `@shopify/flash-list` hold,
+and made seven smaller moves and a lockfile refresh. Every build below is a local four-ABI release
+build of the finished branch on the `kangentic_profile` AVD (API 36, `default` image,
+demo-paired, cold-booted once). The 4.7.2 control is the 1.5.1 build already installed there from
+2026-11-22, so the open-and-pop comparison crosses two builds.
+
+**The static flag reached the build (read from the build's own output).** 4.8.0 turns shared
+element transitions on by default. `package.json` sets `ENABLE_SHARED_ELEMENT_TRANSITIONS` back to
+false, and reanimated's Gradle merges that block over its defaults without checking key names, so a
+misspelled key would be dropped without a word (`reanimatedStaticFlags.test.ts` guards the spelling).
+Every ABI's `metadata_generation_command.txt` for this checkout's reanimated module under the
+staging root carries `[ENABLE_SHARED_ELEMENT_TRANSITIONS:false]`, in 4.8.0's flag set
+(`USE_ANIMATION_BACKEND` is new there). `npm run verify:staging` passed for all 28 CMake invocations.
+
+**Launch (measured).** A cold `am start -W` reached the Agents feed in 688 ms with
+`adb logcat -b crash` empty. The buffer was read again after every check below and held nothing but
+the crash-test probe's deliberate `Sentry.nativeCrash()`.
+
+**Open and pop while a spinner turns (seen, five cycles per build).** reanimated #11540 reports a
+blank screen after popping a stack screen that runs a repeating animation. A scratchpad Maestro flow
+opened the mock's working OpenCode session, whose header spinner turns, popped it, and
+screenshotted the feed right after each pop. Five of five pops drew the full feed on 4.8.0, and
+five of five on the 4.7.2 control. Five cycles cannot rule out a rare blank pop. They show only
+that it is not the common case here.
+
+**Swap veil (seen).** The mock's `/respawn` raised the veil over the Chat lens with the header
+spinner turning. It cleared when the successor session landed, and the Terminal lens drew after
+the swap.
+
+**svg on 15.16.2 (seen).** The status spinners, lucide icons, brandmark, priority meter and a
+completed task's Summary (the `TaskSummaryCard` gradient host and the Route card's column icons) all
+drew.
+
+**Retention (measured): settles back on 4.8.0.** Task #151's protocol on the plain build: cycles
+driven with `adb shell input tap`, so no accessibility client is attached; a GC'd baseline; six
+opens of the prompt-pending session on its Chat lens; a GC by backgrounding for nine seconds; then
+two `dumpsys meminfo` samples eight seconds apart. Each pair of samples agreed.
+
+| Screen | Build | Views before / after | WebViews before / after | While open |
+|---|---|---|---|---|
+| Session, Chat lens | 4.8.0 | 445 / 446 | 0 / 0 | 816 views, 1 WebView |
+| Session, Chat lens | 4.7.2 (task #151's row) | 444 / 444 | 0 / 0 | 815 views, 1 WebView |
+
+Dalvik Heap Alloc read 4757K at baseline and 5559K after the six opens. Total PSS read 137 MB at
+rest and 255 MB after the opens, against task #151's 133 and 261 MB. That is one run each, inside
+this rig's spread, so it is not a result. An earlier Maestro-driven pass on the same build
+read 446 Views after 5, 10 and 15 opens in one process. Maestro attaches an accessibility client,
+so that pass is not the app a person runs, and the table rests on the adb run.
+
+**The crash-test readback at 8.37.0 (Android).** See the crash reporting section above: one event
+for the JS fatal through the newly wrapped `ExceptionsManager`, payload keys unchanged from 8.36.0
+apart from a random `parent_span_id`, and a shared trace id between a native crash and a JS event
+of the same launch.
+
+**Not proven here.**
+
+- iOS: the `build-ios.yml` simulator compile, which also compiles `expo-modules-core`'s worklets
+  adapter against the 0.14.0 headers, and the 8.37.0 crash-test readback.
+- A push to a killed Android app on worklets 0.14.0. That is the headless process #11400 changes.
+  A worktree build has no `google-services.json`, and the test needs a real desktop over a relay.
+- Any phone.
+- Any CPU or frame cost of 4.8.0's on-demand mapper and frame scheduling. Nothing here measured
+  it; `/profile` would.
 
 ## Credential inventory
 
