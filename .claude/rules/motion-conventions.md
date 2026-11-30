@@ -177,7 +177,8 @@ count before reading any CPU number from it.)
 stands.** It said 4.7.1 removed that loop: that a diff of `mappers.ts` 4.5.1 -> 4.7.1 deletes the
 self-re-arming `schedulingFunction(scheduledMapperRun)` and its "We always run mappers on native"
 comment, and that native then scheduled a run only from `maybeRequestUpdates()`. That diff read
-the WEB file. On 4.7.x, `mappers.native.ts` sits beside `mappers.ts`, and the native file still
+the WEB file. (The 4.5.1 read above stands: 4.5.1 shipped only `mappers.ts`, checked against its
+tag.) On 4.7.x, `mappers.native.ts` sits beside `mappers.ts`, and the native file still
 re-armed `scheduledMapperRun` every frame, comment included, through 4.7.2 (read in the installed
 4.7.2 source). `maybeRequestUpdates()` exists only in the web file. 4.8.0 is the first version
 that removes the native re-arm: a run is requested only when a mapper starts, an input changes or
