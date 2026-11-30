@@ -221,6 +221,12 @@ describe('expo-task-manager patch: the sEvents lock (Sentry MOBILE-M)', () => {
         `${step.source} must be in the same critical section as the read`
       ).toEqual([lockBlock]);
     }
+    // Every event is tracked, not only a batch's first: inside the if, a later event would be
+    // missing from the list, and an earlier finish would end the keepalive under it.
+    expect(
+      hunk.newSide.map(javaCode).join(' '),
+      'appEvents.add must follow the if (isFirstEvent) block, not sit inside it'
+    ).toMatch(/if\s*\(\s*isFirstEvent\s*\)\s*\{[^{}]*\}\s*appEvents\.add\(eventId\)\s*;/);
   });
 
   it('runs notifyTaskFinished\'s get, empty check and unmap as one critical section', () => {
