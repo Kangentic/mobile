@@ -5169,8 +5169,10 @@ Task #168 took `react-native-reanimated` 4.8.0 with `react-native-worklets` 0.14
 `@sentry/react-native` 8.37.0 and `react-native-svg` 15.16.2, ended the `@shopify/flash-list` hold,
 and made seven smaller moves and a lockfile refresh. Every build below is a local four-ABI release
 build of the finished branch on the `kangentic_profile` AVD (API 36, `default` image,
-demo-paired, cold-booted once). The 4.7.2 control is the 1.5.1 build already installed there from
-2026-11-22, so the open-and-pop comparison crosses two builds.
+demo-paired, cold-booted once). The 4.7.2 control is the build already installed there from
+2026-11-22, versionName 1.5.1 and versionCode 22, so the open-and-pop comparison crosses two builds.
+That it carried 4.7.2 is read from git, not from the APK: versionCode 22 was cut at `25caa94`, after
+4.7.2 landed at `e62cb18`, and versionCode 23 replaced it that evening.
 
 **The static flag reached the build (read from the build's own output).** 4.8.0 turns shared
 element transitions on by default. `package.json` sets `ENABLE_SHARED_ELEMENT_TRANSITIONS` back to
@@ -5182,7 +5184,9 @@ staging root carries `[ENABLE_SHARED_ELEMENT_TRANSITIONS:false]`, in 4.8.0's fla
 
 **Launch (measured).** A cold `am start -W` reached the Agents feed in 688 ms with
 `adb logcat -b crash` empty. The buffer was read again after every check below and held nothing but
-the crash-test probe's deliberate `Sentry.nativeCrash()`.
+the crash-test probe's deliberate `Sentry.nativeCrash()`. That plain build has no DSN, so
+`Sentry.init()` never ran in it. What shows 8.37.0's native SDK starting and delivering, with its
+view managers now created on demand, is the crash-test build, which carried the DSN.
 
 **Open and pop while a spinner turns (seen, five cycles per build).** reanimated #11540 reports a
 blank screen after popping a stack screen that runs a repeating animation. A scratchpad Maestro flow
