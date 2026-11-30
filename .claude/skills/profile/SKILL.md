@@ -96,10 +96,15 @@ sample window and read `Total frames rendered` at its end.
 Measured both times with the probe's `extra-mappers` variant (`src/devsupport/MapperLoad.tsx`),
 toggled in ONE process. On Reanimated 4.5.1 (2026-08-30), +64 clean, never-animating mappers took
 the idle Agents list 41% -> 70% and back to 39%, ~0.47 points each, because a native frame loop
-walked every registered mapper. Reanimated 4.7.1 removed that loop, and on 2026-10-06 (task #102)
-the same 64 mappers read 21-24% against 23-30% without them over five alternating phases: no
-measurable cost. So on 4.7.1, hunt idle CPU through FRAMES (what is moving), not through how many
-animated hooks are mounted. **Before reading CPU from that variant, check the mount count**: it
+walked every registered mapper. On 2026-10-06 (task #102) the same 64 mappers on 4.7.1 read 21-24%
+against 23-30% without them over five alternating phases: no measurable cost. So on 4.7.1, hunt
+idle CPU through FRAMES (what is moving), not through how many animated hooks are mounted.
+CORRECTED (task #168): this used to say 4.7.1 removed that loop. It did not; the per-frame re-arm
+was still in `mappers.native.ts` through 4.7.2 (the earlier reading diffed the web `mappers.ts`),
+and 4.8.0 is the first version that drops it (reanimated #11372). The 4.7.1 measurement stands, and
+why clean mappers went free with the loop still running is inferred, not traced. Whether 4.8.0
+costs less again is not measured: the `extra-mappers` arm and an idle Agents list paired with a
+frame count, on a 4.8.0 release build, are the run that would say. **Before reading CPU from that variant, check the mount count**: it
 logs `mapper-load mounted=N` on the connection trace (`EXPO_PUBLIC_KANGENTIC_CONNECTION_TRACE=1`),
 and its first 4.7.1 run was void because only one memoized row had mounted anything.
 

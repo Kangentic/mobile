@@ -1184,8 +1184,11 @@ with, and a move past the mapping lands only with its row ([dependency-upgrades.
 SDK 58 (task #140) mapped `react-native-webview` 14.0.1, `react-native-screens` ~4.30.1 and
 `react-native-safe-area-context` ~5.11.1, so those three holds came out and the versions moved
 with the mapping. It mapped `react-native-reanimated` 4.7.1 as well, and that hold came out with
-them, then came back one patch later: task #151 took 4.7.2 for an Android entering-animation fix
-(its row below). `react-native-get-random-values`, now `~2.1.0`,
+them, then came back one patch later: task #151 took 4.7.2 for an Android entering-animation fix.
+Task #168 moved it one minor past the mapping to 4.8.0 for an Android launch crash fix that 4.7.2
+lacks, together with `react-native-worklets` 0.14.0, because 4.8.x accepts only 0.14.x (their rows
+below). Expo's main branch, the next SDK, already maps exactly these two, so that SDK should end
+both holds. `react-native-get-random-values`, now `~2.1.0`,
 came out too: SDK 58 does not map it at all, so its entry silenced nothing. `@shopify/flash-list`'s
 hold ended in task #168: SDK 58's `~2.3.2` accepts the 2.3.3 it held, so it is an ordinary mapped
 `~2.3.2` dependency again. Its row had said the app sets no `drawDistance`, which was wrong
@@ -1199,8 +1202,8 @@ notes and source.
 | Package | SDK 58 maps | Held at | Why | Verified by |
 |---|---|---|---|---|
 | `react-native-gesture-handler` | `~3.3.0` | `~3.5.0` | Android fixes on the paths the terminal pinch and list presses use: 3.4 cancels gestures on a native `ACTION_CANCEL` (#4589), fixes an NPE when a cancel finishes a handler mid-transition (#4584), and stops the tap that halts a fling from also firing a press (#4548); 3.5 cancels native touches before terminal event cleanup (#4637). If 3.5.0 misbehaves on a device, fall back to the mapping | TerminalPane suites; device pinch, pan and fit |
-| `react-native-reanimated` | `4.7.1` | `4.7.2` | One patch past the mapping, an exact pin, taken for the Android layout-animation fixes in 4.7.2. The one that earns the hold: an entering view stays visible when its only frame is dropped under reduced motion, which is the shape `ConnectionBanner`'s `FadeIn` has, on the condition the CI emulator runs in (all three animation scales at 0). The same release also shows an entering view that only transforms when Android diffs props, applies a layout change that arrives before an entering animation starts, and drops animated-props updates that arrive after a view unmounts. Whether this is what left the session swap veil invisible on paired E2E run 37559159800 is probable, not proven, so the veil still has no `entering` (`.claude/rules/motion-conventions.md`). Pairs with `react-native-worklets` 0.13.1 (4.7.x accepts 0.13.x). If 4.7.2 misbehaves on a device, fall back to the mapping, 4.7.1 | `ConnectionBanner` and `SessionSwapVeil` suites; a release build cold launch on the Android emulator, where the swap veil showed and cleared (task #151). The banner is the app's only `entering`, and the demo's in-process desktop never degrades the channel, so it was not seen there: it rests on its suite and on the paired E2E suite in CI, whose emulator runs with animation scales at 0 |
-| `react-native-worklets` | `0.13.0` | `0.13.1` | One patch past the mapping, and nothing that ships changes: 0.13.1 only corrects its Jest resolver and nightly version bump. Taken so the package reads latest | a release build and cold launch |
+| `react-native-reanimated` | `4.7.1` | `4.8.0` | One minor past the mapping, an exact pin, taken for an Android launch crash: 4.7.x parsed the system transition animation scale as a string while its native proxy installed, so a device that stores it as `1,0` could not start the app (#10816, fixed in 4.8.0 by #10824 and not in 4.7.2; read from `NativeProxy.kt` at both tags, not reproduced here). It keeps every 4.7.2 Android layout-animation fix that earned the previous hold (task #151). The one that mattered: an entering view stays visible when its only frame is dropped under reduced motion, which is the shape `ConnectionBanner`'s `FadeIn` has on the CI emulator (all three animation scales at 0). Whether that is what left the session swap veil invisible on paired E2E run 37559159800 is probable, not proven, so the veil still has no `entering` (`.claude/rules/motion-conventions.md`). 4.8.0 also runs mappers only when an input changes (#11372, read from source, not measured here). Shared element transitions, on by default from 4.8.0, are turned off in `package.json` because nothing in the app has a `sharedTransitionTag` (`reanimatedStaticFlags.test.ts` pins both). 4.8.0 needs `react-native-screens` 4.27 or newer on Android (#11388); the app has ~4.30.1. Pairs with `react-native-worklets` 0.14.0 (4.8.x accepts only 0.14.x). If 4.8.0 misbehaves on a device, fall back to 4.7.2 with worklets 0.13.1, not to the mapping | `ConnectionBanner`, `SessionSwapVeil`, session-swap, `AgentStatusIcon` and `SectionLandingPulse` suites at 4.8.0 (task #168). The banner is the app's only `entering`, and the demo's in-process desktop never degrades the channel, so it rests on its suite and on the paired E2E suite in CI, whose emulator runs with animation scales at 0 |
+| `react-native-worklets` | `0.13.0` | `0.14.0` | `react-native-reanimated` 4.8.0, held for its Android launch crash fix, accepts only worklets 0.14.x, so this moves as its partner (task #168). Its own gains, read from the release notes and source and not measured here: the UI runtime requests a native frame only when work is queued (#11372), and on Android the frame queue stays paused in a process with no Activity and no headless JS task, such as the killed-app push process (#11400). `expo-modules-core` 58.2.0 compiles its worklets adapter against these headers; the stable API header is unchanged from 0.13.1, and Expo's own 0.14.0 bump touched only the peer range. If it misbehaves, fall back together with reanimated to 0.13.1 and 4.7.2 | `backgroundPushTask.test.ts` at 0.14.0 (task #168) |
 | `react-native-svg` | `15.16.0` | `15.16.2` | Two patches past the mapping, and nothing in either reaches this app. 15.16.1: SwiftPM support and React Native 0.89 JNI calls, neither of which this app uses yet. 15.16.2 (task #168): TypeScript types for React Native's strict TypeScript API (a narrowed `SvgProps`), null-coalescing on two native-handle reads this app never calls, the Android touch sound moved into a platform file (this app attaches no press handler to any svg element), and two web-only fixes. No native or codegen change. Taken so the package reads latest | `npm run typecheck` (the narrowed `SvgProps` reaches lucide's icons) and the component suites that render svg hosts (task #168) |
 | `react-native-pager-view` | `9.0.7` | `10.0.3` | Android fixes the Board sits on, all still in the 10.0.3 source: a mostly vertical drag goes to the scrollview under the pager (#1218), `setPage` reaches pages added in the same commit (#1212), a swiped pager reports settling until it rests (#1201), pages added to an empty pager show (#1197). 10.0.3 adds iOS fixes the Board reaches: the scroll delegate no longer re-adopts itself when the page count changes (#1147, a stack overflow on 10.0.0), a `setPage` sent mid-slide keeps its target, and a page safe-area hang is fixed (#1237, in 10.0.2). It also changes Android `setPage`, which now scrolls past every page between the current one and the target, where 10.0.0 jumped next to the target first. 10 makes `PagerView` a function component (#1213); `useRef<PagerView>` and `setPage(index)` both still hold, and `setPage` gained an optional second argument. If 10.0.3 misbehaves on a device, fall back to the mapping | Board on the emulator, release build (task #151): swipes, vertical list drags, chip-to-page sync and a chip tap to a far column. The paired board-move flow in CI. No phone has run 10.0.3 yet |
 | `@sentry/react-native` | `~8.28.1` | `~8.37.0` | 8.33 writes a fatal JS error to disk on Android before the process exits, where it was being lost (#6937), and stops importing expo-router's removed `router-store` module (#6923). 8.37 adds what the mapping lacks: an uncaught React 19 render error, which React reports straight to `ExceptionsManager` and so skips `ErrorUtils`, is now captured as a fatal through the global handler's path, `scrubEvent` included (#7043; a non-fatal call passes through, so a boundary-caught error is still reported once, read in the installed handler). It also pushes the JS scope's random trace id to the native scope after init, tracing off or not, and Metro now strips the web replay and feedback packages from native bundles. Privacy posture kept: three data-adding default integrations dropped, and the installed default list is pinned by `crashReporting.test.ts`, which 8.35, 8.36 and 8.37 leave unchanged. 8.37's `attachJsHangFlamegraph` and `metricKitHangReportingMode` are opt-in and unset. The two pushes it gained earlier, `uiProfilingIntegration` and `jsHangTrackingIntegration`, are opt-in and this app sets neither option, and 8.35's experimental `enableWatchdogTerminationsV2` and Android `enableUserInteractionBreadcrumbs` stay at their defaults. 8.30's `device.connection_effective_type` (4g, 5g) is covered by "connection type" in the privacy policy. 8.36 bundles sentry-android 8.64, which fixes a main-thread hang at start or foreground, and sentry-cocoa 9.35, which no longer crashes at SDK start on a corrupt stored report; 8.37 bundles sentry-android 8.66 and sentry-cocoa 9.36, which fixes an `EXC_GUARD` crash inside `SentrySDK.start` (all read from the release notes) | `crashReporting.test.ts` and the scrubber, context and confinement suites at 8.37.0 (task #168). The release build launch and the crash-test readback at 8.37.0 are owed |
@@ -4423,8 +4426,10 @@ while the native views are retained anyway.
 ### Idle CPU: the app costs half a core doing nothing, and it is Reanimated's per-frame flush (Reanimated 4.5.1)
 
 **Open finding, measured but not fixed** - on Reanimated 4.5.1. The registered-mapper part of it
-went away with 4.7.1, which removed the per-frame loop; see "Registered mappers on Reanimated
-4.7.1 (measured): free" below before quoting anything in this section as current. An idle Agents list on a release build costs **~50% of a
+measured free on 4.7.1; see "Registered mappers on Reanimated 4.7.1 (measured): free" below
+before quoting anything in this section as current. (This sentence used to add that 4.7.1
+removed the per-frame loop. It did not: the native re-arm was still in `mappers.native.ts` through
+4.7.2, and 4.8.0 is the first version without it, task #168. See the correction in that section.) An idle Agents list on a release build costs **~50% of a
 core** while rendering ~84 frames per second that nobody asked for. Jank is 0.11%, the GPU is at
 1 ms, and `dumpsys gfxinfo` calls it perfectly smooth - which is exactly the blind spot the
 frequency gate in `.claude/rules/motion-conventions.md` warns about.
@@ -4562,9 +4567,10 @@ Two conclusions, each carried by one row:
    measurement the "hwui share rose" percentage table appeared to contradict (see the
    denominator note above).
 2. **On Reanimated 4.5.1, idle CPU scaled almost linearly with the number of REGISTERED mappers,
-   dirty or not: ~0.47 points each.** (4.7.1 removed the frame loop behind this, and the same
-   probe measured 64 registered clean mappers as free there: see "Dependency refresh, 2026-10
-   (task #102)".) 64 permanently-clean mappers (a shared value nothing ever changes)
+   dirty or not: ~0.47 points each.** (The same probe measured 64 registered clean mappers as
+   free on 4.7.1: see "Dependency refresh, 2026-10 (task #102)". This note used to say 4.7.1
+   removed the frame loop behind this; it did not, the native re-arm ran through 4.7.2, and 4.8.0
+   is the first version without it, task #168.) 64 permanently-clean mappers (a shared value nothing ever changes)
    added ~30 points and removing them took it straight back. The per-vsync flush walks the
    registered set; "mapperRun skips clean mappers" is true of the callback body and false of the
    walk's cost. The jump landed mid-sample exactly as the FlashList rows re-rendered and mounted
@@ -4910,9 +4916,19 @@ compiled in), five phases off / extra / off / extra / off, two 40-second windows
 | off | 0 | 25%, 24.5% | ~57/s |
 
 The same 64 mappers cost ~29 points on 4.5.1 (2026-08-30). On 4.7.1 they cost nothing this rig
-can resolve, which is what removing the self-re-arming frame loop predicted. The 4.5.1 figure is
-the historical one; it was not re-run against the fixed probe, because the 4.5.1 cost is already
-measured and the open question was 4.7.1.
+can resolve. The 4.5.1 figure is the historical one; it was not re-run against the fixed probe,
+because the 4.5.1 cost is already measured and the open question was 4.7.1.
+
+**CORRECTED (task #168): the measurement stands, the mechanism it was credited to does not.** This
+paragraph said the result was "what removing the self-re-arming frame loop predicted", resting on
+a diff of `mappers.ts` 4.5.1 -> 4.7.1. On 4.7.x that is the web file. The native file beside it,
+`mappers.native.ts`, still re-armed `scheduledMapperRun` every frame under its "We always run
+mappers on native" comment through 4.7.2, read in the installed 4.7.2 source. 4.8.0 is the first
+version that drops the re-arm and requests a run only on demand (`requestMapperRun`, reanimated
+#11372). Why clean mappers went free on 4.7.1 with the loop still running is inferred, not traced:
+`mapperRun()` skips its walk over the sorted mappers while `isAnyMapperDirty` is false. Whether
+4.8.0 is cheaper again is not measured. The run that would say is this probe's `extra-mappers`
+arm and an idle Agents list paired with a frame count, on a 4.8.0 release build (`/profile`).
 
 **The first attempt was void, and why is the reusable part.** Run against the three arms, the probe
 raised `dumpsys meminfo` Views by only 8 or 9 (one row's `EXTRA_MAPPERS_PER_ROW`) where 64 were

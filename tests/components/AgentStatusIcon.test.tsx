@@ -585,7 +585,8 @@ describe('the screen motion gate', () => {
  * that registered a dead `useAnimatedProps` and a dead `useAnimatedStyle` paid
  * for both on every frame - measured at ~0.47 CPU points per registered mapper
  * on a release build (see the REACT-NATIVE-5 section of docs/developer-guide.md).
- * 4.7.1 removed that loop and measures clean mappers free, but a mapper's writes
+ * 4.7.1 measures clean mappers free (the loop itself ran through 4.7.2; 4.8.0
+ * is the first version without it, task #168), but a mapper's writes
  * still outlive a FlashList recycle (motion-conventions.md), so the split stands.
  * The split moved those hooks into children mounted only on the animating
  * branch, so these assert the hooks are NOT called at all on a non-animating
