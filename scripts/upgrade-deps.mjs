@@ -98,8 +98,9 @@ const TRACKS = { '@react-native/jest-preset': 'react-native' };
 /**
  * Packages that release together or must match exactly, and that the SDK does not map. Tooling
  * that merely peers on another package stays apart: the peer check below reports the conflict when
- * two collide. That is also how `react-native-reanimated` (mapped) and `react-native-worklets`
- * (held) stay coupled: reanimated peers on `react-native-worklets: 0.13.x`.
+ * two collide. That is also how `react-native-reanimated` and `react-native-worklets`, each held
+ * past the mapping as its own group, stay coupled: reanimated 4.8.0 peers on
+ * `react-native-worklets: 0.14.x`.
  *
  * `agree` says what members' targets must share: `version` for a set published under one number.
  * A group without it may hold different numbers, as the @xterm addons do.

@@ -76,7 +76,9 @@ function inLayer(shape: ActivityShape, layer: MarkLayer): boolean {
  * mark with ZERO animated mappers registered. On Reanimated 4.5.1 that was a
  * CPU matter: its per-vsync flush walked every registered mapper, and 64 clean
  * ones took the Agents list from ~41% to ~70% (~0.47 points each, release
- * build). 4.7.1 removed that loop and the same 64 measure free (task #102).
+ * build). The same 64 measure free on 4.7.1 (task #102), though the native
+ * per-frame re-arm was still there through 4.7.2; 4.8.0 is the first version
+ * without it (task #168, motion-conventions.md has the correction).
  * The animated variants still mount their hooks ONLY on the branch that
  * animates, because a mapper's writes outlive a FlashList recycle and a dirty
  * one runs every frame (motion-conventions.md).

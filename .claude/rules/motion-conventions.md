@@ -69,8 +69,10 @@ Tab switches never slide: peers are not a hierarchy.
   `exiting=` preset (`ConnectionBanner`, `SessionSwapVeil`): Reanimated removes an exiting view
   only in the animation's finished callback on the UI runtime
   (`react-native-reanimated/src/layoutReanimation/animationsManager.native.ts`, the
-  `shouldRemoveView` / `EXITING` branch, unchanged through 4.7.2 even though 4.7.0 made the new
-  layout-animations engine the default), so a lost frame leaves the banner or veil on screen. If one of those is ever reported stuck
+  `shouldRemoveView` / `EXITING` branch, which 4.7.0 left in place when it made the new
+  layout-animations engine the default; 4.8.0 changed the file, but read at 4.8.0 the exiting view
+  is still removed only in that finished callback), so a lost frame leaves the banner or veil on
+  screen. If one of those is ever reported stuck
   after a resume, start here, and ask whether the spinners still turned: a dead frame loop
   freezes all of them at once.
 - **The ENTERING mirror has been observed, and it is why a covering surface arrives opaque.**
@@ -84,13 +86,14 @@ Tab switches never slide: peers are not a hierarchy.
   failing flow's `device-logcat.txt` is `Skipping invisible child ... viewIdResName: <testID>`
   repeated while the node is mounted. Reanimated 4.7.2 (task #151) carries an upstream fix for
   an Android entering view left invisible when its only frame is dropped under reduced motion,
-  which fits this failure. The link is probable, not proven: nothing reran the flow on 4.7.2.
-  The ban does not depend on it, so 4.7.2 is not a reason to give the veil its `entering` back.
+  which fits this failure, and 4.8.0 (task #168) carries the same fix. The link is probable, not
+  proven: nothing reran the flow on 4.7.2. The ban does not depend on it, so neither 4.7.2 nor
+  4.8.0 is a reason to give the veil its `entering` back.
 - Never `setState` from a gesture or scroll handler. Use a shared value plus `useAnimatedStyle`.
 - Never read or write a shared value during render. It fires mid-reconciliation, and a re-render
   you did not cause replays the write. Touch shared values only in worklets, handlers and effects.
 - Prefer `.get()` and `.set()` over direct `.value` access. On Reanimated 4 (this project pins
-  4.7.2, one patch past the 4.7.1 that SDK 58 maps) they are the documented
+  4.8.0, one minor past the 4.7.1 that SDK 58 maps) they are the documented
   compiler-safe form; direct `.value` is the shape the React
   Compiler cannot see through. The two places that predated this (`PressScale.tsx` and the Agents
   feed's section pulse, now `src/screens/home/SectionLandingPulse.tsx`) have both been converted.
@@ -160,19 +163,29 @@ per registered mapper, dirty or not**. An earlier revision of this paragraph cla
 were skipped for free; that was read out of `mapperRun()`'s early-continue and did not survive the
 experiment.
 
-**4.7.1 removed that loop, and a registered CLEAN mapper is now free: measured (task #102,
-2026-10-06).** A diff of `mappers.ts` 4.5.1 -> 4.7.1 deletes the self-re-arming
-`schedulingFunction(scheduledMapperRun)` and its "We always run mappers on native" comment; native
-now schedules a run only from `maybeRequestUpdates()`, when a mapper's input shared value changes,
-the same on-demand path web always used. Read from source, that was a hypothesis, so it was then
-measured the same way the 4.5.1 cost was: the `extra-mappers` arm, in ONE process on a 4.7.1
-release build (the demo-paired `kangentic_profile` AVD, cold-booted), five phases off / extra /
-off / extra / off with two 40-second windows each. The probe logged **64 mounted mapper units in
-both extra phases and 0 in every off phase**, and idle CPU read 21-24% with them against 23-30%
-without, frames flat at ~57 a second throughout. On 4.5.1 the same 64 cost ~29 points. (The
-first attempt that day was void: the probe read the variant without subscribing, so only one
-memoized row ever mounted its mappers. It now subscribes and logs `mapper-load mounted=N` on the
-connection trace; check that count before reading any CPU number from it.) Practical consequences:
+**On 4.7.1 a registered CLEAN mapper is free: measured (task #102, 2026-10-06).** It was measured
+the same way the 4.5.1 cost was: the `extra-mappers` arm, in ONE process on a 4.7.1 release build
+(the demo-paired `kangentic_profile` AVD, cold-booted), five phases off / extra / off / extra / off
+with two 40-second windows each. The probe logged **64 mounted mapper units in both extra phases
+and 0 in every off phase**, and idle CPU read 21-24% with them against 23-30% without, frames flat
+at ~57 a second throughout. On 4.5.1 the same 64 cost ~29 points. (The first attempt that day was
+void: the probe read the variant without subscribing, so only one memoized row ever mounted its
+mappers. It now subscribes and logs `mapper-load mounted=N` on the connection trace; check that
+count before reading any CPU number from it.)
+
+**CORRECTED (task #168): the mechanism this paragraph first gave was wrong. The measurement
+stands.** It said 4.7.1 removed that loop: that a diff of `mappers.ts` 4.5.1 -> 4.7.1 deletes the
+self-re-arming `schedulingFunction(scheduledMapperRun)` and its "We always run mappers on native"
+comment, and that native then scheduled a run only from `maybeRequestUpdates()`. That diff read
+the WEB file. On 4.7.x, `mappers.native.ts` sits beside `mappers.ts`, and the native file still
+re-armed `scheduledMapperRun` every frame, comment included, through 4.7.2 (read in the installed
+4.7.2 source). `maybeRequestUpdates()` exists only in the web file. 4.8.0 is the first version
+that removes the native re-arm: a run is requested only when a mapper starts, an input changes or
+a props flush is queued (`requestMapperRun`, reanimated #11372, read in the installed 4.8.0
+source). Why clean mappers measured free on 4.7.1 with the loop still running is inferred, not
+traced: `mapperRun()` skips its walk over the sorted mappers while `isAnyMapperDirty` is false.
+Whether 4.8.0 lowers idle CPU further is not measured, and nothing here claims it until `/profile`
+does. Practical consequences:
 
 - **Register an animated hook only on the branch that animates - still.** The reason has
   narrowed, not gone. On 4.7.1 a registered mapper whose inputs never change costs nothing

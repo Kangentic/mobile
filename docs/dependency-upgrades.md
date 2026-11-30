@@ -82,9 +82,9 @@ the "Dependencies held past the Expo SDK mapping" table in the
 and reason itself.
 
 Two couplings the mapping does not express are kept anyway. `react-native-reanimated` and
-`react-native-worklets` are both held (reanimated since task #151, one patch past the mapping), and
-each is its own group, so reanimated's peer range on worklets (`0.13.x`) is what reports a worklets
-move that would break it. `@react-native/jest-preset`
+`react-native-worklets` are both held (reanimated since task #151, and one minor past the mapping at
+4.8.0 since task #168), and each is its own group, so reanimated's peer range on worklets (`0.14.x`
+at 4.8.0) is what reports a worklets move that would break it. `@react-native/jest-preset`
 is not mapped and peers only on `react`, so nothing would notice it drifting off `react-native`: it
 moves in whichever group moves `react-native`, to the same version.
 

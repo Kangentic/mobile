@@ -680,9 +680,10 @@ them up is how the last investigation chased the wrong cause for two weeks:
   cost a core. `dumpsys gfxinfo` will call an app perfectly smooth while it burns one. **Pair every
   CPU sample with a frame count over the same window** (reset gfxinfo first): high CPU at ZERO
   frames is non-drawing work. On Reanimated 4.5.1 that was the per-vsync mapper walk, ~0.5 CPU
-  points per REGISTERED mapper, dirty or not; Reanimated 4.7.1 (task #102) removed that loop, and
-  64 registered clean mappers measured no cost, so on 4.7.1 look at what is MOVING (frames) first.
-  `/profile` carries the procedure.
+  points per REGISTERED mapper, dirty or not; on 4.7.1 (task #102) 64 registered clean mappers
+  measured no cost, so look at what is MOVING (frames) first. (It used to say 4.7.1 removed that
+  loop: wrong, read from the web file. The native re-arm ran through 4.7.2 and 4.8.0 is the first
+  version without it, task #168; any 4.8.0 saving is unmeasured.) `/profile` carries the procedure.
 - **Memory:** `adb shell dumpsys meminfo <pkg>` - `Views`/`WebViews` from the **Objects** block,
   `Heap Alloc` from the **Dalvik Heap** row, never `Java Heap` from App Summary (that is PSS).
   **Force a GC before reading any delta**: `Views` climbing right after a pop is the normal state

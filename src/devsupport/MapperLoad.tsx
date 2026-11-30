@@ -26,8 +26,10 @@ const MOUNT_REPORT_DEBOUNCE_MS = 500;
  * driver cost - measured in ONE process per
  * `.claude/rules/performance-claims-are-measured.md`. Answered twice: ~0.47 CPU
  * points per registered mapper on Reanimated 4.5.1, whose per-frame flush
- * walked the registered set, and no measurable cost on 4.7.1, which removed
- * that loop (task #102; motion-conventions.md). Re-run it on a Reanimated bump.
+ * walked the registered set, and no measurable cost on 4.7.1 (task #102;
+ * motion-conventions.md). That used to say 4.7.1 removed the loop; it did not,
+ * the native re-arm ran through 4.7.2 and 4.8.0 is the first version without
+ * it (task #168). 4.8.0 is not yet measured. Re-run it on a Reanimated bump.
  *
  * It SUBSCRIBES to the variant. It used to read it at render time, so a switch
  * reached only rows that happened to re-render (the feed's rows are memoized):
