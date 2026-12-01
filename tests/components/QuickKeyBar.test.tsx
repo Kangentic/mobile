@@ -1,6 +1,6 @@
 import React from 'react';
 import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { ArrowBigUp, ArrowBigUpDash, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Move, Paperclip, type LucideIcon } from 'lucide-react-native';
 import { ThemeProvider, darkTerminalTheme } from '@/components';
 import { QuickKeyBar } from '@/components/terminal/QuickKeyBar';
@@ -377,6 +377,38 @@ describe('QuickKeyBar Shift', () => {
       [SESSION_ID, shifted],
     ]);
     expect(shiftState()).toBe('locked');
+  });
+
+  it('spends a one-shot Shift on one Tab even when a second Tab lands before the bar re-renders', async () => {
+    await renderBar();
+    await tapShiftAt(1_000);
+    // fireEvent.press lets React re-render between two presses. The host View's
+    // onClick (Pressable's accessibility activation) calls onPress synchronously,
+    // so both taps run the handler from the render that still showed Shift on.
+    const tapTab = screen.getByTestId('quick-key-tab').props.onClick as (event: { nativeEvent: object }) => void;
+    await act(async () => {
+      tapTab({ nativeEvent: {} });
+      tapTab({ nativeEvent: {} });
+    });
+
+    expect(writeTerminalMock().mock.calls).toEqual([
+      [SESSION_ID, '\x1b[Z'],
+      [SESSION_ID, '\t'],
+    ]);
+    expect(shiftState()).toBe('off');
+  });
+
+  // Android's double-tap timeout, 300 ms, inclusive.
+  it.each([
+    [300, 'locked'],
+    [301, 'off'],
+  ])('a second Shift tap %i ms after the first leaves Shift %s', async (gapMs, expected) => {
+    await renderBar();
+
+    await tapShiftAt(1_000);
+    await tapShiftAt(1_000 + gapMs);
+
+    expect(shiftState()).toBe(expected);
   });
 
   it('draws off as an outline arrow on the plain key, unselected', async () => {
