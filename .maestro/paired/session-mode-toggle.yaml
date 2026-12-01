@@ -32,12 +32,20 @@ appId: com.kangentic.mobile
     visible:
       id: "quick-key-esc"
     timeout: 15000
+- assertVisible:
+    id: "quick-key-attach"
 - tapOn:
     id: "session-mode-chat"
 - extendedWaitUntil:
     visible:
       id: "composer-input"
     timeout: 10000
+# The two-row composer (task #172, G2): the paperclip sits under the field
+# beside the mic and Send. Visible only: the system pickers are not driven.
+- assertVisible:
+    id: "composer-attach"
+- assertVisible:
+    id: "composer-send"
 - assertNotVisible:
     id: "quick-key-esc"
 - tapOn:
