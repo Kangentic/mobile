@@ -34,10 +34,13 @@ app/                           # expo-router route wrappers (thin - render the s
   completed-task.tsx            # a finished task: Conversation, Summary (the desktop's header
                                 #   strip + report cards) and Description segments
   create-task.tsx, edit-task.tsx, move-task.tsx, task-actions.tsx, project-picker.tsx,
-  section-filter.tsx, task-artifacts.tsx
+  section-filter.tsx, task-artifacts.tsx, attach-source.tsx
                                 #   native form-sheet routes (they replaced the custom board sheets;
                                 #   section-filter is the Agents feed's Show sections sheet;
-                                #   task-artifacts lists a task's links, protocol 0.28.0)
+                                #   task-artifacts lists a task's links, protocol 0.28.0;
+                                #   attach-source is the paperclip's Photos / Camera / Files sheet,
+                                #   protocol 0.32.0, the one sheet opened OVER another: New task
+                                #   and Edit task push it)
   command-terminal.tsx          # an open Command Terminal (protocol 0.20.0): its own screen, not a
                                 #   mode of the task session view (no task, swap, Resume or archive)
   command-terminals.tsx, command-terminal-actions.tsx
@@ -211,6 +214,14 @@ src/
                   #   activity mark shapes + spin/march timing, the priority meter's bar
                   #   numbers from meter.json) - syncBranding.mjs owns them
   pairing/        # QR validation, device identity, the IKpsk0 pairing state machine, trust anchor storage
+  attachments/    # Files from the phone (protocol 0.32.0's upload-attachment, task #172). Pure:
+                  #   the caps from the protocol, the chip caption and the "Not sent" copy, the
+                  #   names a file goes under (a re-encoded picture ends .jpg: the desktop types
+                  #   a stored file by its extension), which pictures are re-encoded, the piece
+                  #   plan, and the draft keys. Plus attachmentPicker.ts, the native glue: the
+                  #   three system pickers, the 2048 px JPEG re-encode (drops EXIF and location,
+                  #   turns HEIC into JPEG) and the piece reads. The uploader lives in
+                  #   connection/attachmentUpload.ts, the drafts in state/attachmentStore.ts
   channel/        # Relay WebSocket transport, KK session manager (responder), slot derivation,
                   #   capability client, typed verb client, feed router, subscription manager
                   #   (whose cold-start fan-out - one read-board per project, one read-stream per
@@ -291,7 +302,9 @@ src/
                   #   channel-fed, in-memory; resume, the one Resume attempt per task that the
                   #   session screen, header and long-press hub share; commandTerminal, the
                   #   Command Terminal starts, resumes and stops in flight and each project's
-                  #   Earlier list (protocol 0.24.0); workflow, the workflow reads
+                  #   Earlier list (protocol 0.24.0); attachment, the picked files per draft
+                  #   (a session, New task, Edit task) and where each upload stands, in memory
+                  #   only (protocol 0.32.0); workflow, the workflow reads
                   #   and a Pause or Resume in flight) + the non-Zustand
                   #   terminalFeed PTY ring buffers +
                   #   memoryShed (registers the OS-memory-pressure reactions; lives here rather
@@ -582,7 +595,7 @@ Full detail lives in [docs/architecture.md](docs/architecture.md) and
   initiates the KK handshake and owns the ~2 minute rekey timer; the phone is the responder.
   Version negotiation is bound into the prologue to close downgrade attacks.
 - **Capability allowlist:** the channel proves which device is connected; a desktop-enforced
-  allowlist decides what it may do. Thirteen verbs (`read-stream`, `read-board`, `read-diff`,
+  allowlist decides what it may do. Fourteen verbs (`read-stream`, `read-board`, `read-diff`,
   `send-user-message`, `move-task`, `answer-permission-prompt`, `interactive-terminal`,
   `board-tool-read`, `board-tool-write`, `register-push`, since protocol 0.15.0
   `start-session`, which the phone sends only for Resume, gated on a desktop flag that arrives
@@ -592,9 +605,13 @@ Full detail lives in [docs/architecture.md](docs/architecture.md) and
   a Command Terminal, gated on the snapshot's `commandTerminalsOffered`, and since 0.24.0 lists
   the Earlier conversations of ended ones and resumes one (`list-earlier`, `resume`, gated on
   `earlierConversationsOffered`); a terminal is the
-  project's agent CLI, never a shell, and the phone holds its input until the agent is classified);
+  project's agent CLI, never a shell, and the phone holds its input until the agent is classified;
+  and since 0.32.0 `upload-attachment`, which carries a picked file's BYTES in, in pieces, into a
+  folder the desktop chooses, then pastes it into a live session as a desktop drop does or stores
+  it on a task: the phone never names a path and nothing is read back, gated on the snapshot's
+  `attachmentsOffered`);
   **the default pairing grant is all
-  thirteen** (`DEFAULT_PAIRING_CAPABILITIES` in the desktop's `pairing-service.ts` - pairing proves
+  fourteen** (`DEFAULT_PAIRING_CAPABILITIES` in the desktop's `pairing-service.ts` - pairing proves
   possession of both devices, so pairing is the approval). The per-verb allowlist exists to
   NARROW a device from the desktop's devices panel, not as a default-deny gate.
   **There is no shell, file, or arbitrary-command verb in the protocol - absent, not filtered.**
