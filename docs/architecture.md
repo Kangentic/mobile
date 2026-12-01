@@ -922,11 +922,18 @@ phone to the desktop, then into a running agent or onto a task.
   held composer (files go only to a running session), and Edit task for a workflow task (as on
   the desktop). It opens the `attach-source` form sheet (Photos, Camera, Files), titled "Send to
   the agent" in a session and "Attach to the task" on a task sheet. From the task sheets that is
-  a sheet opened over a sheet, proved on an Android release build and the iOS simulator.
+  a sheet opened over a sheet. On an Android release build the task sheet stays drawn under it.
+  On the iOS simulator (build-ios.yml run 46619364821, 2026-12-01) iOS hides the task sheet while
+  the source sheet is up, but keeps it: with the source sheet swiped away, New task came back
+  with its typed title and the paperclip opened the source sheet again. react-native-screens
+  presents each modal from the one under it (`RNSScreenStack.mm`), so nothing is dismissed.
 - **What happens to a file.** A photo from Photos or Camera is decoded at a 2048 px long edge and
   saved as JPEG at 0.8 (`src/attachments/attachmentPicker.ts`): it shrinks, loses its EXIF and
   location, and HEIC becomes JPEG, under a name ending `.jpg` because the desktop types a stored
-  file by its extension. A GIF or WebP under the cap is kept as it is (an animation would stop).
+  file by its extension. A photo Android names only by an id (the system photo picker hands over
+  its media id, `18.jpg`; the camera a UUID; seen 2026-12-01) goes as `photo-<date>-<time>.jpg`
+  instead (`photoAttachmentName`), the name a photo with no name gets anyway. A GIF or WebP
+  under the cap is kept as it is (an animation would stop).
   A file from Files goes as it is, except HEIC and HEIF, which agents cannot attach. Anything
   over 10 MiB is "Not sent: over 10 MB" before the desktop is asked.
 - **Where it goes.** The Terminal lens pastes each file into the agent's input as soon as it
@@ -947,7 +954,13 @@ phone to the desktop, then into a running agent or onto a task.
   since a paste whose answer was lost may already be in the agent's input: a failed one reads
   "File not sent" on the Terminal lens's notice line and the paperclip pastes the held upload
   again. A task sheet closed without saving discards its uploads, so none sit against the
-  device's cap of eight unused uploads.
+  device's cap of eight unused uploads. The desktop refuses a paste only while the agent has
+  turned bracketed paste OFF (its `paste-uploads.ts`), which is how an agent marks a prompt or
+  dialog as open. Seen 2026-12-01 with Claude Code 2.1.333: a paste sent while its permission
+  dialog was open was answered `pasted` (the desktop did not see bracketed paste turned off), the
+  dialog swallowed it, and the input was empty once the dialog closed. A file dropped on the
+  desktop's own terminal takes the same path, so the phone is left matching it and the fix
+  belongs in the desktop's paste rule, which also knows the session's activity state.
 - **Where it is held.** `src/state/attachmentStore.ts`, in memory only, keyed by draft (a
   session id, `create:<projectId>`, `edit:<taskId>`), and wiped with the rest of the desktop's
   content on unpair.
