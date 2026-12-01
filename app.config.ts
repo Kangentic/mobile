@@ -36,7 +36,7 @@ const config: ExpoConfig = {
   name: 'Kangentic',
   slug: 'mobile',
   owner: 'kangentic',
-  version: '1.6.1',
+  version: '1.7.0',
   orientation: 'portrait',
   scheme: ['kangentic-pair', 'kangentic'],
   userInterfaceStyle: 'dark',
@@ -315,7 +315,19 @@ const config: ExpoConfig = {
     // holds no registration for this phone (protocol 0.30.0, desktop v0.65.0,
     // kangentic #968), and a Command Terminal started from the phone writes its
     // session through the screen's own navigation object (Sentry MOBILE-K).
-    buildNumber: '27',
+    //
+    // 28 is the v1.7.0 release cut 2026-12-01, for an App Store submission. 27
+    // is spent, tagged ios-b27, and 1.6.1 is live. New native modules for
+    // attachments from the phone (protocol 0.32.0's upload-attachment, desktop
+    // v0.67.0): expo-image-picker, expo-document-picker, expo-image-manipulator
+    // and expo-file-system, with the photo library and camera strings reworded
+    // to cover picked photos. Native dependencies moved: react-native-reanimated
+    // 4.8.0 with react-native-worklets 0.14.0, @sentry/react-native 8.37.0 and
+    // react-native-svg 15.16.2. The rest is cross-platform: the paperclip and
+    // the Shift and arrow quick keys, and alerts that carry the desktop's time
+    // (protocol 0.31.0's ActivityEvent.at). No App Privacy change: picked photos
+    // and files go only to the paired desktop, end-to-end encrypted.
+    buildNumber: '28',
     infoPlist: {
       // US export-compliance declaration. `false` asserts the app uses only
       // EXEMPT encryption, which is what App Store Connect stops asking about.
@@ -608,13 +620,22 @@ const config: ExpoConfig = {
     // Android-only; it is the cross-platform list on ios.buildNumber's 27
     // above.
     //
+    // 25 is the v1.7.0 release cut 2026-12-01, going to the PRODUCTION track as
+    // a full release. 24 is spent, tagged android-vc24. Android-only: each alert
+    // shows its age, the Stay connected notification and channel are reworded,
+    // and the expo-task-manager patch locks sEvents so a push to a warm app
+    // cannot crash it (Sentry MOBILE-M). Photos come from the system photo
+    // picker, and the prebuilt manifest declares no READ_MEDIA_IMAGES (storage
+    // reads stay capped at API 32). The rest is the cross-platform list on
+    // ios.buildNumber's 28 above.
+    //
     // Keep this list current on the way OUT of a release, not the way in. The
     // iOS half of this file carried a stale "1 and 2 are spent, hence 3" note
     // into 2026-07-28 and cost a failed release run, because build 3 had in
     // fact already been uploaded. scripts/checkPlayVersionCode.mjs catches a
     // duplicate, but only in the submit job, which is after the ~25 minute
     // build AND after the approval gate.
-    versionCode: 24,
+    versionCode: 25,
     adaptiveIcon: {
       foregroundImage: './assets/brand/adaptive-icon-foreground.png',
       backgroundImage: './assets/brand/adaptive-icon-background.png',
