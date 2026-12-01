@@ -16,7 +16,7 @@ export const STALLS_CHANNEL_ID = 'stalls';
 export const CONNECTION_CHANNEL_ID = 'connection';
 
 /**
- * The keepalive's ongoing "Connected to your desktop" notification's fixed id.
+ * The keepalive's ongoing Stay connected notification's fixed id.
  * Lives here, beside its channel, so the stale-notification reconciler can
  * recognise it without importing foregroundService.ts (and its native stop-alarm
  * module): the reconciler must never touch that notification.

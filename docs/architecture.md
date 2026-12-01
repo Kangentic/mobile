@@ -365,7 +365,7 @@ a local Expo module):
   (denied by default from Android 14), fires in Doze, and can land late but never early.
   **Measured** in `dumpsys alarm` on an API 36 emulator, 2026-10-06, at the original 10-minute
   setting: a +7m30s batching window, 75% of the delay, and it fired at the very end of it, 17m29s
-  in. That is why the delay was cut to 7 minutes. With JS frozen, the "Connected to your desktop"
+  in. That is why the delay was cut to 7 minutes. With JS frozen, the Stay connected
   notification stays up until the alarm, and 75% of 7 minutes puts the latest at about 12m15s.
   A 7-minute reading confirmed it: window +5m15s, latest +12m11s from the arm.
 - A stop cancels it only once `notifee.stopForegroundService()` has resolved. The boot sweep goes
@@ -1118,8 +1118,13 @@ workflow reached Done, the envelope's `taskTitle` is the workflow's name, its `p
 workflow's HOME project, and its task and session ids are empty. It rides the `completions`
 channel, and a tap opens that project on the Board tab (`open-project-board`, below) rather than a
 task. `channels.ts` creates a fifth,
-`connection` (LOW importance), which no category maps to: it carries only the background
-keepalive's ongoing "Connected to your desktop" foreground-service notification.
+`connection` (LOW importance, listed in Android's settings as "Stay connected"), which no category
+maps to: it carries only the background keepalive's ongoing foreground-service notification,
+"Kangentic is running in the background" / "Agent updates arrive in real time." It is posted once
+and never updated, so its words claim nothing about the connection, which can drop and come back
+while it stays up. Every alert sets `showTimestamp` so Android shows its age after the title (a
+decrypted push shows its desktop `sentAt`, clamped to the posting time; a local alert and the
+placeholder show their posting time); the keepalive's notification does not.
 
 **What "degrades to the placeholder" does and does not promise.** It is a statement about what is
 RENDERED: a decrypt that fails for any reason (missing key, wrong key, wrong recipient AAD, tamper,
@@ -2033,8 +2038,21 @@ if its category and all three ids match AND its own envelope `sentAt` is at or b
 `notifiedAt`. The bound makes delivery order irrelevant: a clear that Doze held back can land after
 a fresh push for the same session and category, and must not remove it. So each decrypted Android
 alert stores its envelope `sentAt` (the desktop's clock) in `data` beside `postedAt` (the phone's),
-and an alert with no `sentAt` (a local alert, the placeholder, one posted before this) is never
-removed by a clear; the reconciler judges it on the next open. `sessionKind` is not compared.
+and an alert with no `sentAt` (the placeholder, one posted before this) is never removed by a
+clear; the reconciler judges it on the next open. `sessionKind` is not compared.
+
+**Local alerts are clearable from protocol 0.31.0.** While the keepalive holds the channel open the
+desktop sends this phone no push, and the local notifier posts the alert itself. Each activity
+event carries the desktop's own time for its change (`ActivityEvent.at`). The activity store keeps
+the time of the change that put a session in its current state (`desktopTransitionAt`): a state
+change, a new pending prompt, or the end. The notifier stamps the alert with it as `sentAt`, so a
+clear the desktop sends after the keepalive closes is judged on one clock, with no phone skew in it.
+Every rule errs toward keeping an alert. A later push does not move the stamp, because that would
+only lose the clear. A change with no time, or a snapshot, resets it to null rather than leave an
+earlier change's time behind, which would let a late clear remove a newer alert. An unstamped
+alert is kept, as before. The desktop half is noting the alerts it held back for a connected phone
+in its clear ledger, at or after the `at` it sent (kangentic task #1270). Until it ships, a stamped
+local alert simply finds no clear.
 
 | Where | What it does with a clear |
 |-------|---------------------------|

@@ -228,6 +228,26 @@ describe('startLocalNotifier', () => {
   });
 
   /**
+   * Android shows an alert's age only when asked (notifee's showTimestamp
+   * defaults off). A local alert is posted the moment its event lands, so its
+   * age runs from its posting time.
+   *
+   * Mutation that reddens this: drop `timestamp`/`showTimestamp` from fire().
+   */
+  it('shows a local alert with its posting time as the age Android displays', () => {
+    seedSession();
+    stopNotifier = startLocalNotifier();
+    appStateMock.emit('background');
+
+    useActivityStore.getState().applyActivityEvent(permissionEvent('prompt-1'));
+
+    expect(displayNotification).toHaveBeenCalledTimes(1);
+    const notification = displayNotification.mock.calls[0][0];
+    expect(notification.android?.showTimestamp).toBe(true);
+    expect(notification.android?.timestamp).toBe(nowMs);
+  });
+
+  /**
    * This notification could not fire at all before: the desktop's
    * `session-ended` event had no case in applyActivityEvent, so it fell
    * through and `feedStatus` never reached 'ended' - the value this notifier
@@ -942,6 +962,59 @@ describe('startLocalNotifier', () => {
       postedAt: String(nowMs),
     });
     expect(Object.keys(data ?? {})).not.toContain('sessionKind');
+  });
+
+  /**
+   * Protocol 0.31.0: a local alert carries the desktop's time of the change that
+   * raised it as its `sentAt`, where a decrypted push keeps its own, so the
+   * sealed clear the desktop sends after the keepalive ends can cover it. An
+   * event with no time leaves the alert unstamped (the test above pins that
+   * shape exactly).
+   *
+   * Mutation seen failing: dropping the stamp from fire().
+   */
+  it('stamps a local alert with the desktop time of the change that raised it', () => {
+    seedSession();
+    stopNotifier = startLocalNotifier();
+    appStateMock.emit('background');
+
+    useActivityStore.getState().applyActivityEvent({ ...permissionEvent('prompt-1'), at: 900_000 });
+
+    expect(displayNotification).toHaveBeenCalledTimes(1);
+    expect(displayNotification.mock.calls[0][0].data).toStrictEqual({
+      category: 'input-required',
+      taskId: 'task-1',
+      projectId: 'project-1',
+      sessionId: 'sess-1',
+      sentAt: '900000',
+      postedAt: String(nowMs),
+    });
+  });
+
+  /**
+   * A turn-complete alert fires after the 45 s settle, and must carry the idle
+   * edge's time, not a later push's: the desktop records its own notification
+   * when ITS settle ends, and a stamp later than that record is never cleared.
+   */
+  it('stamps a settled turn-complete with the time of the idle edge, not of a later push', () => {
+    seedSession();
+    stopNotifier = startLocalNotifier();
+    appStateMock.emit('background');
+
+    useActivityStore.getState().applyActivityEvent({ ...activityStateEvent('thinking'), at: 100_000 });
+    useActivityStore.getState().applyActivityEvent({ ...activityStateEvent('idle'), at: 200_000 });
+    useActivityStore.getState().applyActivityEvent({
+      kind: 'activity',
+      sessionId: 'sess-1',
+      taskId: 'task-1',
+      at: 300_000,
+      payload: { type: 'message-preview', text: 'All done.' },
+    });
+    vi.advanceTimersByTime(EXPECTED_IDLE_SETTLE_MS);
+
+    expect(displayNotification).toHaveBeenCalledTimes(1);
+    expect(displayNotification.mock.calls[0][0].title).toBe('Agent went idle');
+    expect(displayNotification.mock.calls[0][0].data?.sentAt).toBe('200000');
   });
 
   describe('a Command Terminal alert', () => {

@@ -176,9 +176,12 @@ export function readSentAt(data: unknown): number | null {
  * reason, and the iOS extension (targets/nse/NotificationPruning.swift) applies
  * this same rule without parsing it.
  *
- * An alert with no category or no `sentAt` is never covered: a local alert, the
- * placeholder, or an alert posted before `sentAt` was stored. Never dismiss on
- * unknown; the reconciler judges those on the next open instead.
+ * An alert with no category or no `sentAt` is never covered: the placeholder, an
+ * alert posted before `sentAt` was stored, or a local alert whose change came
+ * with no desktop time. A local alert raised from an event carrying the
+ * desktop's `at` (protocol 0.31.0) stores that time as its `sentAt` (see
+ * localNotifier), so the desktop's clear covers it on the same clock. Never
+ * dismiss on unknown; the reconciler judges those on the next open instead.
  */
 export function clearEntryCovers(entry: PushClearEntry, routing: NotificationRouting, sentAt: number | null): boolean {
   if (routing.category === null || sentAt === null) return false;

@@ -124,8 +124,10 @@ function createAllChannels(): Promise<void> {
     },
     {
       id: CONNECTION_CHANNEL_ID,
-      name: 'Desktop connection',
-      description: 'Shown while Kangentic keeps the secure channel to your desktop alive in the background.',
+      // The Settings option's own name, so the two read as one thing. Re-creating
+      // the channel updates the name and description on installs that have it.
+      name: 'Stay connected',
+      description: 'Shown for a few minutes after you leave Kangentic, so alerts arrive right away.',
       importance: AndroidImportance.LOW,
     },
   ]);

@@ -310,8 +310,9 @@ async function rejudgeTracked(): Promise<void> {
  * NOW, the same way a refresh does, and cancels every alert an entry covers
  * (clearEntryCovers: same category and ids, and posted at or before the entry's
  * `notifiedAt`). Never a blind cancel by stable id, which would skip that bound
- * and could remove a newer alert under the same id; a local alert under that id
- * carries no `sentAt` and is kept.
+ * and could remove a newer alert under the same id. A local alert under that id
+ * is covered only when it carries the desktop's own time as its `sentAt`
+ * (protocol 0.31.0, see localNotifier), and is kept when it does not.
  *
  * Callers await it: Android's headless task returns once it settles, and a
  * piggybacked clear must land BEFORE its own envelope is displayed.

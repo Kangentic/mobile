@@ -109,8 +109,13 @@ describe('foregroundService', () => {
     await vi.waitFor(() => expect(service.displayNotification).toHaveBeenCalledTimes(1));
 
     const notification = service.displayNotification.mock.calls[0][0];
-    expect(notification.title).toBe('Connected to your desktop');
+    // Signed off 2026-12-01 (task #170): no claim about the connection, which can
+    // drop and come back while this notification stays up unchanged.
+    expect(notification.title).toBe('Kangentic is running in the background');
+    expect(notification.body).toBe('Agent updates arrive in real time.');
     expect(notification.android?.channelId).toBe('connection');
+    // Only alerts show an age; this one is posted once and never updated.
+    expect(notification.android?.showTimestamp).toBeUndefined();
     expect(notification.android?.asForegroundService).toBe(true);
     // Notifee defaults smallIcon to ic_launcher (a full-colour asset the OS
     // strips to a silhouette) unless set explicitly - see channels.ts.

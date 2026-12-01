@@ -67,6 +67,7 @@ function entry(overrides: Partial<SessionActivityEntry> = {}): SessionActivityEn
     messagePreview: null,
     inheritedPreview: false,
     lastEventAt: AFTER,
+    desktopTransitionAt: null,
     enteredSectionAt: 0,
     sectionChangedAt: null,
     unreadCount: 0,

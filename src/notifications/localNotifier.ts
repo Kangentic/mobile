@@ -7,7 +7,7 @@ import { useSettingsStore } from '@/state/settingsStore';
 import { agentWaitKind } from '@/lib/agentWait';
 import { channelIdForCategory, titleForAlert } from './categoryCopy';
 import { ANDROID_NOTIFICATION_PRESENTATION } from './channels';
-import { stampPosting } from './notificationRouting';
+import { SENT_AT_DATA_KEY, stampPosting } from './notificationRouting';
 import { noteNotificationDisplayed, subscribeToNotificationDismissals } from './notificationSignals';
 
 /**
@@ -162,7 +162,17 @@ export function startLocalNotifier(): () => void {
     lastFiredAtByKey.set(cooldownKey, now);
     // The same stable id a remote push for this session and category gets, so
     // a repeat (local or remote) REPLACES this alert instead of stacking.
-    const posting = stampPosting(routingDataFor(category, entry), now);
+    //
+    // Stamped with the DESKTOP's time of the change that raised it (protocol
+    // 0.31.0), stored where a decrypted push keeps its own sentAt. The desktop
+    // sends no push while this channel is up, so this alert is the only one,
+    // and the stamp is what lets the sealed clear it sends after the keepalive
+    // ends remove it (clearEntryCovers, read back by the reconciler). No stamp
+    // (an older desktop, a snapshot) leaves the alert unclearable, as before.
+    const routingData = routingDataFor(category, entry);
+    const stampedData =
+      entry.desktopTransitionAt === null ? routingData : { ...routingData, [SENT_AT_DATA_KEY]: String(entry.desktopTransitionAt) };
+    const posting = stampPosting(stampedData, now);
     // The prompt this alert is about. The reconciler cancels the alert once
     // that prompt resolves with none after it, or the session leaves
     // permission: the question was answered.
@@ -182,6 +192,10 @@ export function startLocalNotifier(): () => void {
           ...ANDROID_NOTIFICATION_PRESENTATION,
           channelId: channelIdForCategory(category),
           pressAction: { id: 'default', launchActivity: 'default' },
+          // The age Android shows after the title. A local alert is posted the
+          // moment its event lands, so its posting time is when it happened.
+          timestamp: now,
+          showTimestamp: true,
         },
       })
       .then((platformId) => {

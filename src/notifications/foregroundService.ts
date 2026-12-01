@@ -73,7 +73,7 @@ import { ANDROID_NOTIFICATION_PRESENTATION, CONNECTION_CHANNEL_ID } from './chan
  * the earlier 10-minute setting (`dumpsys alarm`, API 36 emulator, 2026-10-06):
  * the window was 75% of the delay, and the alarm fired at the very end of it,
  * 17m29s in. It was shortened to 7 minutes for that reason: a frozen JS thread
- * leaves the "Connected to your desktop" notification up until the alarm, and
+ * leaves the Stay connected notification up until the alarm, and
  * 75% of 7 minutes puts the latest at about 12m15s. A 7-minute reading on the
  * same emulator confirmed it: window +5m15s, latest +12m11s from the arm. That
  * is far inside Android's 6h budget. Held as a literal in the tests, so raising
@@ -365,8 +365,10 @@ async function startConnectedForegroundService(): Promise<void> {
   if (nativeStopAlarmEnabled()) armForegroundServiceStopAlarm(NATIVE_STOP_ALARM_DELAY_MS);
   await notifee.displayNotification({
     id: CONNECTION_NOTIFICATION_ID,
-    title: 'Connected to your desktop',
-    body: 'Keeping the secure channel alive for instant alerts.',
+    // Posted once and never updated, so it claims nothing about the connection,
+    // which can drop and come back while this stays up (task #170).
+    title: 'Kangentic is running in the background',
+    body: 'Agent updates arrive in real time.',
     android: {
       ...ANDROID_NOTIFICATION_PRESENTATION,
       channelId: CONNECTION_CHANNEL_ID,

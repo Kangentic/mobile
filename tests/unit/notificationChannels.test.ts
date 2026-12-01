@@ -68,6 +68,20 @@ describe('notification channels', () => {
   });
 
   /**
+   * The keepalive's channel is what Android's notification settings list, so it
+   * carries the Settings option's own name. Signed off 2026-12-01 (task #170).
+   */
+  it('names the keepalive channel after the Stay connected option, and says what it is for', async () => {
+    const channels = await loadChannels();
+    await channels.createNotificationChannels();
+
+    const createdChannels = notifeeState.createChannels.mock.calls[0][0] as AndroidChannel[];
+    const connection = createdChannels.find((channel) => channel.id === 'connection');
+    expect(connection?.name).toBe('Stay connected');
+    expect(connection?.description).toBe('Shown for a few minutes after you leave Kangentic, so alerts arrive right away.');
+  });
+
+  /**
    * createNotificationChannels() memoizes the IN-FLIGHT PROMISE, not a boolean
    * flipped before its own await. A boolean latch lets a second concurrent
    * caller return immediately while the real notifee.createChannels() call is
