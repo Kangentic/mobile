@@ -230,17 +230,19 @@ describe('startLocalNotifier', () => {
 
   /**
    * Android shows an alert's age only when asked (notifee's showTimestamp
-   * defaults off). A local alert is posted the moment its event lands, so its
-   * age runs from its posting time.
+   * defaults off). A local alert's age runs from its posting time on the
+   * phone's clock, also when the event carries the desktop's own time: that
+   * time is the clear rule's `sentAt`, never the displayed age.
    *
-   * Mutation that reddens this: drop `timestamp`/`showTimestamp` from fire().
+   * Mutations that redden this: drop `timestamp`/`showTimestamp` from fire();
+   * pass `entry.desktopTransitionAt ?? now` as the timestamp.
    */
   it('shows a local alert with its posting time as the age Android displays', () => {
     seedSession();
     stopNotifier = startLocalNotifier();
     appStateMock.emit('background');
 
-    useActivityStore.getState().applyActivityEvent(permissionEvent('prompt-1'));
+    useActivityStore.getState().applyActivityEvent({ ...permissionEvent('prompt-1'), at: 900_000 });
 
     expect(displayNotification).toHaveBeenCalledTimes(1);
     const notification = displayNotification.mock.calls[0][0];
