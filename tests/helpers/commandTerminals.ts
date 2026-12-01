@@ -25,12 +25,15 @@ export function seedCommandTerminalBoard({
   terminals = [],
   offered = true,
   earlierOffered = false,
+  attachmentsOffered = false,
 }: {
   projectId?: string;
   projectName?: string;
   terminals?: CommandTerminalWire[];
   offered?: boolean;
   earlierOffered?: boolean;
+  /** The desktop's `attachmentsOffered` flag (protocol 0.32.0): the paperclip is live only when true. */
+  attachmentsOffered?: boolean;
 } = {}): void {
   useBoardStore.setState({
     projects: [{ id: projectId, name: projectName }],
@@ -47,7 +50,7 @@ export function seedCommandTerminalBoard({
         commandTerminalsOffered: offered,
         earlierConversationsOffered: earlierOffered,
         resumeOnOpenOffered: false,
-        attachmentsOffered: false,
+        attachmentsOffered,
         showTaskPriority: true,
         showTaskLabels: true,
         priorities: null,

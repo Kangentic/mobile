@@ -372,7 +372,7 @@ describe('ComposerBar', () => {
       });
 
       expect(mockSendUserMessage).toHaveBeenCalledWith('sess-1', '', ['upload-1']);
-      expect(mockClearSentAttachments).toHaveBeenCalledWith('sess-1', 'hold');
+      expect(mockClearSentAttachments).toHaveBeenCalledWith('sess-1', ['upload-1'], 'hold');
     });
 
     it('shows a file that did not arrive as Not sent with Retry, and holds Send on it', async () => {
@@ -384,6 +384,81 @@ describe('ComposerBar', () => {
       expect(screen.getByTestId(`attachment-chip-${localId}-caption`).props.children).toBe('Not sent: over 10 MB');
       expect(screen.getByTestId(`attachment-chip-${localId}-retry`)).toBeTruthy();
       expect(screen.getByTestId('composer-send').props.accessibilityState.disabled).toBe(true);
+    });
+
+    describe('when the paperclip is not live', () => {
+      async function renderNotLive(attach?: { projectId: string | null; available: boolean }): Promise<void> {
+        await render(
+          <ThemeProvider>
+            {attach === undefined ? <ComposerBar sessionId="sess-1" /> : <ComposerBar sessionId="sess-1" attach={attach} />}
+          </ThemeProvider>,
+        );
+      }
+
+      it.each<[string, { projectId: string | null; available: boolean } | undefined]>([
+        ['attach omitted', undefined],
+        ['the desktop taking no files', { projectId: 'project-1', available: false }],
+        ['no project', { projectId: null, available: true }],
+      ])('sends the text alone, never a ready held chip, with %s', async (_description, attach) => {
+        const localId = pick();
+        useAttachmentStore.getState().update(localId, { status: 'ready', uploadId: 'upload-1', finished: true });
+        await renderNotLive(attach);
+        await fireEvent.changeText(screen.getByTestId('composer-input'), 'hello agent');
+        await act(async () => {
+          await fireEvent.press(screen.getByTestId('composer-send'));
+        });
+
+        expect(mockSendUserMessage).toHaveBeenCalledWith('sess-1', 'hello agent', []);
+      });
+
+      it('keeps Send disabled with no text, since a ready chip does not count', async () => {
+        const localId = pick();
+        useAttachmentStore.getState().update(localId, { status: 'ready', uploadId: 'upload-1', finished: true });
+        await renderNotLive();
+
+        expect(screen.getByTestId('composer-send').props.accessibilityState.disabled).toBe(true);
+      });
+
+      it('does not let a failed or sending chip hold Send', async () => {
+        const failedId = pick();
+        useAttachmentStore.getState().update(failedId, { status: 'failed', failure: 'Not sent: over 10 MB' });
+        pick();
+        await renderNotLive();
+        await fireEvent.changeText(screen.getByTestId('composer-input'), 'hello agent');
+
+        expect(screen.getByTestId('composer-send').props.accessibilityState.disabled).toBe(false);
+        await act(async () => {
+          await fireEvent.press(screen.getByTestId('composer-send'));
+        });
+        expect(mockSendUserMessage).toHaveBeenCalledWith('sess-1', 'hello agent', []);
+      });
+    });
+
+    it('does not auto-send a dictated final result while a held chip is still on its way', async () => {
+      const localId = pick();
+      await renderWithAttach();
+      await fireEvent.changeText(screen.getByTestId('composer-input'), 'look');
+      await fireEvent.press(screen.getByTestId('composer-mic'));
+      const latestCall = mockUseDictation.mock.calls.at(-1);
+      if (latestCall === undefined) throw new Error('useDictation was never called');
+
+      await act(() => {
+        latestCall[0].onFinalResult('at this');
+      });
+      expect(mockSendUserMessage).not.toHaveBeenCalled();
+      // The dictated text stays in the field for the person.
+      expect(screen.getByTestId('composer-input').props.value).toBe('look at this');
+
+      // Control: once the file is ready the same dictation does send, with its id.
+      await act(() => {
+        useAttachmentStore.getState().update(localId, { status: 'ready', uploadId: 'upload-1', finished: true });
+      });
+      const readyCall = mockUseDictation.mock.calls.at(-1);
+      if (readyCall === undefined) throw new Error('useDictation was never called');
+      await act(async () => {
+        readyCall[0].onFinalResult('now');
+      });
+      expect(mockSendUserMessage).toHaveBeenCalledWith('sess-1', 'look at this now', ['upload-1']);
     });
 
     it('keeps the text and chips, sends the gone files again and reports nothing when the desktop forgot an upload', async () => {

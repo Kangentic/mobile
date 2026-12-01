@@ -33,7 +33,10 @@ export interface IconButtonProps {
 }
 
 const FAB_ICON_SIZE = 24;
+/** A control there but never coming back this session (`dimmed`), at the quick keys' dimmed weight. */
 const DIMMED_OPACITY = 0.4;
+/** A control waiting on input (`disabled`). */
+const DISABLED_OPACITY = 0.5;
 const BADGE_INSET = 4;
 
 /** The `fab` variant's diameter, for screens that must keep content clear of it. */
@@ -80,7 +83,7 @@ export function IconButton({
         {
           minHeight: theme.minTouchSize,
           minWidth: theme.minTouchSize,
-          opacity: dimmed ? DIMMED_OPACITY : disabled ? 0.5 : 1,
+          opacity: dimmed ? DIMMED_OPACITY : disabled ? DISABLED_OPACITY : 1,
         },
         isRaised && {
           backgroundColor: theme.colors.surfaceRaised,

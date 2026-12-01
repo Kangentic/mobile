@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   alignHeightToTextLineGrid,
+  ATTACHMENT_CHIP_HEIGHT,
+  ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT,
+  ATTACHMENT_COUNT_LINE_EXTRA_HEIGHT,
   clampSheetContentHeight,
   CREATE_SHEET_RESERVED_HEIGHT,
   DESCRIPTION_FLOOR_HEIGHT,
+  DESCRIPTION_FLOOR_WITH_ATTACHMENTS_HEIGHT,
   EDIT_SHEET_RESERVED_HEIGHT,
   estimatedEarlierRowHeight,
   LIST_FLOOR_HEIGHT,
@@ -111,6 +115,52 @@ describe('clampSheetContentHeight', () => {
       });
       expect(cap).toBe(138);
       expect(cap + createReservedHeight).toBeLessThanOrEqual(TESTER_WINDOW_HEIGHT);
+    });
+
+    // Task #172: picked files add a chip row (and, on Edit, the existing-files
+    // line). EditTaskScreen and CreateTaskScreen cite these cases.
+    it('keeps the Edit sheet above the keyboard with the chip row and the existing-files line', () => {
+      const editReservedHeight =
+        EDIT_SHEET_RESERVED_HEIGHT +
+        ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT +
+        ATTACHMENT_COUNT_LINE_EXTRA_HEIGHT +
+        TESTER_BOTTOM_INSET +
+        SHEET_KEYBOARD_ALLOWANCE;
+      const cap = clampSheetContentHeight({
+        windowHeight: TESTER_WINDOW_HEIGHT,
+        reservedHeight: editReservedHeight,
+        floorHeight: DESCRIPTION_FLOOR_HEIGHT,
+      });
+      expect(cap).toBe(108);
+      expect(cap + editReservedHeight).toBeLessThanOrEqual(TESTER_WINDOW_HEIGHT);
+      // The four-line floor itself fits with both, so Edit keeps it.
+      expect(DESCRIPTION_FLOOR_HEIGHT + editReservedHeight).toBeLessThanOrEqual(TESTER_WINDOW_HEIGHT);
+    });
+
+    it('drops New task to the three-line floor with chips, because the four-line one no longer fits', () => {
+      const createReservedHeight =
+        CREATE_SHEET_RESERVED_HEIGHT + ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT + TESTER_BOTTOM_INSET + SHEET_KEYBOARD_ALLOWANCE;
+      expect(DESCRIPTION_FLOOR_HEIGHT + createReservedHeight).toBeGreaterThan(TESTER_WINDOW_HEIGHT);
+      expect(DESCRIPTION_FLOOR_WITH_ATTACHMENTS_HEIGHT + createReservedHeight).toBeLessThanOrEqual(TESTER_WINDOW_HEIGHT);
+      const cap = clampSheetContentHeight({
+        windowHeight: TESTER_WINDOW_HEIGHT,
+        reservedHeight: createReservedHeight,
+        floorHeight: DESCRIPTION_FLOOR_WITH_ATTACHMENTS_HEIGHT,
+      });
+      expect(cap).toBe(78);
+      expect(cap + createReservedHeight).toBeLessThanOrEqual(TESTER_WINDOW_HEIGHT);
+      // Still a whole number of lines, so the grid alignment keeps the floor.
+      expect(
+        alignHeightToTextLineGrid({
+          height: DESCRIPTION_FLOOR_WITH_ATTACHMENTS_HEIGHT,
+          lineHeight: BODY_LINE_HEIGHT,
+          verticalPadding: FIELD_VERTICAL_PADDING,
+        }),
+      ).toBe(DESCRIPTION_FLOOR_WITH_ATTACHMENTS_HEIGHT);
+    });
+
+    it('sizes the chip row from the chip itself', () => {
+      expect(ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT).toBeGreaterThan(ATTACHMENT_CHIP_HEIGHT);
     });
 
     it('shrinks the filtered project list so rows stay tappable over the keyboard', () => {

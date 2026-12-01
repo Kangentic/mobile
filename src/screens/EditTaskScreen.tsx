@@ -1,21 +1,15 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import type { BoardTaskWire } from '@kangentic/protocol';
 import { Button, Stack, Text, TextField, useTheme } from '@/components';
 import { AttachmentChipRow } from '@/components/composer/AttachmentChipRow';
-import { TaskSheetAttachButton } from '@/components/composer/TaskSheetAttachButton';
+import { TaskSheetConfirmRow } from '@/components/composer/TaskSheetAttachButton';
+import { useTaskSheetAttachments } from '@/components/composer/useTaskSheetAttachments';
 import { CapabilityError } from '@/channel';
 import { editTaskDraftKey } from '@/attachments/attachmentTargets';
 import { updateTaskFields } from '@/connection/actions';
-import {
-  clearSentAttachments,
-  discardDraftAttachments,
-  isExpiredUploadRefusal,
-  refreshExpiredAttachments,
-} from '@/connection/attachmentActions';
-import { selectDraftBlocksSubmit, selectDraftItems, selectReadyUploadIds, useAttachmentStore } from '@/state/attachmentStore';
 import { findTaskById, selectAttachmentsOffered, useBoardStore } from '@/state/boardStore';
 import {
   alignHeightToTextLineGrid,
@@ -68,9 +62,15 @@ function EditTaskForm({ task }: { task: BoardTaskWire }): React.JSX.Element {
   const draftKey = editTaskDraftKey(task.id);
   const attachmentsOffered = useBoardStore((state) => selectAttachmentsOffered(state, projectId ?? null));
   const attachmentsAvailable = attachmentsOffered && (task.workflow === null || task.workflow === undefined);
-  const hasAttachments = useAttachmentStore((state) => selectDraftItems(state, draftKey).length > 0);
-  const readyAttachmentCount = useAttachmentStore((state) => selectReadyUploadIds(state, draftKey).length);
-  const attachmentsBlockSave = useAttachmentStore((state) => selectDraftBlocksSubmit(state, draftKey));
+  const {
+    hasAttachments,
+    readyCount: readyAttachmentCount,
+    blocksSubmit: attachmentsBlockSave,
+    beginSubmit,
+    submitSucceeded,
+    submitFailed,
+    isMounted,
+  } = useTaskSheetAttachments(draftKey);
   const existingAttachments = existingAttachmentsLine(task.attachment_count);
 
   /**
@@ -115,21 +115,9 @@ function EditTaskForm({ task }: { task: BoardTaskWire }): React.JSX.Element {
     attachmentsBlockSave ||
     (!titleChanged && !descriptionChanged && readyAttachmentCount === 0);
 
-  // Set once a save carried the draft's files, so leaving the sheet does not
-  // discard uploads the desktop is storing on the task.
-  const draftSentRef = useRef(false);
-  useEffect(
-    () => () => {
-      // Closed without Save: nothing picked here stays on the desktop against
-      // the device's upload cap.
-      if (!draftSentRef.current) discardDraftAttachments(draftKey);
-    },
-    [draftKey],
-  );
-
   const confirm = useCallback(() => {
     if (!projectId) return;
-    const uploadIds = selectReadyUploadIds(useAttachmentStore.getState(), draftKey);
+    const uploadIds = beginSubmit();
     setSaveInFlight(true);
     setErrorMessage(null);
     void updateTaskFields({
@@ -140,14 +128,13 @@ function EditTaskForm({ task }: { task: BoardTaskWire }): React.JSX.Element {
       ...(uploadIds.length > 0 ? { uploadIds } : {}),
     })
       .then(() => {
-        draftSentRef.current = true;
-        clearSentAttachments(draftKey);
-        router.back();
+        submitSucceeded(uploadIds);
+        if (isMounted()) router.back();
       })
       .catch((error: unknown) => {
-        // The desktop no longer holds a picked file: send those again and let
-        // the person tap Save once they are back.
-        if (isExpiredUploadRefusal(error)) void refreshExpiredAttachments(draftKey);
+        // An expired upload's files are already going up again (the hook);
+        // Edit task reports no failure yet (an owed site, crash-reporting-scope.md).
+        submitFailed(error);
         setErrorMessage(
           error instanceof CapabilityError || error instanceof Error
             ? error.message
@@ -155,7 +142,19 @@ function EditTaskForm({ task }: { task: BoardTaskWire }): React.JSX.Element {
         );
       })
       .finally(() => setSaveInFlight(false));
-  }, [projectId, draftKey, task.id, titleChanged, descriptionChanged, trimmedTitle, description, router]);
+  }, [
+    projectId,
+    task.id,
+    titleChanged,
+    descriptionChanged,
+    trimmedTitle,
+    description,
+    router,
+    beginSubmit,
+    submitSucceeded,
+    submitFailed,
+    isMounted,
+  ]);
 
   return (
     <View
@@ -198,36 +197,22 @@ function EditTaskForm({ task }: { task: BoardTaskWire }): React.JSX.Element {
             {errorMessage}
           </Text>
         ) : null}
-        {/* The paperclip shares Save's row (planning pick on #169). */}
-        <View style={[styles.confirmRow, { gap: theme.spacing.sm }]}>
-          <TaskSheetAttachButton
-            draftKey={draftKey}
-            projectId={projectId ?? null}
-            available={attachmentsAvailable}
-            testID="edit-task-attach"
+        <TaskSheetConfirmRow
+          attach={{ draftKey, projectId: projectId ?? null, available: attachmentsAvailable, testID: 'edit-task-attach' }}
+        >
+          <Button
+            label={saveInFlight ? 'Saving...' : 'Save changes'}
+            onPress={confirm}
+            disabled={saveDisabled}
+            testID="edit-task-save"
           />
-          <View style={styles.confirmButton}>
-            <Button
-              label={saveInFlight ? 'Saving...' : 'Save changes'}
-              onPress={confirm}
-              disabled={saveDisabled}
-              testID="edit-task-save"
-            />
-          </View>
-        </View>
+        </TaskSheetConfirmRow>
       </Stack>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  confirmRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  confirmButton: {
-    flex: 1,
-  },
   container: {
     // Deliberately not flex: 1 - 'fitToContents' needs measurable content.
     width: '100%',

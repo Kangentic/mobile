@@ -145,6 +145,65 @@ describe('mock desktop attachments', () => {
     expect((await boardRows()).find((row) => row.id === createdId)?.attachment_count).toBe(3);
   });
 
+  it('leaves a finished upload held when update_task names a task that does not exist', async () => {
+    const uploadId = await finishedUpload();
+
+    await expect(
+      controller.verbs.boardToolWrite('update_task', { project: MOCK_PROJECT_ID, taskId: 'no-such-task', uploadIds: [uploadId] }),
+    ).rejects.toThrow();
+
+    // Nothing was stored, so nothing was consumed: the upload still answers.
+    await expect(controller.verbs.uploadAttachmentStatus(uploadId)).resolves.toEqual({ receivedBytes: 5, finished: true });
+  });
+
+  it('consumes a stored upload on create_task and counts it on the new task', async () => {
+    const uploadId = await finishedUpload();
+    const createResult = await controller.verbs.boardToolWrite('create_task', {
+      project: MOCK_PROJECT_ID,
+      title: 'One screenshot',
+      description: '',
+      column: 'To Do',
+      uploadIds: [uploadId],
+    });
+    const createdId = (createResult as { created: string }).created;
+
+    expect((await boardRows()).find((row) => row.id === createdId)?.attachment_count).toBe(1);
+    expect((await refusalOf(controller.verbs.uploadAttachmentStatus(uploadId))).code).toBe('unknown-upload');
+  });
+
+  it('refuses a begin past the uploads the device may hold, with upload-limit', async () => {
+    // MOCK_UPLOADS_HELD_MAX in mockDesktop.ts: the desktop's cap on held uploads.
+    const heldMax = 8;
+    for (let held = 0; held < heldMax; held += 1) {
+      await controller.verbs.uploadAttachmentBegin({ projectId: MOCK_PROJECT_ID, filename: `held-${held}.png`, mediaType: 'image/png', sizeBytes: 1 });
+    }
+
+    expect(
+      (await refusalOf(controller.verbs.uploadAttachmentBegin({ projectId: MOCK_PROJECT_ID, filename: 'one-too-many.png', mediaType: 'image/png', sizeBytes: 1 }))).code,
+    ).toBe('upload-limit');
+  });
+
+  it('refuses a message or a new task naming an upload still arriving, with upload-incomplete', async () => {
+    const unfinished = await controller.verbs.uploadAttachmentBegin({ projectId: MOCK_PROJECT_ID, filename: 'partial.png', mediaType: 'image/png', sizeBytes: 4 });
+
+    expect((await refusalOf(controller.verbs.sendUserMessage(LIVE_SESSION_ID, 'look', [unfinished.uploadId]))).code).toBe('upload-incomplete');
+    expect(
+      (
+        await refusalOf(
+          controller.verbs.boardToolWrite('create_task', { project: MOCK_PROJECT_ID, title: 'Partial', description: '', column: 'To Do', uploadIds: [unfinished.uploadId] }),
+        )
+      ).code,
+    ).toBe('upload-incomplete');
+  });
+
+  it('refuses a message carrying files to a paused session, with upload-needs-live-session, and keeps the upload', async () => {
+    const uploadId = await finishedUpload();
+    await controller.verbs.pauseSession({ taskId: 'mock-task-1', projectId: MOCK_PROJECT_ID });
+
+    expect((await refusalOf(controller.verbs.sendUserMessage(LIVE_SESSION_ID, 'hi', [uploadId]))).code).toBe('upload-needs-live-session');
+    await expect(controller.verbs.uploadAttachmentStatus(uploadId)).resolves.toEqual({ receivedBytes: 5, finished: true });
+  });
+
   it('discards an upload once, and answers false for one already gone', async () => {
     const uploadId = await finishedUpload();
     await expect(controller.verbs.uploadAttachmentDiscard(uploadId)).resolves.toEqual({ discarded: true });

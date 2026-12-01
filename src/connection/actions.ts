@@ -46,6 +46,7 @@ import {
   type ConnectionTeardownIntent,
 } from './connectionManager';
 import { runBootstrap } from './bootstrap';
+import { CommandTerminalInputHeldError } from './connectionErrors';
 import { readEarlierConversations, refreshHeldEarlierConversations } from './commandTerminalEarlier';
 import { reconcileSessionsFromBoards } from './storeFeed';
 
@@ -55,18 +56,9 @@ import { reconcileSessionsFromBoards } from './storeFeed';
  * (or CapabilityError) for the caller's inline error state.
  */
 
-/**
- * Thrown by the three input actions for a Command Terminal whose agent the
- * desktop has not classified yet. A typed error rather than a silent drop, so a
- * caller that shows its failures (the composer, a prompt card) says something
- * rather than nothing; the terminal pane counts it like any failed write.
- */
-export class CommandTerminalInputHeldError extends Error {
-  constructor() {
-    super('The terminal is still starting');
-    this.name = 'CommandTerminalInputHeldError';
-  }
-}
+// Declared in the import-free connectionErrors.ts so the vitest-tier uploader
+// can test it with instanceof; re-exported here for every existing importer.
+export { CommandTerminalInputHeldError };
 
 /**
  * The input hold's chokepoint (protocol 0.20.0): nothing typed reaches a

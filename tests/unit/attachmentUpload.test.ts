@@ -23,6 +23,7 @@ import { base64UrlDecode } from '@kangentic/protocol';
 import { CapabilityError } from '@/channel/verbClient';
 import { CapabilityTimeoutError, ChannelDisconnectedError } from '@/channel/capabilityClient';
 import { NOT_SENT, NOT_SENT_TOO_LARGE, NOT_SENT_UPDATE_DESKTOP } from '@/attachments/attachmentRules';
+import { CommandTerminalInputHeldError, NotConnectedError } from '@/connection/connectionErrors';
 import { createAttachmentUploader, type AttachmentUploaderDependencies, type UploadVerbs } from '@/connection/attachmentUpload';
 import { useAttachmentStore, type AttachmentItem } from '@/state/attachmentStore';
 
@@ -451,5 +452,185 @@ describe('the attachment uploader', () => {
     expect(itemOf(localId)).toBeUndefined();
     expect(desktop.calls.at(-1)).toEqual({ action: 'discard', uploadId: 'upload-1' });
     expect(desktop.calls.filter((call) => call.action === 'piece')).toHaveLength(1);
+  });
+
+  /** Waits that resolve at once, for tests that ride through several pauses. */
+  const immediateWait = { waitUntilEstablished: async () => undefined };
+
+  it('ends Not sent when status answers but every piece times out, instead of retrying forever', async () => {
+    const { desktop, dependencies, reportUnexpected } = harness(immediateWait);
+    let pieceCalls = 0;
+    desktop.uploadAttachmentPiece = async (input) => {
+      pieceCalls += 1;
+      desktop.calls.push({ action: 'piece', uploadId: input.uploadId, offset: input.offset });
+      // A bound, so the old unbounded retry fails this test instead of hanging it.
+      if (pieceCalls > 20) throw new Error('the uploader kept retrying a piece that never lands');
+      throw new CapabilityTimeoutError('upload-attachment');
+    };
+    const uploader = createAttachmentUploader(dependencies);
+    const localId = addFile('session-1');
+
+    uploader.kick();
+    await uploader.whenIdle();
+
+    expect(desktop.actions()).toEqual(['begin', 'piece', 'status', 'piece', 'status', 'piece']);
+    expect(itemOf(localId)).toMatchObject({ status: 'failed', failure: NOT_SENT });
+    expect(reportUnexpected).not.toHaveBeenCalled();
+  });
+
+  it('refills the timeout budget after every acknowledged piece, so each piece may time out once', async () => {
+    const { desktop, dependencies } = harness(immediateWait);
+    const realPiece = desktop.uploadAttachmentPiece.bind(desktop);
+    const timedOutOffsets = new Set<number>();
+    desktop.uploadAttachmentPiece = async (input) => {
+      if (!timedOutOffsets.has(input.offset)) {
+        timedOutOffsets.add(input.offset);
+        desktop.calls.push({ action: 'piece', uploadId: input.uploadId, offset: input.offset });
+        throw new CapabilityTimeoutError('upload-attachment');
+      }
+      return realPiece(input);
+    };
+    const uploader = createAttachmentUploader(dependencies);
+    const localId = addFile('session-1');
+
+    uploader.kick();
+    await uploader.whenIdle();
+
+    expect(timedOutOffsets.size).toBe(3);
+    expect(desktop.uploads.get('upload-1')?.received).toEqual([...FILE_BYTES]);
+    expect(itemOf(localId)).toMatchObject({ status: 'ready', finished: true });
+  });
+
+  it('marks an upload finished on resume when status says so, with no piece and no finish', async () => {
+    const { desktop, dependencies } = harness();
+    desktop.uploads.set('upload-held', { projectId: 'project-1', filename: 'photo.jpg', sizeBytes: 10, received: [...FILE_BYTES], finished: true });
+    const uploader = createAttachmentUploader(dependencies);
+    const localId = addFile('session-1');
+    useAttachmentStore.getState().update(localId, { uploadId: 'upload-held', localUri: 'file:///cache/photo.jpg', sizeBytes: 10, pieceBytes: PIECE_BYTES });
+
+    uploader.kick();
+    await uploader.whenIdle();
+
+    expect(desktop.calls).toEqual([{ action: 'status', uploadId: 'upload-held' }]);
+    expect(itemOf(localId)).toMatchObject({ status: 'ready', finished: true, progress: 100 });
+  });
+
+  it('reports a read that comes back short of the piece and ends Not sent', async () => {
+    const { desktop, dependencies, reportUnexpected } = harness({
+      readPiece: async (_uri: string, offset: number, length: number) => FILE_BYTES.slice(offset, offset + length - 1),
+    });
+    const uploader = createAttachmentUploader(dependencies);
+    const localId = addFile('session-1');
+
+    uploader.kick();
+    await uploader.whenIdle();
+
+    expect(desktop.actions()).toEqual(['begin']);
+    expect(reportUnexpected).toHaveBeenCalledTimes(1);
+    expect(itemOf(localId)).toMatchObject({ status: 'failed', failure: NOT_SENT });
+  });
+
+  it('recovers from upload-out-of-order three times, then ends the file failed', async () => {
+    const { desktop, dependencies } = harness();
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      desktop.failNext('piece', new CapabilityError('upload-attachment', 'Out of order', 'upload-out-of-order'));
+    }
+    const uploader = createAttachmentUploader(dependencies);
+    const localId = addFile('session-1');
+
+    uploader.kick();
+    await uploader.whenIdle();
+
+    expect(desktop.actions()).toEqual(['begin', 'piece', 'status', 'piece', 'status', 'piece', 'status', 'piece']);
+    expect(itemOf(localId)?.status).toBe('failed');
+  });
+
+  it('discards the upload a begin returns after the file was cancelled, and the item stays gone', async () => {
+    const { desktop, dependencies } = harness();
+    const realBegin = desktop.uploadAttachmentBegin.bind(desktop);
+    let releaseBegin: () => void = () => undefined;
+    const beginGate = new Promise<void>((resolve) => {
+      releaseBegin = resolve;
+    });
+    desktop.uploadAttachmentBegin = async (input) => {
+      const answer = await realBegin(input);
+      await beginGate;
+      return answer;
+    };
+    const uploader = createAttachmentUploader(dependencies);
+    const localId = addFile('session-1');
+
+    uploader.kick();
+    await settle();
+    uploader.cancel(localId);
+    releaseBegin();
+    await uploader.whenIdle();
+    await settle();
+
+    expect(itemOf(localId)).toBeUndefined();
+    expect(desktop.calls.at(-1)).toEqual({ action: 'discard', uploadId: 'upload-1' });
+    expect(desktop.actions()).not.toContain('piece');
+  });
+
+  it('resumes a retried failed hold item from status, with no new begin and no second prepare', async () => {
+    const prepare = vi.fn(async (item: AttachmentItem) => ({ localUri: item.sourceUri, name: item.name, mediaType: item.mediaType, sizeBytes: 10 }));
+    const { desktop, dependencies } = harness({ prepare });
+    desktop.uploads.set('upload-held', { projectId: 'project-1', filename: 'photo.jpg', sizeBytes: 10, received: [...FILE_BYTES.slice(0, 4)], finished: false });
+    const uploader = createAttachmentUploader(dependencies);
+    const localId = addFile('session-1', 'hold');
+    useAttachmentStore.getState().update(localId, {
+      uploadId: 'upload-held',
+      localUri: 'file:///cache/photo.jpg',
+      sizeBytes: 10,
+      pieceBytes: PIECE_BYTES,
+      status: 'failed',
+      failure: NOT_SENT,
+    });
+
+    useAttachmentStore.getState().retry(localId);
+    uploader.kick();
+    await uploader.whenIdle();
+
+    expect(prepare).not.toHaveBeenCalled();
+    expect(desktop.actions()).toEqual(['status', 'piece', 'piece', 'finish']);
+    expect(desktop.calls[1]).toEqual({ action: 'piece', uploadId: 'upload-held', offset: 4 });
+    expect(desktop.uploads.get('upload-held')?.received).toEqual([...FILE_BYTES]);
+    expect(itemOf(localId)).toMatchObject({ status: 'ready', finished: true });
+  });
+
+  it('waits for the channel on a NotConnectedError, neither failing the file nor reporting it', async () => {
+    const { desktop, dependencies, reconnect, reportUnexpected, waits } = harness();
+    let attempts = 0;
+    dependencies.verbs = () => {
+      attempts += 1;
+      if (attempts === 1) throw new NotConnectedError();
+      return desktop;
+    };
+    const uploader = createAttachmentUploader(dependencies);
+    const localId = addFile('session-1');
+
+    uploader.kick();
+    await settle();
+    expect(waits()).toBe(1);
+    expect(itemOf(localId)).toMatchObject({ status: 'sending', failure: null });
+
+    reconnect();
+    await uploader.whenIdle();
+
+    expect(itemOf(localId)?.status).toBe('ready');
+    expect(reportUnexpected).not.toHaveBeenCalled();
+  });
+
+  it('does not report a paste held back by a Command Terminal that is still starting', async () => {
+    const { dependencies, paste, reportUnexpected } = harness();
+    paste.mockRejectedValueOnce(new CommandTerminalInputHeldError());
+    const uploader = createAttachmentUploader(dependencies);
+    const localId = addFile('session-1', 'paste');
+
+    uploader.kick();
+    await uploader.whenIdle();
+
+    expect(itemOf(localId)).toMatchObject({ status: 'failed', failure: NOT_SENT, finished: true });
+    expect(reportUnexpected).not.toHaveBeenCalled();
   });
 });

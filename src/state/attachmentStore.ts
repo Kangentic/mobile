@@ -60,6 +60,13 @@ export type AttachmentItemPatch = Partial<
   >
 >;
 
+/**
+ * What an item forgets when its upload starts over from `begin` (the desktop
+ * forgot it: `unknown-upload`). The one spelling of it, so a field added to the
+ * upload's state cannot be left behind at one of the places that restart.
+ */
+export const RESTARTED_UPLOAD: AttachmentItemPatch = { uploadId: null, pieceBytes: null, finished: false, progress: 0 };
+
 interface AttachmentStoreState {
   itemsById: Record<string, AttachmentItem>;
   /** Every item in pick order, across all drafts: the uploader sends them first in, first out. */
@@ -171,9 +178,11 @@ export function selectDraftBlocksSubmit(state: AttachmentStoreSnapshot, draftKey
 
 /** The upload ids a draft's ready files go out with, in pick order. */
 export function selectReadyUploadIds(state: AttachmentStoreSnapshot, draftKey: string | null, delivery?: AttachmentDelivery): string[] {
-  return selectDraftItems(state, draftKey, delivery)
-    .filter((item) => item.status === 'ready' && item.uploadId !== null)
-    .map((item) => item.uploadId as string);
+  const uploadIds: string[] = [];
+  for (const item of selectDraftItems(state, draftKey, delivery)) {
+    if (item.status === 'ready' && item.uploadId !== null) uploadIds.push(item.uploadId);
+  }
+  return uploadIds;
 }
 
 /**

@@ -932,14 +932,20 @@ phone to the desktop, then into a running agent or onto a task.
   location, and HEIC becomes JPEG, under a name ending `.jpg` because the desktop types a stored
   file by its extension. A photo Android names only by an id (the system photo picker hands over
   its media id, `18.jpg`; the camera a UUID; seen 2026-12-01) goes as `photo-<date>-<time>.jpg`
-  instead (`photoAttachmentName`), the name a photo with no name gets anyway. A GIF or WebP
-  under the cap is kept as it is (an animation would stop).
+  instead (`photoAttachmentName`), the name a photo with no name gets anyway. A photo whose type
+  the picker did not report is still a picture (both pickers ask for pictures only), so it is
+  re-encoded too rather than sent with its EXIF. A GIF or WebP under the cap is kept as it is
+  (an animation would stop), and keeps whatever metadata it carries.
   A file from Files goes as it is, except HEIC and HEIF, which agents cannot attach. Anything
   over 10 MiB is "Not sent: over 10 MB" before the desktop is asked.
 - **Where it goes.** The Terminal lens pastes each file into the agent's input as soon as it
   arrives, exactly as a desktop drop does, with no Enter, and shows no preview: the paperclip
   spins while a file travels. Chat holds it as a chip above the composer until Send, which
-  carries the ready ones as `send-user-message`'s `uploadIds` and may go with no text. New task
+  carries the ready ones as `send-user-message`'s `uploadIds` and may go with no text. A send
+  clears only the files it carried, so one picked while it was in flight waits for the next. A
+  chip left in the draft after the paperclip dims (the desktop stopped offering files, or the
+  task paused and the composer now holds its message for the next agent) neither rides Send nor
+  holds it. New task
   and Edit task stage the files first, and Create or Save passes them to `create_task` or
   `update_task`, which store them on the task; they reach its agent in its first message. Edit
   task says how many files the task already has, from the board row's `attachment_count`.
@@ -947,14 +953,20 @@ phone to the desktop, then into a running agent or onto a task.
   first: `begin`, the pieces in order from the bytes the desktop holds, `finish`, then for the
   Terminal lens `paste`. A dropped connection is NOT a failure: the file stays sending, its
   spinner keeps turning, and once the channel is established again it asks `status` and carries
-  on from there; a request timeout is handled the same way, three times in a row at most. An
+  on from there; a request timeout is handled the same way, three in a row at most with no
+  progress between them (an upload begun or a piece taken; a `status` answer is not progress, or
+  a desktop that answers it but never takes a piece would keep a file sending forever). An
   upload the desktop forgot (`unknown-upload`: it restarted, or the file sat unused past its day)
   is sent again once from `begin`, which is why the picked file is kept until the item is sent or
-  removed. Only a refusal a retry cannot fix ends "Not sent". A paste is never repeated blindly,
+  removed. Once an item leaves its draft by any path, the working copies in the app's cache (the
+  picker's copy, a re-encode's JPEG) are deleted (`attachmentActions.ts`). Only a refusal a retry
+  cannot fix ends "Not sent". A paste is never repeated blindly,
   since a paste whose answer was lost may already be in the agent's input: a failed one reads
   "File not sent" on the Terminal lens's notice line and the paperclip pastes the held upload
-  again. A task sheet closed without saving discards its uploads, so none sit against the
-  device's cap of eight unused uploads. The desktop refuses a paste only while the agent has
+  again. A task sheet closed without a Create or Save that landed discards its uploads, so none
+  sit against the device's cap of eight unused uploads; files riding a Create or Save still in
+  flight are left to its outcome, and a sheet swiped away mid-request does not pop the screen
+  beneath it when the answer lands (`useTaskSheetAttachments`). The desktop refuses a paste only while the agent has
   turned bracketed paste OFF (its `paste-uploads.ts`), which is how an agent marks a prompt or
   dialog as open. Seen 2026-12-01 with Claude Code 2.1.333: a paste sent while its permission
   dialog was open was answered `pasted` (the desktop did not see bracketed paste turned off), the

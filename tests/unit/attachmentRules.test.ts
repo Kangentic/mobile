@@ -113,6 +113,11 @@ describe('names and types', () => {
     expect(reencodedName('photo')).toBe('photo.jpg');
   });
 
+  it('names a picture whose name is only an extension photo.jpg, never .heic.jpg', () => {
+    expect(reencodedName('.heic')).toBe('photo.jpg');
+    expect(reencodedName('.png')).toBe('photo.jpg');
+  });
+
   it('takes the picker type first and the extension otherwise', () => {
     expect(resolveMediaType('IMAGE/HEIC', 'IMG_0001.HEIC')).toBe('image/heic');
     expect(resolveMediaType(null, 'notes.PDF')).toBe('application/pdf');
@@ -126,6 +131,13 @@ describe('shouldReencode', () => {
     expect(shouldReencode('photo', 'image/jpeg', 3_000_000)).toBe(true);
     expect(shouldReencode('photo', 'image/heic', 3_000_000)).toBe(true);
     expect(shouldReencode('photo', 'image/png', 3_000_000)).toBe(true);
+  });
+
+  it('re-encodes a photo whose type the picker did not report, so its EXIF is not sent', () => {
+    // Both photo pickers ask for pictures only, so an unknown type from them
+    // is still a picture: sending it as picked would send its location.
+    expect(shouldReencode('photo', 'application/octet-stream', 3_000_000)).toBe(true);
+    expect(shouldReencode('photo', 'application/octet-stream', null)).toBe(true);
   });
 
   it('keeps a GIF or WebP under the cap as it is, and re-encodes one over it', () => {

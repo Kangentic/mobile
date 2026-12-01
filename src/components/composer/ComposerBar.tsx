@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router';
 import { UNKNOWN_SESSION_ERROR_CODE } from '@kangentic/protocol';
 import { CapabilityError } from '@/channel';
 import { IconButton, Row, Text, TextField, useTheme } from '@/components';
-import { sessionDraftKey } from '@/attachments/attachmentTargets';
+import { NO_SESSION_ATTACH, sessionDraftKey, type SessionAttach } from '@/attachments/attachmentTargets';
 import { sendUserMessage } from '@/connection/actions';
 import { clearSentAttachments, isExpiredUploadRefusal, refreshExpiredAttachments } from '@/connection/attachmentActions';
 import { getRetentionProbeVariant } from '@/devsupport/retentionProbe';
@@ -15,19 +15,15 @@ import { useSettingsStore } from '@/state/settingsStore';
 import { useDictation } from '@/voice/useDictation';
 import { AttachmentChipRow } from './AttachmentChipRow';
 
-/** Whether the paperclip can send a file, and to which project's desktop folder (task #172). */
-export interface ComposerAttach {
-  projectId: string | null;
-  available: boolean;
-}
-
 export interface ComposerBarProps {
   sessionId: string;
-  /** Omitted (or unavailable), the paperclip shows dimmed and inert. */
-  attach?: ComposerAttach;
+  /**
+   * Whether the paperclip can send a file, and to which project (task #172).
+   * Omitted (or unavailable), the paperclip shows dimmed and inert, and chips
+   * left in the draft from when it was live neither ride Send nor hold it.
+   */
+  attach?: SessionAttach;
 }
-
-const NO_ATTACH: ComposerAttach = { projectId: null, available: false };
 
 const COMPOSER_MAX_HEIGHT = 120;
 /** The field's least height inside the box (design G2): one line and its padding. */
@@ -58,14 +54,21 @@ function joinDictationText(baseText: string, dictatedText: string): string {
  * auto-sends when the setting says so. The mic hides when dictation is off or
  * the engine is unavailable.
  */
-export function ComposerBar({ sessionId, attach = NO_ATTACH }: ComposerBarProps): React.JSX.Element {
+export function ComposerBar({ sessionId, attach = NO_SESSION_ATTACH }: ComposerBarProps): React.JSX.Element {
   const theme = useTheme();
   const router = useRouter();
   const draftKey = sessionDraftKey(sessionId);
+  const attachProjectId = attach.projectId;
+  // Files ride Send only while the paperclip is live. Chips left in the draft
+  // after it went dim (the desktop stopped offering files, or the task paused
+  // and the footer now holds its message for the next agent, which takes no
+  // paste) would be refused, so they neither ride Send nor hold it; the
+  // person can still remove them.
+  const attachLive = attach.available && attachProjectId !== null;
   const established = useChannelStore((state) => state.established);
   const dictationMode = useSettingsStore((state) => state.dictationMode);
-  const attachmentsBlockSend = useAttachmentStore((state) => selectDraftBlocksSubmit(state, draftKey, 'hold'));
-  const readyAttachmentCount = useAttachmentStore((state) => selectReadyUploadIds(state, draftKey, 'hold').length);
+  const attachmentsBlockSend = useAttachmentStore((state) => attachLive && selectDraftBlocksSubmit(state, draftKey, 'hold'));
+  const readyAttachmentCount = useAttachmentStore((state) => (attachLive ? selectReadyUploadIds(state, draftKey, 'hold').length : 0));
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [note, setNote] = useState<ComposerNote | null>(null);
@@ -86,8 +89,8 @@ export function ComposerBar({ sessionId, attach = NO_ATTACH }: ComposerBarProps)
       const attachmentState = useAttachmentStore.getState();
       // A file on its way, or one that did not arrive, holds the send (design
       // 4: "Send waits on it"); the text stays put.
-      if (selectDraftBlocksSubmit(attachmentState, draftKey, 'hold')) return;
-      const uploadIds = selectReadyUploadIds(attachmentState, draftKey, 'hold');
+      if (attachLive && selectDraftBlocksSubmit(attachmentState, draftKey, 'hold')) return;
+      const uploadIds = attachLive ? selectReadyUploadIds(attachmentState, draftKey, 'hold') : [];
       if (trimmedText.length === 0 && uploadIds.length === 0) return;
       setSending(true);
       setNote(null);
@@ -97,7 +100,9 @@ export function ComposerBar({ sessionId, attach = NO_ATTACH }: ComposerBarProps)
           dictationBaseRef.current = '';
           setText('');
           // The desktop pasted them into the agent's input and keeps them.
-          clearSentAttachments(draftKey, 'hold');
+          // Only these: a file picked while the send was in flight did not
+          // ride it, and waits for the next one.
+          clearSentAttachments(draftKey, uploadIds, 'hold');
         })
         .catch((error: unknown) => {
           // Keep the text and the chips in every branch, so it can be retried
@@ -124,7 +129,7 @@ export function ComposerBar({ sessionId, attach = NO_ATTACH }: ComposerBarProps)
         })
         .finally(() => setSending(false));
     },
-    [draftKey, sessionId],
+    [attachLive, draftKey, sessionId],
   );
 
   const onDictationStart = useCallback(() => {
@@ -153,8 +158,6 @@ export function ComposerBar({ sessionId, attach = NO_ATTACH }: ComposerBarProps)
   );
 
   const sendDisabled = sending || !established || attachmentsBlockSend || (text.trim().length === 0 && readyAttachmentCount === 0);
-  const attachProjectId = attach.projectId;
-  const attachLive = attach.available && attachProjectId !== null;
 
   // The parent footer (SessionInputBar) owns the footer's outer border and
   // padding; the composer draws its own box inside it (design G2).

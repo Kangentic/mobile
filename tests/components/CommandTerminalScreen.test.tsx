@@ -632,6 +632,27 @@ describe('CommandTerminalScreen', () => {
       expect(mockChangesTabProps.current).toEqual(expect.objectContaining({ taskId: null, projectId: PROJECT_ID, isActive: false }));
     });
 
+    /**
+     * Protocol 0.32.0: the Terminal lens's paperclip is live only where the
+     * terminal's PROJECT board offers attachments, so the screen has to hand
+     * the footer its project. Mutation seen failing: dropping `projectId` from
+     * the SessionInputBar props (the paperclip stayed disabled on an offering
+     * board).
+     */
+    it.each([
+      [true, false],
+      [false, true],
+    ])('makes the footer paperclip follow the project board\'s attachmentsOffered=%s (disabled=%s)', async (attachmentsOffered, disabled) => {
+      seedCommandTerminalBoard({
+        attachmentsOffered,
+        terminals: [commandTerminalWireFixture({ sessionId: SESSION_ID, projectId: PROJECT_ID, slot: 1 })],
+      });
+      await renderScreen();
+
+      const paperclip = screen.getByTestId('quick-key-attach', { includeHiddenElements: true });
+      expect(paperclip.props.accessibilityState).toEqual(expect.objectContaining({ disabled }));
+    });
+
     it('goes back from the header\'s back button', async () => {
       seedListedTerminal();
       await renderScreen();

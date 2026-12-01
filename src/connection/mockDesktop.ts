@@ -1,6 +1,7 @@
 import {
   base64UrlDecode,
   generateX25519KeyPair,
+  isRecord,
   parseCapabilityRequestPayload,
   UPLOAD_ATTACHMENT_MAX_BYTES,
   UPLOAD_PIECE_MAX_BYTES,
@@ -5162,6 +5163,11 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
    * gives: `unknown-upload` for an id it does not hold, `upload-incomplete` for
    * one still arriving (upload-store.ts).
    */
+  /** The desktop's refusal for an upload id it does not hold: gone, expired, or never begun. */
+  function unknownUploadRefusal(request: CapabilityRequestMessage): CapabilityResponseMessage {
+    return failWithCode(request, 'unknown-upload', 'The upload is gone or was never begun.');
+  }
+
   function resolveMockUploads(
     request: CapabilityRequestMessage,
     uploadIds: readonly string[],
@@ -5169,7 +5175,7 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
     const uploads: MockUpload[] = [];
     for (const uploadId of uploadIds) {
       const upload = mockUploads.get(uploadId);
-      if (upload === undefined) return { refusal: failWithCode(request, 'unknown-upload', 'The upload is gone or was never begun.') };
+      if (upload === undefined) return { refusal: unknownUploadRefusal(request) };
       if (!upload.finished) return { refusal: failWithCode(request, 'upload-incomplete', 'The upload has not received every byte yet.') };
       uploads.push(upload);
     }
@@ -5220,7 +5226,7 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
       }
       case 'piece': {
         const upload = mockUploads.get(payload.uploadId);
-        if (upload === undefined) return failWithCode(request, 'unknown-upload', 'The upload is gone or was never begun.');
+        if (upload === undefined) return unknownUploadRefusal(request);
         const length = base64UrlDecode(payload.data).length;
         if (upload.lastPiece !== null && upload.lastPiece.offset === payload.offset && upload.lastPiece.length === length) {
           return ok(request, { receivedBytes: upload.receivedBytes });
@@ -5238,12 +5244,12 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
       }
       case 'status': {
         const upload = mockUploads.get(payload.uploadId);
-        if (upload === undefined) return failWithCode(request, 'unknown-upload', 'The upload is gone or was never begun.');
+        if (upload === undefined) return unknownUploadRefusal(request);
         return ok(request, { receivedBytes: upload.receivedBytes, finished: upload.finished });
       }
       case 'finish': {
         const upload = mockUploads.get(payload.uploadId);
-        if (upload === undefined) return failWithCode(request, 'unknown-upload', 'The upload is gone or was never begun.');
+        if (upload === undefined) return unknownUploadRefusal(request);
         if (upload.receivedBytes !== upload.sizeBytes) {
           return failWithCode(request, 'upload-incomplete', 'The upload has not received every byte yet.');
         }
@@ -5815,15 +5821,22 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
         // created while browsing checkout-api landed on the other board.
         // Protocol 0.32.0: create_task and update_task store finished uploads
         // as the task's attachments (the count rises) and consume them, the
-        // way the desktop's board-tool handler does; a refused id leaves them.
-        const storedUploadIds = (payload.params as { uploadIds?: unknown } | null)?.uploadIds;
+        // way the desktop's board-tool handler does. They are consumed only
+        // once the write succeeds (consumeStoredUploads at each success): a
+        // refused id, or a task that is not there, leaves every one held.
+        const requestedUploadIds = isRecord(payload.params) ? payload.params.uploadIds : undefined;
+        const storedUploadIds = Array.isArray(requestedUploadIds)
+          ? requestedUploadIds.filter((uploadId): uploadId is string => typeof uploadId === 'string')
+          : [];
         let storedUploadCount = 0;
-        if ((payload.tool === 'create_task' || payload.tool === 'update_task') && Array.isArray(storedUploadIds)) {
-          const resolved = resolveMockUploads(request, storedUploadIds.filter((uploadId): uploadId is string => typeof uploadId === 'string'));
+        if ((payload.tool === 'create_task' || payload.tool === 'update_task') && storedUploadIds.length > 0) {
+          const resolved = resolveMockUploads(request, storedUploadIds);
           if ('refusal' in resolved) return resolved.refusal;
-          for (const uploadId of storedUploadIds) mockUploads.delete(uploadId as string);
           storedUploadCount = resolved.uploads.length;
         }
+        const consumeStoredUploads = (): void => {
+          for (const uploadId of storedUploadIds) mockUploads.delete(uploadId);
+        };
         if (payload.tool === 'create_task') {
           const params = (payload.params ?? {}) as { project?: string; title?: string; description?: string; column?: string };
           const isSecondProject = params.project === MOCK_PROJECT_2.id;
@@ -5843,6 +5856,7 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
             updated_at: new Date().toISOString(),
           });
           projectTasks.push(created);
+          consumeStoredUploads();
           const createdProjectId = isSecondProject ? MOCK_PROJECT_2.id : MOCK_PROJECT.id;
           later(50, () => {
             emit({ kind: 'board', projectId: createdProjectId, taskId: created.id, payload: { change: 'task-created', ids: [created.id] } });
@@ -5871,6 +5885,7 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
           if (typeof params.description === 'string') located.task.description = params.description;
           if (typeof automationsDisabled === 'boolean') located.task.automations_disabled = automationsDisabled;
           located.task.attachment_count += storedUploadCount;
+          consumeStoredUploads();
           located.task.updated_at = new Date().toISOString();
           later(50, () => {
             emit({ kind: 'board', projectId: located.projectId, taskId: located.task.id, payload: { change: 'task-updated', ids: [located.task.id] } });
