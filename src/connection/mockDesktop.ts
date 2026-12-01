@@ -1,6 +1,9 @@
 import {
+  base64UrlDecode,
   generateX25519KeyPair,
   parseCapabilityRequestPayload,
+  UPLOAD_ATTACHMENT_MAX_BYTES,
+  UPLOAD_PIECE_MAX_BYTES,
   type BoardColumnWire,
   type BoardTaskWire,
   type BoardTaskWorkflowWire,
@@ -25,6 +28,7 @@ import {
   type TranscriptTurnUsageWire,
   type X25519KeyPair,
 } from '@kangentic/protocol';
+import { resolveMediaType } from '@/attachments/attachmentRules';
 import { createLoopbackPair } from '@/devsupport/loopbackTransport';
 import { StubSessionInitiator } from '@/devsupport/stubDesktopPeer';
 import { boardColumnFixture, boardTaskFixture } from '@/devsupport/desktopFixtures';
@@ -3721,6 +3725,25 @@ const MOCK_COMMAND_TERMINAL_READY_MS = 900;
  */
 const MOCK_SUBSCRIBE_PREVIEW_DELAY_MS = 150;
 
+/**
+ * The most uploads one device may hold unused, the desktop's
+ * MAX_UPLOADS_PER_DEVICE (upload-store.ts); a pasted one stops counting.
+ */
+const MOCK_UPLOADS_HELD_MAX = 8;
+
+/** One file the phone sent the mock desktop (protocol 0.32.0): its counts, never its bytes. */
+interface MockUpload {
+  projectId: string;
+  filename: string;
+  sizeBytes: number;
+  receivedBytes: number;
+  /** The last piece taken, so the same piece again is answered as a no-op. */
+  lastPiece: { offset: number; length: number } | null;
+  finished: boolean;
+  /** Pasted into a session or sent with a message: kept, and no longer counted against the cap. */
+  pasted: boolean;
+}
+
 /** One live Command Terminal of the mock desktop (protocol 0.20.0). */
 interface MockCommandTerminal {
   sessionId: string;
@@ -3989,6 +4012,14 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
    */
   const commandTerminals: MockCommandTerminal[] = [];
   let commandTerminalCounter = 0;
+  /**
+   * Files the phone sent (protocol 0.32.0's upload-attachment, task #172), by
+   * upload id. Byte counts only: nothing is kept but how many arrived, which
+   * is all the protocol lets a phone ask about. Reset per connection, as a
+   * desktop restart forgets them (its registry is in memory too).
+   */
+  const mockUploads = new Map<string, MockUpload>();
+  let mockUploadCounter = 0;
   /**
    * The ended conversations a `list-earlier` answers with (protocol 0.24.0),
    * newest first. None are seeded either: a terminal joins it when it ends
@@ -5127,6 +5158,111 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
   }
 
   /**
+   * The uploads a request names, or the refusal the desktop's resolveUploads
+   * gives: `unknown-upload` for an id it does not hold, `upload-incomplete` for
+   * one still arriving (upload-store.ts).
+   */
+  function resolveMockUploads(
+    request: CapabilityRequestMessage,
+    uploadIds: readonly string[],
+  ): { uploads: MockUpload[] } | { refusal: CapabilityResponseMessage } {
+    const uploads: MockUpload[] = [];
+    for (const uploadId of uploadIds) {
+      const upload = mockUploads.get(uploadId);
+      if (upload === undefined) return { refusal: failWithCode(request, 'unknown-upload', 'The upload is gone or was never begun.') };
+      if (!upload.finished) return { refusal: failWithCode(request, 'upload-incomplete', 'The upload has not received every byte yet.') };
+      uploads.push(upload);
+    }
+    return { uploads };
+  }
+
+  /** Whether the mock has a live terminal for this session, the way the desktop's paste checks one. */
+  function hasLiveMockSession(sessionId: string): boolean {
+    if (pausedSessionIds.has(sessionId)) return false;
+    if (commandTerminals.some((terminal) => terminal.sessionId === sessionId)) return true;
+    if (staticSessionStates.has(sessionId)) return true;
+    return activeSessionId !== null && sessionId === activeSessionId;
+  }
+
+  /**
+   * upload-attachment (protocol 0.32.0, task #172), answered as the desktop's
+   * handler and upload-store.ts answer it: a piece starts at the bytes held,
+   * the last piece again is a no-op, `finish` is idempotent, and the caps and
+   * refusal codes are the protocol's. Nothing is written anywhere: a paste
+   * answers `pasted` and the agent's input is left as it is.
+   */
+  function answerUploadAttachment(request: CapabilityRequestMessage): CapabilityResponseMessage {
+    const payload = parseCapabilityRequestPayload('upload-attachment', request.payload);
+    switch (payload.action) {
+      case 'begin': {
+        if (payload.projectId !== MOCK_PROJECT.id && payload.projectId !== MOCK_PROJECT_2.id) {
+          return failWithCode(request, 'unknown-project', `No such project: ${payload.projectId}`);
+        }
+        if (payload.sizeBytes > UPLOAD_ATTACHMENT_MAX_BYTES) {
+          return failWithCode(request, 'attachment-too-large', 'The file is larger than a task attachment may be.');
+        }
+        const heldCount = [...mockUploads.values()].filter((upload) => !upload.pasted).length;
+        if (heldCount >= MOCK_UPLOADS_HELD_MAX) {
+          return failWithCode(request, 'upload-limit', 'This device already holds as many uploads as the desktop keeps.');
+        }
+        mockUploadCounter += 1;
+        const uploadId = `mock-upload-${mockUploadCounter}`;
+        mockUploads.set(uploadId, {
+          projectId: payload.projectId,
+          filename: payload.filename,
+          sizeBytes: payload.sizeBytes,
+          receivedBytes: 0,
+          lastPiece: null,
+          finished: payload.sizeBytes === 0,
+          pasted: false,
+        });
+        return ok(request, { uploadId, pieceBytes: UPLOAD_PIECE_MAX_BYTES });
+      }
+      case 'piece': {
+        const upload = mockUploads.get(payload.uploadId);
+        if (upload === undefined) return failWithCode(request, 'unknown-upload', 'The upload is gone or was never begun.');
+        const length = base64UrlDecode(payload.data).length;
+        if (upload.lastPiece !== null && upload.lastPiece.offset === payload.offset && upload.lastPiece.length === length) {
+          return ok(request, { receivedBytes: upload.receivedBytes });
+        }
+        if (upload.finished) return failWithCode(request, 'upload-out-of-order', 'The upload already received every byte.');
+        if (length > UPLOAD_PIECE_MAX_BYTES || payload.offset + length > upload.sizeBytes) {
+          return failWithCode(request, 'attachment-too-large', 'The piece runs past the declared size.');
+        }
+        if (payload.offset !== upload.receivedBytes) {
+          return failWithCode(request, 'upload-out-of-order', `Expected a piece at ${upload.receivedBytes}.`);
+        }
+        upload.receivedBytes += length;
+        upload.lastPiece = { offset: payload.offset, length };
+        return ok(request, { receivedBytes: upload.receivedBytes });
+      }
+      case 'status': {
+        const upload = mockUploads.get(payload.uploadId);
+        if (upload === undefined) return failWithCode(request, 'unknown-upload', 'The upload is gone or was never begun.');
+        return ok(request, { receivedBytes: upload.receivedBytes, finished: upload.finished });
+      }
+      case 'finish': {
+        const upload = mockUploads.get(payload.uploadId);
+        if (upload === undefined) return failWithCode(request, 'unknown-upload', 'The upload is gone or was never begun.');
+        if (upload.receivedBytes !== upload.sizeBytes) {
+          return failWithCode(request, 'upload-incomplete', 'The upload has not received every byte yet.');
+        }
+        upload.finished = true;
+        return ok(request, { uploadId: payload.uploadId, sizeBytes: upload.sizeBytes, mediaType: resolveMediaType(null, upload.filename) });
+      }
+      case 'discard':
+        return ok(request, { discarded: mockUploads.delete(payload.uploadId) });
+      case 'paste': {
+        if (!hasLiveMockSession(payload.sessionId)) return failWithCode(request, 'unknown-session', `No such session: ${payload.sessionId}`);
+        const resolved = resolveMockUploads(request, payload.uploadIds);
+        if ('refusal' in resolved) return resolved.refusal;
+        for (const upload of resolved.uploads) upload.pasted = true;
+        return ok(request, { pasted: true });
+      }
+    }
+  }
+
+  /**
    * The Done column's rows, which live in neither board projection and so have
    * to be paged by their own `archived` action. Without this the mock answers
    * an archived read with an ordinary snapshot, verbClient rejects it as the
@@ -5372,6 +5508,22 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
       }
       case 'send-user-message': {
         const payload = parseCapabilityRequestPayload('send-user-message', request.payload);
+        // Protocol 0.32.0: finished uploads pasted ahead of the text, which may
+        // then be empty. Checked before anything is held or typed, as the
+        // desktop does; a session the message would be held for refuses them.
+        let pastedFiles: MockUpload[] = [];
+        if (payload.uploadIds !== undefined) {
+          const resolved = resolveMockUploads(request, payload.uploadIds);
+          if ('refusal' in resolved) return resolved.refusal;
+          if (pausedSessionIds.has(payload.sessionId)) {
+            return failWithCode(request, 'upload-needs-live-session', 'Files go only to a session that is running.');
+          }
+          pastedFiles = resolved.uploads;
+          for (const upload of pastedFiles) upload.pasted = true;
+        }
+        // What the transcript shows the person sent: each file as the agent
+        // names a pasted one, then the text.
+        const sentText = pastedFiles.length > 0 ? `${pastedFiles.map((upload) => `[${upload.filename}]`).join(' ')} ${payload.text}`.trim() : payload.text;
         // The two Resume-failure arms are accepted from any session's
         // composer, since the paused task's own chat is the natural place to
         // arm one before tapping Resume.
@@ -5423,7 +5575,7 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
         const staticChatState = staticSessionStates.get(payload.sessionId);
         if (staticChatState) {
           entryCounter += 1;
-          appendStaticSessionEntry(staticChatState, { kind: 'user', uuid: `${payload.sessionId}-sent-${entryCounter}`, ts: Date.now(), text: payload.text });
+          appendStaticSessionEntry(staticChatState, { kind: 'user', uuid: `${payload.sessionId}-sent-${entryCounter}`, ts: Date.now(), text: sentText });
           // A new turn ends the board's stop (protocol 0.28.0), as the
           // desktop's next turn does: the reply settles to a plain idle, and a
           // re-subscribe no longer reads `stopped`. A copy, never the shared spec.
@@ -5471,7 +5623,7 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
           return ok(request, { delivered: true });
         }
         entryCounter += 1;
-        appendTranscriptEntry({ kind: 'user', uuid: `mock-user-sent-${entryCounter}`, ts: Date.now(), text: payload.text });
+        appendTranscriptEntry({ kind: 'user', uuid: `mock-user-sent-${entryCounter}`, ts: Date.now(), text: sentText });
         emitActivity('thinking');
         const replyCounter = entryCounter;
         later(2500, () => {
@@ -5661,6 +5813,17 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
         // the app has two. The pre-demo version hardcoded the first: editing
         // or deleting a checkout-api task failed "No such task", and a task
         // created while browsing checkout-api landed on the other board.
+        // Protocol 0.32.0: create_task and update_task store finished uploads
+        // as the task's attachments (the count rises) and consume them, the
+        // way the desktop's board-tool handler does; a refused id leaves them.
+        const storedUploadIds = (payload.params as { uploadIds?: unknown } | null)?.uploadIds;
+        let storedUploadCount = 0;
+        if ((payload.tool === 'create_task' || payload.tool === 'update_task') && Array.isArray(storedUploadIds)) {
+          const resolved = resolveMockUploads(request, storedUploadIds.filter((uploadId): uploadId is string => typeof uploadId === 'string'));
+          if ('refusal' in resolved) return resolved.refusal;
+          for (const uploadId of storedUploadIds) mockUploads.delete(uploadId as string);
+          storedUploadCount = resolved.uploads.length;
+        }
         if (payload.tool === 'create_task') {
           const params = (payload.params ?? {}) as { project?: string; title?: string; description?: string; column?: string };
           const isSecondProject = params.project === MOCK_PROJECT_2.id;
@@ -5675,6 +5838,7 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
             description: params.description ?? '',
             swimlane_id: column.id,
             position: projectTasks.filter((candidate) => candidate.swimlane_id === column.id).length,
+            attachment_count: storedUploadCount,
             created_at: new Date().toISOString(),
             updated_at: new Date().toISOString(),
           });
@@ -5706,6 +5870,7 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
           if (typeof params.title === 'string') located.task.title = params.title;
           if (typeof params.description === 'string') located.task.description = params.description;
           if (typeof automationsDisabled === 'boolean') located.task.automations_disabled = automationsDisabled;
+          located.task.attachment_count += storedUploadCount;
           located.task.updated_at = new Date().toISOString();
           later(50, () => {
             emit({ kind: 'board', projectId: located.projectId, taskId: located.task.id, payload: { change: 'task-updated', ids: [located.task.id] } });
@@ -5861,6 +6026,8 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
         if (started === null) return failWithCode(request, 'command-terminal-limit', 'Command Terminal limit reached');
         return ok(request, { ok: true, sessionId: started.sessionId, slot: started.slot, name: started.name });
       }
+      case 'upload-attachment':
+        return answerUploadAttachment(request);
       default:
         return failWith(request, `Mock desktop has no handler for ${request.verb}`);
     }

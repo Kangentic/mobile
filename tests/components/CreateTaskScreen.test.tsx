@@ -6,13 +6,16 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider } from '@/components';
 import { darkTerminalTheme } from '@/components/theme/tokens';
 import { CreateTaskScreen } from '@/screens/CreateTaskScreen';
+import { useAttachmentStore, type PickedAttachment } from '@/state/attachmentStore';
 import { useBoardStore } from '@/state/boardStore';
 import { boardColumnFixture } from '@/devsupport/desktopFixtures';
 import {
   alignHeightToTextLineGrid,
+  ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT,
   clampSheetContentHeight,
   CREATE_SHEET_RESERVED_HEIGHT,
   DESCRIPTION_FLOOR_HEIGHT,
+  DESCRIPTION_FLOOR_WITH_ATTACHMENTS_HEIGHT,
   SHEET_KEYBOARD_ALLOWANCE,
 } from '@/lib/sheetContentHeights';
 
@@ -41,15 +44,30 @@ jest.mock('react-native-safe-area-context', () =>
 );
 
 const mockBack = jest.fn();
+const mockPush = jest.fn();
 let mockParams: { projectId?: string } = { projectId: 'project-1' };
 jest.mock('expo-router', () => ({
   useLocalSearchParams: () => mockParams,
-  useRouter: () => ({ replace: jest.fn(), back: mockBack, push: jest.fn() }),
+  useRouter: () => ({ replace: jest.fn(), back: mockBack, push: mockPush }),
 }));
 
 const mockCreateTask = jest.fn().mockResolvedValue(undefined);
 jest.mock('@/connection/actions', () => ({
   createTask: (input: unknown) => mockCreateTask(input),
+}));
+
+// The attachment actions (task #172) reach the native pickers and the channel;
+// the sheet's part is which of them it calls, and with what.
+const mockClearSentAttachments = jest.fn();
+const mockDiscardDraftAttachments = jest.fn();
+const mockRefreshExpiredAttachments = jest.fn().mockResolvedValue(undefined);
+jest.mock('@/connection/attachmentActions', () => ({
+  clearSentAttachments: (draftKey: string) => mockClearSentAttachments(draftKey),
+  discardDraftAttachments: (draftKey: string) => mockDiscardDraftAttachments(draftKey),
+  refreshExpiredAttachments: (draftKey: string) => mockRefreshExpiredAttachments(draftKey),
+  isExpiredUploadRefusal: (error: unknown) => (error as { code?: string } | null)?.code === 'unknown-upload',
+  removeAttachment: jest.fn(),
+  retryAttachment: jest.fn(),
 }));
 
 // The handled-error door: asserted with the rejected instance on failure and
@@ -228,6 +246,165 @@ describe('CreateTaskScreen', () => {
     expect(mockBack).not.toHaveBeenCalled();
     expect(screen.getByTestId('create-task-title').props.value).toBe('New feature');
     expect(mockReportHandledError).toHaveBeenCalledWith('create-task', failure);
+  });
+});
+
+/**
+ * Attaching files to the new task (task #172, design 6 and the planning pick
+ * on #169): the paperclip beside Create, always shown and dimmed where the
+ * desktop takes no files; the chip row above it; Create waits on a file on its
+ * way and sends the ready ones as uploadIds.
+ */
+describe('CreateTaskScreen attachments', () => {
+  const DRAFT_KEY = 'create:project-1';
+  const PICKED: PickedAttachment = {
+    uri: 'file:///cache/screenshot.png',
+    name: 'Screenshot_20261130_093012.jpg',
+    mediaType: 'image/jpeg',
+    sizeBytes: 421_888,
+    origin: 'photo',
+    thumbUri: 'file:///cache/screenshot.png',
+  };
+
+  function offerAttachments(): void {
+    useBoardStore.setState((state) => ({
+      boardsByProjectId: { 'project-1': { ...state.boardsByProjectId['project-1'], attachmentsOffered: true } },
+    }));
+  }
+
+  function pickFile(): string {
+    const [localId] = useAttachmentStore.getState().addPicked(DRAFT_KEY, 'project-1', 'hold', [PICKED]);
+    return localId;
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockParams = { projectId: 'project-1' };
+    useBoardStore.getState().reset();
+    useAttachmentStore.getState().reset();
+    seedBoard();
+  });
+
+  // The height describes below assert the no-chip budget, so nothing picked
+  // here may outlive this block.
+  afterEach(async () => {
+    await act(() => {
+      useAttachmentStore.getState().reset();
+    });
+  });
+
+  it('shows the paperclip dimmed and inert on a desktop that takes no files', async () => {
+    await renderCreateTaskScreen();
+
+    const paperclip = screen.getByTestId('create-task-attach');
+    expect(paperclip.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+    expect((StyleSheet.flatten(paperclip.props.style as StyleProp<ViewStyle>) as ViewStyle).opacity).toBe(0.4);
+    await fireEvent.press(paperclip);
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it('opens the source sheet over this one for the new task, where the desktop takes files', async () => {
+    offerAttachments();
+    await renderCreateTaskScreen();
+
+    const paperclip = screen.getByTestId('create-task-attach');
+    expect((StyleSheet.flatten(paperclip.props.style as StyleProp<ViewStyle>) as ViewStyle).opacity).toBe(1);
+    await fireEvent.press(paperclip);
+    expect(mockPush).toHaveBeenCalledWith({
+      pathname: '/attach-source',
+      params: { draftKey: DRAFT_KEY, projectId: 'project-1', delivery: 'hold' },
+    });
+  });
+
+  it('holds Create while a file is on its way, then sends the ready file with the task and clears the draft', async () => {
+    offerAttachments();
+    const localId = pickFile();
+    await renderCreateTaskScreen();
+
+    expect(screen.getByTestId(`attachment-chip-${localId}`)).toBeTruthy();
+    expect(screen.getByTestId(`attachment-chip-${localId}-caption`).props.children).toBe('0%');
+    await fireEvent.changeText(screen.getByTestId('create-task-title'), 'Board cuts off the last column');
+    expect(screen.getByTestId('create-task-confirm').props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+
+    await act(() => {
+      useAttachmentStore.getState().update(localId, { status: 'ready', progress: 100, uploadId: 'upload-1', finished: true });
+    });
+    expect(screen.getByTestId(`attachment-chip-${localId}-caption`).props.children).toBe('412 KB');
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('create-task-confirm'));
+    });
+
+    expect(mockCreateTask).toHaveBeenCalledWith({
+      projectId: 'project-1',
+      title: 'Board cuts off the last column',
+      description: '',
+      column: 'To Do',
+      uploadIds: ['upload-1'],
+    });
+    expect(mockClearSentAttachments).toHaveBeenCalledWith(DRAFT_KEY);
+    expect(mockBack).toHaveBeenCalled();
+  });
+
+  it('discards what was picked when the sheet closes without Create, and never after one', async () => {
+    const { unmount } = await renderCreateTaskScreen();
+    await unmount();
+    expect(mockDiscardDraftAttachments).toHaveBeenCalledWith(DRAFT_KEY);
+
+    jest.clearAllMocks();
+    offerAttachments();
+    const localId = pickFile();
+    useAttachmentStore.getState().update(localId, { status: 'ready', uploadId: 'upload-1', finished: true });
+    const created = await renderCreateTaskScreen();
+    await fireEvent.changeText(screen.getByTestId('create-task-title'), 'With a file');
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('create-task-confirm'));
+    });
+    await created.unmount();
+    expect(mockDiscardDraftAttachments).not.toHaveBeenCalled();
+  });
+
+  it('sends the gone files again when the desktop no longer holds one, and reports nothing', async () => {
+    offerAttachments();
+    const localId = pickFile();
+    useAttachmentStore.getState().update(localId, { status: 'ready', uploadId: 'upload-1', finished: true });
+    mockCreateTask.mockRejectedValueOnce(Object.assign(new Error('The upload is gone'), { code: 'unknown-upload' }));
+    await renderCreateTaskScreen();
+
+    await fireEvent.changeText(screen.getByTestId('create-task-title'), 'With a file');
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('create-task-confirm'));
+    });
+
+    expect(mockRefreshExpiredAttachments).toHaveBeenCalledWith(DRAFT_KEY);
+    expect(mockReportHandledError).not.toHaveBeenCalled();
+    expect(mockBack).not.toHaveBeenCalled();
+  });
+
+  it('drops the description floor to three lines while chips show, so the sheet fits an 852pt window', async () => {
+    jest.spyOn(Dimensions, 'get').mockImplementation(() => ({ width: 400, height: 852, scale: 2, fontScale: 1 }));
+    pickFile();
+    await render(
+      <ThemeProvider>
+        <SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: 400, height: 800 }, insets: { top: 0, left: 0, right: 0, bottom: 34 } }}>
+          <CreateTaskScreen />
+        </SafeAreaProvider>
+      </ThemeProvider>,
+    );
+
+    const expectedMaxHeight = alignHeightToTextLineGrid({
+      height: clampSheetContentHeight({
+        windowHeight: 852,
+        reservedHeight: CREATE_SHEET_RESERVED_HEIGHT + ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT + 34 + SHEET_KEYBOARD_ALLOWANCE,
+        floorHeight: DESCRIPTION_FLOOR_WITH_ATTACHMENTS_HEIGHT,
+      }),
+      lineHeight: darkTerminalTheme.typography.body.lineHeight,
+      verticalPadding: 2 * darkTerminalTheme.spacing.sm,
+    });
+    const style = StyleSheet.flatten(screen.getByTestId('create-task-description').props.style);
+    expect(expectedMaxHeight).toBe(76);
+    expect(style.maxHeight).toBe(76);
+    expect(style.minHeight).toBe(76);
+    jest.restoreAllMocks();
   });
 });
 
