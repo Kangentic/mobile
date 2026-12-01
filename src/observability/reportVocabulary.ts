@@ -62,6 +62,7 @@ const ROUTE_SCREEN_NAMES = {
   '/task-actions': true,
   '/task-artifacts': true,
   '/project-picker': true,
+  '/attach-source': true,
   '/section-filter': true,
   '/workflow': true,
   '/workflows': true,

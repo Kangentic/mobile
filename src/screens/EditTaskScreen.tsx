@@ -1,14 +1,26 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import type { BoardTaskWire } from '@kangentic/protocol';
 import { Button, Stack, Text, TextField, useTheme } from '@/components';
+import { AttachmentChipRow } from '@/components/composer/AttachmentChipRow';
+import { TaskSheetAttachButton } from '@/components/composer/TaskSheetAttachButton';
 import { CapabilityError } from '@/channel';
+import { editTaskDraftKey } from '@/attachments/attachmentTargets';
 import { updateTaskFields } from '@/connection/actions';
-import { findTaskById, useBoardStore } from '@/state/boardStore';
+import {
+  clearSentAttachments,
+  discardDraftAttachments,
+  isExpiredUploadRefusal,
+  refreshExpiredAttachments,
+} from '@/connection/attachmentActions';
+import { selectDraftBlocksSubmit, selectDraftItems, selectReadyUploadIds, useAttachmentStore } from '@/state/attachmentStore';
+import { findTaskById, selectAttachmentsOffered, useBoardStore } from '@/state/boardStore';
 import {
   alignHeightToTextLineGrid,
+  ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT,
+  ATTACHMENT_COUNT_LINE_EXTRA_HEIGHT,
   clampSheetContentHeight,
   DESCRIPTION_FLOOR_HEIGHT,
   EDIT_SHEET_RESERVED_HEIGHT,
@@ -19,6 +31,12 @@ const TASK_TITLE_MAX_LENGTH = 200;
 
 /** The short-description resting height, when the window's cap leaves room. */
 const DESCRIPTION_PREFERRED_MIN_HEIGHT = 160;
+
+/** Edit task's line about the files the task already carries (design 6), from the board row's count. */
+export function existingAttachmentsLine(attachmentCount: number): string | null {
+  if (attachmentCount <= 0) return null;
+  return attachmentCount === 1 ? '1 file already on this task' : `${attachmentCount} files already on this task`;
+}
 
 /**
  * Edit a task's title/description, as a native form sheet route.
@@ -45,6 +63,15 @@ function EditTaskForm({ task }: { task: BoardTaskWire }): React.JSX.Element {
   const [description, setDescription] = useState(task.description);
   const [saveInFlight, setSaveInFlight] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // Files picked for the task (task #172, design 6), stored on it by
+  // update_task's uploadIds. A workflow task takes none, as on the desktop.
+  const draftKey = editTaskDraftKey(task.id);
+  const attachmentsOffered = useBoardStore((state) => selectAttachmentsOffered(state, projectId ?? null));
+  const attachmentsAvailable = attachmentsOffered && (task.workflow === null || task.workflow === undefined);
+  const hasAttachments = useAttachmentStore((state) => selectDraftItems(state, draftKey).length > 0);
+  const readyAttachmentCount = useAttachmentStore((state) => selectReadyUploadIds(state, draftKey).length);
+  const attachmentsBlockSave = useAttachmentStore((state) => selectDraftBlocksSubmit(state, draftKey));
+  const existingAttachments = existingAttachmentsLine(task.attachment_count);
 
   /**
    * The description box is sized by its CONTENT, not pinned: a multiline
@@ -60,12 +87,19 @@ function EditTaskForm({ task }: { task: BoardTaskWire }): React.JSX.Element {
    * fits above the keyboard on small phones too (a fixed 420 hid the Save
    * button behind the keyboard in the 2026-08-15 iOS tester recording), and
    * it is aligned to the text line grid so an overflowing description clips
-   * at a whole line instead of mid-line.
+   * at a whole line instead of mid-line. The chip row and the existing-files
+   * line join the budget while they show; the four-line floor still fits an
+   * 852pt window with both (pinned in tests/unit/sheetContentHeights.test.ts).
    */
   const descriptionMaxHeight = alignHeightToTextLineGrid({
     height: clampSheetContentHeight({
       windowHeight,
-      reservedHeight: EDIT_SHEET_RESERVED_HEIGHT + insets.bottom + SHEET_KEYBOARD_ALLOWANCE,
+      reservedHeight:
+        EDIT_SHEET_RESERVED_HEIGHT +
+        (hasAttachments ? ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT : 0) +
+        (existingAttachments !== null ? ATTACHMENT_COUNT_LINE_EXTRA_HEIGHT : 0) +
+        insets.bottom +
+        SHEET_KEYBOARD_ALLOWANCE,
       floorHeight: DESCRIPTION_FLOOR_HEIGHT,
     }),
     lineHeight: theme.typography.body.lineHeight,
@@ -75,10 +109,27 @@ function EditTaskForm({ task }: { task: BoardTaskWire }): React.JSX.Element {
   const trimmedTitle = title.trim().slice(0, TASK_TITLE_MAX_LENGTH);
   const titleChanged = trimmedTitle !== task.title;
   const descriptionChanged = description !== task.description;
-  const saveDisabled = saveInFlight || trimmedTitle.length === 0 || (!titleChanged && !descriptionChanged);
+  const saveDisabled =
+    saveInFlight ||
+    trimmedTitle.length === 0 ||
+    attachmentsBlockSave ||
+    (!titleChanged && !descriptionChanged && readyAttachmentCount === 0);
+
+  // Set once a save carried the draft's files, so leaving the sheet does not
+  // discard uploads the desktop is storing on the task.
+  const draftSentRef = useRef(false);
+  useEffect(
+    () => () => {
+      // Closed without Save: nothing picked here stays on the desktop against
+      // the device's upload cap.
+      if (!draftSentRef.current) discardDraftAttachments(draftKey);
+    },
+    [draftKey],
+  );
 
   const confirm = useCallback(() => {
     if (!projectId) return;
+    const uploadIds = selectReadyUploadIds(useAttachmentStore.getState(), draftKey);
     setSaveInFlight(true);
     setErrorMessage(null);
     void updateTaskFields({
@@ -86,9 +137,17 @@ function EditTaskForm({ task }: { task: BoardTaskWire }): React.JSX.Element {
       taskId: task.id,
       ...(titleChanged ? { title: trimmedTitle } : {}),
       ...(descriptionChanged ? { description } : {}),
+      ...(uploadIds.length > 0 ? { uploadIds } : {}),
     })
-      .then(() => router.back())
+      .then(() => {
+        draftSentRef.current = true;
+        clearSentAttachments(draftKey);
+        router.back();
+      })
       .catch((error: unknown) => {
+        // The desktop no longer holds a picked file: send those again and let
+        // the person tap Save once they are back.
+        if (isExpiredUploadRefusal(error)) void refreshExpiredAttachments(draftKey);
         setErrorMessage(
           error instanceof CapabilityError || error instanceof Error
             ? error.message
@@ -96,7 +155,7 @@ function EditTaskForm({ task }: { task: BoardTaskWire }): React.JSX.Element {
         );
       })
       .finally(() => setSaveInFlight(false));
-  }, [projectId, task.id, titleChanged, descriptionChanged, trimmedTitle, description, router]);
+  }, [projectId, draftKey, task.id, titleChanged, descriptionChanged, trimmedTitle, description, router]);
 
   return (
     <View
@@ -128,23 +187,47 @@ function EditTaskForm({ task }: { task: BoardTaskWire }): React.JSX.Element {
             minHeight: Math.min(DESCRIPTION_PREFERRED_MIN_HEIGHT, descriptionMaxHeight),
           }}
         />
+        <AttachmentChipRow draftKey={draftKey} inSheet testID="edit-task-attachments" />
+        {existingAttachments !== null ? (
+          <Text variant="caption" color="secondary" testID="edit-task-attachment-count">
+            {existingAttachments}
+          </Text>
+        ) : null}
         {errorMessage ? (
           <Text variant="caption" color="danger">
             {errorMessage}
           </Text>
         ) : null}
-        <Button
-          label={saveInFlight ? 'Saving...' : 'Save changes'}
-          onPress={confirm}
-          disabled={saveDisabled}
-          testID="edit-task-save"
-        />
+        {/* The paperclip shares Save's row (planning pick on #169). */}
+        <View style={[styles.confirmRow, { gap: theme.spacing.sm }]}>
+          <TaskSheetAttachButton
+            draftKey={draftKey}
+            projectId={projectId ?? null}
+            available={attachmentsAvailable}
+            testID="edit-task-attach"
+          />
+          <View style={styles.confirmButton}>
+            <Button
+              label={saveInFlight ? 'Saving...' : 'Save changes'}
+              onPress={confirm}
+              disabled={saveDisabled}
+              testID="edit-task-save"
+            />
+          </View>
+        </View>
       </Stack>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  confirmRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  confirmButton: {
+    flex: 1,
+  },
   container: {
     // Deliberately not flex: 1 - 'fitToContents' needs measurable content.
     width: '100%',

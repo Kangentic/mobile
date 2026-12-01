@@ -81,6 +81,15 @@ export interface ProjectBoard {
    */
   resumeOnOpenOffered: boolean;
   /**
+   * Whether this desktop serves `upload-attachment` AND this phone holds it
+   * (protocol 0.32.0): the paperclip in the session footer and on the task
+   * sheets is live only on this flag, and `uploadIds` ride `send-user-message`
+   * and the board tools only then. Absent on the wire (an older desktop) reads
+   * false, and the paperclip stays dimmed and inert rather than hidden, so the
+   * quick keys keep their seven slots.
+   */
+  attachmentsOffered: boolean;
+  /**
    * The project's priority scale, lowest first (protocol 0.28.0): a task's
    * `priority` is an index into it (see `priorityLevelFor`). Null from an older
    * desktop, which never said what an index means, so no card draws one.
@@ -412,6 +421,7 @@ export const useBoardStore = create<BoardStoreState>((set, get) => ({
         commandTerminalsOffered: snapshot.commandTerminalsOffered === true,
         earlierConversationsOffered: snapshot.earlierConversationsOffered === true,
         resumeOnOpenOffered: snapshot.resumeOnOpenOffered === true,
+        attachmentsOffered: snapshot.attachmentsOffered === true,
         priorities: snapshot.priorities ?? null,
       };
       // Re-apply in-flight optimistic mutations on top, so a snapshot racing
@@ -761,6 +771,15 @@ export function selectResumeOnOpenOffered(
 ): boolean {
   if (projectId === null) return false;
   return state.boardsByProjectId[projectId]?.resumeOnOpenOffered ?? false;
+}
+
+/** Whether the project's desktop takes files from this phone (protocol 0.32.0); false until a snapshot says so. */
+export function selectAttachmentsOffered(
+  state: { boardsByProjectId: Record<string, ProjectBoard> },
+  projectId: string | null,
+): boolean {
+  if (projectId === null) return false;
+  return state.boardsByProjectId[projectId]?.attachmentsOffered ?? false;
 }
 
 /** The project's priority scale (protocol 0.28.0), the stored array itself, or null when no snapshot carried one. */

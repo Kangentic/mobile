@@ -16,6 +16,7 @@ import { collapseToSnippetText, findAwaitedToolUse, lastAssistantText, type Awai
 import { traceConnection } from '@/devsupport/connectionTrace';
 import { reportHandledError } from '@/observability/crashReporting';
 import { useActivityStore } from '@/state/activityStore';
+import { useAttachmentStore } from '@/state/attachmentStore';
 import { useChannelStore } from '@/state/channelStore';
 import {
   COMMAND_TERMINAL_LIMIT,
@@ -87,9 +88,23 @@ function assertTerminalInputOpen(sessionId: string): void {
   if (isCommandTerminal && entry?.activityObserved !== true) throw new CommandTerminalInputHeldError();
 }
 
-export async function sendUserMessage(sessionId: string, text: string): Promise<void> {
+/**
+ * `uploadIds` (protocol 0.32.0) are the composer's ready chips: the desktop
+ * pastes each file ahead of the text, which may then be empty.
+ */
+export async function sendUserMessage(sessionId: string, text: string, uploadIds: readonly string[] = []): Promise<void> {
   assertTerminalInputOpen(sessionId);
-  await requireVerbClient().sendUserMessage(sessionId, text);
+  await requireVerbClient().sendUserMessage(sessionId, text, uploadIds);
+}
+
+/**
+ * The Terminal lens's paste (protocol 0.32.0): finished uploads into the
+ * agent's input the way a desktop drop does, with no Enter. Under the input
+ * hold like every other write into a session.
+ */
+export async function pasteUploads(sessionId: string, uploadIds: readonly string[]): Promise<void> {
+  assertTerminalInputOpen(sessionId);
+  await requireVerbClient().uploadAttachmentPaste(sessionId, uploadIds);
 }
 
 export async function answerPermissionPrompt(sessionId: string, promptId: string, keystrokes: string): Promise<void> {
@@ -552,7 +567,19 @@ export async function moveTaskOptimistic(input: {
   }
 }
 
-export async function createTask(input: { projectId: string; title: string; description: string; column: string }): Promise<void> {
+/**
+ * `uploadIds` (protocol 0.32.0) are New task's ready chips: the desktop stores
+ * each as one of the task's attachments, which reach its agent in its first
+ * message, and deletes the upload once stored. Sent only when there are some,
+ * so a plain create reads as it did before 0.32.0.
+ */
+export async function createTask(input: {
+  projectId: string;
+  title: string;
+  description: string;
+  column: string;
+  uploadIds?: readonly string[];
+}): Promise<void> {
   // create_task resolves the column by NAME desktop-side ("Backlog" creates
   // a backlog item); the board feed push shows the new card.
   const params: JsonValue = {
@@ -560,6 +587,7 @@ export async function createTask(input: { projectId: string; title: string; desc
     title: input.title,
     description: input.description,
     column: input.column,
+    ...(input.uploadIds !== undefined && input.uploadIds.length > 0 ? { uploadIds: [...input.uploadIds] } : {}),
   };
   await requireVerbClient().boardToolWrite('create_task', params);
 }
@@ -573,6 +601,10 @@ export async function createTask(input: { projectId: string; title: string; desc
  * spelling, which the desktop would ignore as an unknown key. Flipping it never
  * restarts the session. The desktop refuses `true` for a workflow task with
  * its own sentence, which arrives as the CapabilityError's message.
+ *
+ * `uploadIds` (protocol 0.32.0) are Edit task's ready chips, stored as the
+ * task's attachments. The attachment count is not applied optimistically: the
+ * desktop's `task-updated` board event brings the new `attachment_count`.
  */
 export async function updateTaskFields(input: {
   projectId: string;
@@ -580,6 +612,7 @@ export async function updateTaskFields(input: {
   title?: string;
   description?: string;
   automationsDisabled?: boolean;
+  uploadIds?: readonly string[];
 }): Promise<void> {
   const editId = useBoardStore.getState().applyOptimisticTaskEdit(input);
   try {
@@ -589,6 +622,7 @@ export async function updateTaskFields(input: {
       ...(input.title !== undefined ? { title: input.title } : {}),
       ...(input.description !== undefined ? { description: input.description } : {}),
       ...(input.automationsDisabled !== undefined ? { automationsDisabled: input.automationsDisabled } : {}),
+      ...(input.uploadIds !== undefined && input.uploadIds.length > 0 ? { uploadIds: [...input.uploadIds] } : {}),
     };
     await requireVerbClient().boardToolWrite('update_task', params);
     if (editId) useBoardStore.getState().commitTaskEdit(editId);
@@ -956,6 +990,9 @@ export function wipeDesktopContent(): void {
   useReadingViewStore.getState().reset();
   useCommandTerminalStore.getState().reset();
   useWorkflowStore.getState().reset();
+  // Picked files and their uploads belong to the old desktop's projects. An
+  // upload in flight sees its item gone and stops at its next request.
+  useAttachmentStore.getState().reset();
   resetTerminalFeed();
   awaitedPromptPeekCache.clear();
   lastMessagePeekBySession.clear();
