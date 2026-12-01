@@ -201,7 +201,7 @@ export function QuickKeyBar({ sessionId, attach = NO_ATTACH }: QuickKeyBarProps)
           testID="quick-key-attach"
           accessibilityRole="button"
           accessibilityLabel="Attach a file, needs a desktop update"
-          accessibilityState={{ disabled: true }}
+          accessibilityState={{ disabled: true, busy: false }}
           disabled
           style={keyStyle({ dimmed: true })}
         >
@@ -225,12 +225,16 @@ export function QuickKeyBar({ sessionId, attach = NO_ATTACH }: QuickKeyBarProps)
       );
     }
     const failed = attachState === 'failed';
+    // The state is spelled out, never left off: the three branches are one
+    // native view, and on Android a branch that passes no state kept the
+    // sending branch's busy in the spoken description (seen 2026-12-01).
     return (
       <Pressable
         key="attach"
         testID="quick-key-attach"
         accessibilityRole="button"
         accessibilityLabel={failed ? 'Send the file again' : 'Attach a file'}
+        accessibilityState={{ disabled: false, busy: false }}
         onPress={() => {
           if (failed) {
             retryFailedPastes(sessionId);

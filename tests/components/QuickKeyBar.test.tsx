@@ -538,6 +538,24 @@ describe('QuickKeyBar attach slot', () => {
       expect(mockPush).not.toHaveBeenCalled();
     });
 
+    // Seen on the emulator (2026-12-01): after a paste the idle key still read
+    // "Attach a file, busy". Android composes the description from the view's
+    // accessibility state, and a branch that passed none left the sending
+    // branch's busy on the same native view. So the idle key states both.
+    it('clears busy when the file has gone, so the idle key is not announced as busy', async () => {
+      const localId = pickPaste();
+      await renderLiveBar();
+      expect(screen.getByTestId('quick-key-attach').props.accessibilityState).toEqual(expect.objectContaining({ busy: true }));
+
+      await act(() => {
+        useAttachmentStore.getState().remove(localId);
+      });
+
+      const attachKey = screen.getByTestId('quick-key-attach');
+      expect(attachKey.props.accessibilityLabel).toBe('Attach a file');
+      expect(attachKey.props.accessibilityState).toEqual({ disabled: false, busy: false });
+    });
+
     it('tries the file again after it did not reach the agent, rather than picking another', async () => {
       const localId = pickPaste();
       useAttachmentStore.getState().update(localId, { status: 'failed', failure: 'Not sent', uploadId: 'upload-1', finished: true });
