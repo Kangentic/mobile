@@ -726,4 +726,91 @@ describe('VerbClient', () => {
       ]);
     });
   });
+
+  describe('upload-attachment (protocol 0.32.0)', () => {
+    it('begins with the project, name, type hint and size, never a path, and parses the id and piece size', async () => {
+      const { verbs, requests } = await establishedHarness((request) => okResponse(request, { uploadId: 'upload-1', pieceBytes: 262144 }));
+
+      await expect(
+        verbs.uploadAttachmentBegin({ projectId: 'project-1', filename: 'photo.jpg', mediaType: 'image/jpeg', sizeBytes: 421888 }),
+      ).resolves.toEqual({ uploadId: 'upload-1', pieceBytes: 262144 });
+      expect(requests[0].verb).toBe('upload-attachment');
+      expect(requests[0].payload).toEqual({
+        action: 'begin',
+        projectId: 'project-1',
+        filename: 'photo.jpg',
+        mediaType: 'image/jpeg',
+        sizeBytes: 421888,
+      });
+    });
+
+    it('sends a piece, asks status, finishes, discards and pastes with their own actions', async () => {
+      const { verbs, requests } = await establishedHarness((request) => {
+        const action = (request.payload as { action: string }).action;
+        switch (action) {
+          case 'piece':
+            return okResponse(request, { receivedBytes: 4 });
+          case 'status':
+            return okResponse(request, { receivedBytes: 4, finished: false });
+          case 'finish':
+            return okResponse(request, { uploadId: 'upload-1', sizeBytes: 4, mediaType: 'image/jpeg' });
+          case 'discard':
+            return okResponse(request, { discarded: true });
+          default:
+            return okResponse(request, { pasted: true });
+        }
+      });
+
+      await expect(verbs.uploadAttachmentPiece({ uploadId: 'upload-1', offset: 0, data: 'AQIDBA' })).resolves.toEqual({ receivedBytes: 4 });
+      await expect(verbs.uploadAttachmentStatus('upload-1')).resolves.toEqual({ receivedBytes: 4, finished: false });
+      await expect(verbs.uploadAttachmentFinish('upload-1')).resolves.toEqual({ uploadId: 'upload-1', sizeBytes: 4, mediaType: 'image/jpeg' });
+      await expect(verbs.uploadAttachmentDiscard('upload-1')).resolves.toEqual({ discarded: true });
+      await expect(verbs.uploadAttachmentPaste('sess-1', ['upload-1'])).resolves.toEqual({ pasted: true });
+
+      expect(requests.map((request) => request.payload)).toEqual([
+        { action: 'piece', uploadId: 'upload-1', offset: 0, data: 'AQIDBA' },
+        { action: 'status', uploadId: 'upload-1' },
+        { action: 'finish', uploadId: 'upload-1' },
+        { action: 'discard', uploadId: 'upload-1' },
+        { action: 'paste', sessionId: 'sess-1', uploadIds: ['upload-1'] },
+      ]);
+    });
+
+    it.each(['attachment-too-large', 'upload-out-of-order', 'unknown-upload', 'upload-incomplete', 'upload-limit', 'upload-not-on-host'] as const)(
+      'surfaces a %s refusal as a CapabilityError carrying the code',
+      async (code) => {
+        const { verbs } = await establishedHarness((request) => ({
+          type: 'capability-response',
+          requestId: request.requestId,
+          ok: false,
+          error: 'Refused',
+          code,
+        }));
+
+        const refusal = await verbs.uploadAttachmentStatus('upload-1').catch((error: unknown) => error);
+        expect(refusal).toBeInstanceOf(CapabilityError);
+        expect((refusal as CapabilityError).code).toBe(code);
+        expect((refusal as CapabilityError).verb).toBe('upload-attachment');
+      },
+    );
+
+    it('rejects a begin answer with no usable piece size', async () => {
+      const { verbs } = await establishedHarness((request) => okResponse(request, { uploadId: 'upload-1', pieceBytes: 0 }));
+
+      await expect(
+        verbs.uploadAttachmentBegin({ projectId: 'project-1', filename: 'a.jpg', mediaType: 'image/jpeg', sizeBytes: 1 }),
+      ).rejects.toBeInstanceOf(CapabilityError);
+    });
+
+    it('sends uploadIds on send-user-message only when there are some', async () => {
+      const { verbs, requests } = await establishedHarness((request) => okResponse(request, { delivered: true }));
+
+      await verbs.sendUserMessage('sess-1', 'plain');
+      await verbs.sendUserMessage('sess-1', '', ['upload-1', 'upload-2']);
+
+      expect(requests[0].payload).toEqual({ sessionId: 'sess-1', text: 'plain' });
+      expect(Object.hasOwn(requests[0].payload as object, 'uploadIds')).toBe(false);
+      expect(requests[1].payload).toEqual({ sessionId: 'sess-1', text: '', uploadIds: ['upload-1', 'upload-2'] });
+    });
+  });
 });

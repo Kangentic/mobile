@@ -142,7 +142,13 @@ export function CreateTaskScreen(): React.JSX.Element {
     const uploadIds = selectReadyUploadIds(useAttachmentStore.getState(), draftKey);
     setCreateInFlight(true);
     setErrorMessage(null);
-    void createTask({ projectId, title: trimmedTitle, description: description.trim(), column: columnName, uploadIds })
+    void createTask({
+      projectId,
+      title: trimmedTitle,
+      description: description.trim(),
+      column: columnName,
+      ...(uploadIds.length > 0 ? { uploadIds } : {}),
+    })
       .then(() => {
         draftSentRef.current = true;
         clearSentAttachments(draftKey);
