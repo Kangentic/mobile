@@ -7,6 +7,7 @@ import {
   PHOTO_JPEG_QUALITY,
   PHOTO_LONG_EDGE_MAX_PIXELS,
   baseAttachmentName,
+  photoAttachmentName,
   reencodedName,
   resolveMediaType,
   shouldReencode,
@@ -36,7 +37,7 @@ function fromImagePickerAssets(assets: readonly ImagePicker.ImagePickerAsset[], 
     const mediaType = resolveMediaType(asset.mimeType ?? null, asset.fileName ?? null);
     return {
       uri: asset.uri,
-      name: baseAttachmentName(asset.fileName ?? null, mediaType, now),
+      name: photoAttachmentName(asset.fileName ?? null, mediaType, now),
       mediaType,
       sizeBytes: asset.fileSize ?? null,
       origin: 'photo',
