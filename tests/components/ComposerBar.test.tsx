@@ -1,6 +1,6 @@
 import React from 'react';
 import { StyleSheet, type StyleProp, type TextStyle } from 'react-native';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { UNKNOWN_SESSION_ERROR_CODE } from '@kangentic/protocol';
 import { CapabilityError } from '@/channel';
 import { ThemeProvider } from '@/components';
@@ -8,12 +8,30 @@ import { ComposerBar } from '@/components/composer/ComposerBar';
 import { darkTerminalTheme } from '@/components/theme/tokens';
 import { sendUserMessage } from '@/connection/actions';
 import type { RetentionProbeVariant } from '@/devsupport/retentionProbe';
+import { useAttachmentStore, type PickedAttachment } from '@/state/attachmentStore';
 import { useChannelStore } from '@/state/channelStore';
 import { useSettingsStore } from '@/state/settingsStore';
 import type { UseDictationOptions } from '@/voice/useDictation';
 
 jest.mock('@/connection/actions', () => ({
   sendUserMessage: jest.fn(),
+}));
+
+const mockPush = jest.fn();
+jest.mock('expo-router', () => ({
+  useRouter: () => ({ push: mockPush, back: jest.fn(), replace: jest.fn() }),
+}));
+
+// The attachment actions (task #172) reach the native pickers and the channel;
+// the composer's part is which of them it calls, and with what.
+const mockClearSentAttachments = jest.fn();
+const mockRefreshExpiredAttachments = jest.fn().mockResolvedValue(undefined);
+jest.mock('@/connection/attachmentActions', () => ({
+  clearSentAttachments: (...args: unknown[]) => mockClearSentAttachments(...args),
+  refreshExpiredAttachments: (...args: unknown[]) => mockRefreshExpiredAttachments(...args),
+  isExpiredUploadRefusal: (error: unknown) => (error as { code?: string } | null)?.code === 'unknown-upload',
+  removeAttachment: jest.fn(),
+  retryAttachment: jest.fn(),
 }));
 
 // The handled-error door: asserted WITH the rejected instance on failure
@@ -74,6 +92,10 @@ describe('ComposerBar', () => {
     mockDictationControls.stop.mockClear();
     mockUseDictation.mockClear();
     mockRetentionProbeVariant = 'off';
+    mockPush.mockClear();
+    mockClearSentAttachments.mockClear();
+    mockRefreshExpiredAttachments.mockClear();
+    useAttachmentStore.getState().reset();
     useChannelStore.setState({ established: true });
     useSettingsStore.setState({ dictationMode: 'auto-send', hydrated: true });
   });
@@ -82,7 +104,7 @@ describe('ComposerBar', () => {
     await renderComposer();
     await fireEvent.changeText(screen.getByTestId('composer-input'), 'hello agent ');
     await fireEvent.press(screen.getByTestId('composer-send'));
-    expect(mockSendUserMessage).toHaveBeenCalledWith('sess-1', 'hello agent');
+    expect(mockSendUserMessage).toHaveBeenCalledWith('sess-1', 'hello agent', []);
     await waitFor(() => expect(screen.getByTestId('composer-input').props.value).toBe(''));
     expect(mockReportHandledError).not.toHaveBeenCalled();
   });
@@ -223,7 +245,7 @@ describe('ComposerBar', () => {
         latestDictationOptions().onFinalResult('world');
       });
 
-      expect(mockSendUserMessage).toHaveBeenCalledWith('sess-1', 'hello world');
+      expect(mockSendUserMessage).toHaveBeenCalledWith('sess-1', 'hello world', []);
       await waitFor(() => expect(screen.getByTestId('composer-input').props.value).toBe(''));
     });
 
@@ -251,5 +273,134 @@ describe('ComposerBar', () => {
     expect(mockUseDictation).not.toHaveBeenCalled();
     expect(screen.queryByTestId('composer-mic')).toBeNull();
     expect(screen.getByTestId('composer-input')).toBeTruthy();
+  });
+
+  /**
+   * Task #172: the G2 composer (the field full width in a box, the paperclip
+   * and mic under it with Send at the right) and the files that wait as chips
+   * until Send (design 2, D1, 4).
+   */
+  describe('attachments', () => {
+    const PICKED: PickedAttachment = {
+      uri: 'file:///cache/screenshot.png',
+      name: 'Screenshot_20261130_093012.jpg',
+      mediaType: 'image/jpeg',
+      sizeBytes: 421_888,
+      origin: 'photo',
+      thumbUri: 'file:///cache/screenshot.png',
+    };
+
+    async function renderWithAttach(available = true): Promise<void> {
+      await render(
+        <ThemeProvider>
+          <ComposerBar sessionId="sess-1" attach={{ projectId: 'project-1', available }} />
+        </ThemeProvider>,
+      );
+    }
+
+    function pick(delivery: 'hold' | 'paste' = 'hold'): string {
+      const [localId] = useAttachmentStore.getState().addPicked('sess-1', 'project-1', delivery, [PICKED]);
+      return localId;
+    }
+
+    afterEach(async () => {
+      await act(() => {
+        useAttachmentStore.getState().reset();
+      });
+    });
+
+    it('lays the field out full width in the box, over the paperclip and mic, with Send at the right', async () => {
+      await renderWithAttach();
+
+      const box = within(screen.getByTestId('composer-box'));
+      for (const testID of ['composer-input', 'composer-attach', 'composer-mic', 'composer-send']) {
+        expect(box.getByTestId(testID)).toBeTruthy();
+      }
+      const field = screen.getByTestId('composer-input');
+      const actionRow = screen.getByTestId('composer-send').parent;
+      expect(field.parent).toBe(screen.getByTestId('composer-box'));
+      expect(actionRow?.children.map((child) => (typeof child === 'string' ? child : child.props.testID))).toEqual([
+        'composer-attach',
+        'composer-mic',
+        undefined,
+        'composer-send',
+      ]);
+    });
+
+    it('shows the paperclip dimmed and inert where the desktop takes no files', async () => {
+      await renderWithAttach(false);
+
+      const paperclip = screen.getByTestId('composer-attach');
+      expect(paperclip.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+      expect((StyleSheet.flatten(paperclip.props.style as StyleProp<TextStyle>) as TextStyle).opacity).toBe(0.4);
+      await fireEvent.press(paperclip);
+      expect(mockPush).not.toHaveBeenCalled();
+    });
+
+    it('opens the source sheet for this session, holding the file for Send', async () => {
+      await renderWithAttach();
+
+      await fireEvent.press(screen.getByTestId('composer-attach'));
+      expect(mockPush).toHaveBeenCalledWith({ pathname: '/attach-source', params: { draftKey: 'sess-1', projectId: 'project-1', delivery: 'hold' } });
+    });
+
+    it("shows the held file as a chip, and never the Terminal lens's paste", async () => {
+      const held = pick('hold');
+      const pasted = pick('paste');
+      await renderWithAttach();
+
+      expect(screen.getByTestId(`attachment-chip-${held}`)).toBeTruthy();
+      expect(screen.queryByTestId(`attachment-chip-${pasted}`)).toBeNull();
+      expect(screen.getByTestId(`attachment-chip-${held}-spinner`)).toBeTruthy();
+      expect(screen.getByTestId(`attachment-chip-${held}-caption`).props.children).toBe('0%');
+    });
+
+    it('holds Send while a file is on its way, then sends the ready file with no text and clears the chips', async () => {
+      const localId = pick();
+      await renderWithAttach();
+      await fireEvent.changeText(screen.getByTestId('composer-input'), 'Why is this cut off?');
+      expect(screen.getByTestId('composer-send').props.accessibilityState.disabled).toBe(true);
+
+      await fireEvent.changeText(screen.getByTestId('composer-input'), '');
+      await act(() => {
+        useAttachmentStore.getState().update(localId, { status: 'ready', progress: 100, uploadId: 'upload-1', finished: true });
+      });
+      expect(screen.getByTestId(`attachment-chip-${localId}-caption`).props.children).toBe('412 KB');
+      expect(screen.getByTestId('composer-send').props.accessibilityState.disabled).toBe(false);
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('composer-send'));
+      });
+
+      expect(mockSendUserMessage).toHaveBeenCalledWith('sess-1', '', ['upload-1']);
+      expect(mockClearSentAttachments).toHaveBeenCalledWith('sess-1', 'hold');
+    });
+
+    it('shows a file that did not arrive as Not sent with Retry, and holds Send on it', async () => {
+      const localId = pick();
+      useAttachmentStore.getState().update(localId, { status: 'failed', failure: 'Not sent: over 10 MB' });
+      await renderWithAttach();
+      await fireEvent.changeText(screen.getByTestId('composer-input'), 'hello');
+
+      expect(screen.getByTestId(`attachment-chip-${localId}-caption`).props.children).toBe('Not sent: over 10 MB');
+      expect(screen.getByTestId(`attachment-chip-${localId}-retry`)).toBeTruthy();
+      expect(screen.getByTestId('composer-send').props.accessibilityState.disabled).toBe(true);
+    });
+
+    it('keeps the text and chips, sends the gone files again and reports nothing when the desktop forgot an upload', async () => {
+      const localId = pick();
+      useAttachmentStore.getState().update(localId, { status: 'ready', uploadId: 'upload-1', finished: true });
+      mockSendUserMessage.mockRejectedValue(new CapabilityError('send-user-message', 'The upload is gone', 'unknown-upload'));
+      await renderWithAttach();
+      await fireEvent.changeText(screen.getByTestId('composer-input'), 'look');
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('composer-send'));
+      });
+
+      expect(mockRefreshExpiredAttachments).toHaveBeenCalledWith('sess-1', 'hold');
+      expect(mockClearSentAttachments).not.toHaveBeenCalled();
+      expect(mockReportHandledError).not.toHaveBeenCalled();
+      expect(screen.getByTestId('composer-input').props.value).toBe('look');
+      expect(screen.getByTestId(`attachment-chip-${localId}`)).toBeTruthy();
+    });
   });
 });

@@ -1080,6 +1080,7 @@ export function SessionScreen(): React.JSX.Element {
 
         <SessionInputBar
           sessionId={displaySessionId}
+          projectId={projectId}
           composerSessionId={heldSessionId}
           mode={mode}
           onModeChange={onModeChange}

@@ -4,10 +4,20 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Stack, Text, useTheme } from '@/components';
 import { ComposerBar } from '@/components/composer/ComposerBar';
 import { QuickKeyBar } from '@/components/terminal/QuickKeyBar';
+import { TERMINAL_FILE_NOT_SENT } from '@/attachments/attachmentRules';
+import { sessionDraftKey } from '@/attachments/attachmentTargets';
+import { selectTerminalAttachState, useAttachmentStore } from '@/state/attachmentStore';
+import { selectAttachmentsOffered, useBoardStore } from '@/state/boardStore';
 import { SessionModeToggle, type SessionMode } from './SessionModeToggle';
 
 export interface SessionInputBarProps {
   sessionId: string | null;
+  /**
+   * The project the session's files go to (task #172): the task's, or the
+   * Command Terminal's. Its board says whether the desktop takes files from
+   * this phone; null leaves the paperclip dimmed.
+   */
+  projectId?: string | null;
   /**
    * The session a paused task's Chat composer sends to, when the desktop names
    * one this footer is not bound to (SessionScreen's heldSessionId). It replaces
@@ -47,6 +57,10 @@ export interface SessionInputBarProps {
    * its Resume panel and every other lens would otherwise not show at all.
    * Muted caption, as the desktop draws that line (TaskDetailBody.tsx's
    * `text-xs text-fg-muted`), and as the Resume panel does. Null draws nothing.
+   *
+   * The Terminal lens also uses the line itself, in danger, for a file that did
+   * not reach the agent ("File not sent", task #172 design 4): that lens shows
+   * no chip, so the line is the only place the failure can be read.
    */
   notice?: string | null;
   /**
@@ -64,11 +78,14 @@ export interface SessionInputBarProps {
 /**
  * The session's ONE mode-aware footer, anchored by the surface switcher as
  * the LAST row in every mode - toggling never moves it. Above it sits one
- * mode row of matching height: the quick keys in terminal, the composer
- * (which owns chat's send and dictation) in chat, nothing in changes - so a
- * terminal-chat switch swaps equal-height rows and the whole panel keeps its
- * geometry. Typing in terminal happens directly in the terminal (tap it to
- * raise the keyboard).
+ * mode row: the quick keys in terminal, the composer (which owns chat's send,
+ * dictation and paperclip) in chat, nothing in changes. Since task #172 (G2)
+ * the two rows are NOT the same height: Chat's composer is two rows, the field
+ * over its buttons, so a Terminal-to-Chat switch grows the footer and the pane
+ * above it gives way. The Terminal lens's fit does not follow Chat's shorter
+ * box: TerminalPane ignores a layout taken while its lens is not showing,
+ * once the Terminal lens has a height of its own. Typing in terminal happens
+ * directly in the terminal (tap it to raise the keyboard).
  *
  * With no session (a first start before its agent exists, or a paused task
  * the desktop names no session for) the footer is the switcher alone, as in
@@ -82,6 +99,7 @@ export interface SessionInputBarProps {
  */
 export function SessionInputBar({
   sessionId,
+  projectId = null,
   composerSessionId = null,
   mode,
   onModeChange,
@@ -98,6 +116,17 @@ export function SessionInputBar({
   const modeRowShown = mode !== 'changes' && !switcherOnly && !(mode === 'terminal' && quickKeysHidden);
   const modeRowInert = suspended || inputLocked;
   const modeRowSessionId = mode === 'chat' ? (composerSessionId ?? sessionId) : sessionId;
+  // The paperclip (task #172): live where the desktop takes files, dimmed
+  // otherwise. A paused task's held composer dims it too: files go only to a
+  // session that is running, and a held message waits for the next agent.
+  const attachmentsOffered = useBoardStore((state) => selectAttachmentsOffered(state, projectId));
+  const quickKeyAttach = { projectId, available: attachmentsOffered && projectId !== null };
+  const composerAttach = { projectId, available: quickKeyAttach.available && composerSessionId === null };
+  const terminalAttachState = useAttachmentStore((state) =>
+    selectTerminalAttachState(state, sessionId === null ? null : sessionDraftKey(sessionId)),
+  );
+  const fileNotSent = mode === 'terminal' && terminalAttachState === 'failed';
+  const footerNotice = fileNotSent ? TERMINAL_FILE_NOT_SENT : notice;
   return (
     <Stack
       gap="sm"
@@ -115,9 +144,14 @@ export function SessionInputBar({
         paddingBottom: Math.max(theme.spacing.xs, insets.bottom - theme.spacing.sm),
       }}
     >
-      {notice !== null ? (
-        <Text variant="caption" color="muted" style={{ paddingHorizontal: theme.spacing.xs }} testID="session-footer-notice">
-          {notice}
+      {footerNotice !== null ? (
+        <Text
+          variant="caption"
+          color={fileNotSent ? 'danger' : 'muted'}
+          style={{ paddingHorizontal: theme.spacing.xs }}
+          testID="session-footer-notice"
+        >
+          {footerNotice}
         </Text>
       ) : null}
       {/* Rendered only when a mode row exists: an empty wrapper would add a
@@ -131,8 +165,8 @@ export function SessionInputBar({
           importantForAccessibility={modeRowInert ? 'no-hide-descendants' : 'auto'}
           style={dimmed ? styles.dimmed : undefined}
         >
-          {mode === 'terminal' ? <QuickKeyBar sessionId={modeRowSessionId} /> : null}
-          {mode === 'chat' ? <ComposerBar sessionId={modeRowSessionId} /> : null}
+          {mode === 'terminal' ? <QuickKeyBar sessionId={modeRowSessionId} attach={quickKeyAttach} /> : null}
+          {mode === 'chat' ? <ComposerBar sessionId={modeRowSessionId} attach={composerAttach} /> : null}
         </View>
       ) : null}
       <SessionModeToggle mode={mode} onModeChange={onModeChange} chatAttention={chatAttention} />

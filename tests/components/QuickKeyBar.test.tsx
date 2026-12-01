@@ -4,11 +4,22 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { ArrowBigUp, ArrowBigUpDash, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Move, Paperclip, type LucideIcon } from 'lucide-react-native';
 import { ThemeProvider, darkTerminalTheme } from '@/components';
 import { QuickKeyBar } from '@/components/terminal/QuickKeyBar';
+import { useAttachmentStore } from '@/state/attachmentStore';
 import { selectShiftState, useTerminalUiStore } from '@/state/terminalUiStore';
 import { getLucideGlyph } from '../helpers/lucideGlyphs';
 
 jest.mock('@/connection/actions', () => ({
   writeTerminal: jest.fn().mockResolvedValue(undefined),
+}));
+
+const mockPush = jest.fn();
+jest.mock('expo-router', () => ({
+  useRouter: () => ({ push: mockPush, back: jest.fn(), replace: jest.fn() }),
+}));
+
+const mockRetryFailedPastes = jest.fn();
+jest.mock('@/connection/attachmentActions', () => ({
+  retryFailedPastes: (sessionId: string) => mockRetryFailedPastes(sessionId),
 }));
 
 /**
@@ -28,8 +39,8 @@ jest.mock('@/connection/actions', () => ({
  * (decision F2) as a phone keyboard's Shift: a tap lights it for the next Tab
  * or arrow, a double tap locks it, a tap on a locked Shift or a slow second
  * tap turns it off, and Esc, Enter and Ctrl+C send plain bytes and release a
- * one-shot Shift. The paperclip leads the default layer, dimmed and inert,
- * until the desktop can take files from the phone.
+ * one-shot Shift. The paperclip leads the default layer (task #172): live
+ * where the desktop takes files, dimmed and inert where it does not.
  *
  * Shift's double tap is decided by time, so those tests pin `Date.now`.
  */
@@ -454,7 +465,7 @@ describe('QuickKeyBar Shift', () => {
 });
 
 describe('QuickKeyBar attach slot', () => {
-  it('is a dimmed, disabled paperclip that writes nothing when tapped', async () => {
+  it('is a dimmed, disabled paperclip that writes nothing when tapped, where the desktop takes no files', async () => {
     await renderBar();
 
     const attachKey = screen.getByTestId('quick-key-attach');
@@ -466,6 +477,78 @@ describe('QuickKeyBar attach slot', () => {
     await fireEvent.press(attachKey);
 
     expect(writeTerminalMock()).not.toHaveBeenCalled();
+    expect(mockPush).not.toHaveBeenCalled();
     expect(renderedKeyIds()).toEqual(DEFAULT_LAYER_IDS);
+  });
+
+  /**
+   * Task #172 (design 1 and 4): live where the desktop takes files. It opens
+   * the source sheet for a paste into this session, spins while a file is on
+   * its way (and nothing else in the row moves), and after a file did not
+   * reach the agent it tries again.
+   */
+  describe('where the desktop takes files', () => {
+    async function renderLiveBar(): Promise<void> {
+      await render(
+        <ThemeProvider>
+          <QuickKeyBar sessionId={SESSION_ID} attach={{ projectId: 'project-1', available: true }} />
+        </ThemeProvider>,
+      );
+    }
+
+    function pickPaste(): string {
+      const [localId] = useAttachmentStore.getState().addPicked(SESSION_ID, 'project-1', 'paste', [
+        { uri: 'file:///cache/a.jpg', name: 'a.jpg', mediaType: 'image/jpeg', sizeBytes: 100, origin: 'photo', thumbUri: null },
+      ]);
+      return localId;
+    }
+
+    beforeEach(() => {
+      useAttachmentStore.getState().reset();
+    });
+
+    afterEach(async () => {
+      await act(() => {
+        useAttachmentStore.getState().reset();
+      });
+    });
+
+    it('opens the source sheet for a paste into this session', async () => {
+      await renderLiveBar();
+
+      const attachKey = screen.getByTestId('quick-key-attach');
+      expect(keyStyle('quick-key-attach').opacity).toBe(1);
+      await fireEvent.press(attachKey);
+      expect(mockPush).toHaveBeenCalledWith({
+        pathname: '/attach-source',
+        params: { draftKey: SESSION_ID, projectId: 'project-1', delivery: 'paste' },
+      });
+      expect(writeTerminalMock()).not.toHaveBeenCalled();
+    });
+
+    it('spins in place while a file is on its way, keeping seven keys', async () => {
+      pickPaste();
+      await renderLiveBar();
+
+      const attachKey = screen.getByTestId('quick-key-attach');
+      expect(screen.getByTestId('attach-key-spinner')).toBeTruthy();
+      expect(attachKey.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true, busy: true }));
+      expect(renderedKeyIds()).toEqual(DEFAULT_LAYER_IDS);
+      await fireEvent.press(attachKey);
+      expect(mockPush).not.toHaveBeenCalled();
+    });
+
+    it('tries the file again after it did not reach the agent, rather than picking another', async () => {
+      const localId = pickPaste();
+      useAttachmentStore.getState().update(localId, { status: 'failed', failure: 'Not sent', uploadId: 'upload-1', finished: true });
+      await renderLiveBar();
+
+      const attachKey = screen.getByTestId('quick-key-attach');
+      expect(screen.queryByTestId('attach-key-spinner')).toBeNull();
+      expect(attachKey.props.accessibilityLabel).toBe('Send the file again');
+      await fireEvent.press(attachKey);
+      expect(mockRetryFailedPastes).toHaveBeenCalledWith(SESSION_ID);
+      expect(mockPush).not.toHaveBeenCalled();
+    });
   });
 });

@@ -1,20 +1,37 @@
 import React, { useCallback, useRef, useState } from 'react';
 import { StyleSheet, View, type TextInputInstance } from 'react-native';
+import { useRouter } from 'expo-router';
 import { UNKNOWN_SESSION_ERROR_CODE } from '@kangentic/protocol';
 import { CapabilityError } from '@/channel';
 import { IconButton, Row, Text, TextField, useTheme } from '@/components';
+import { sessionDraftKey } from '@/attachments/attachmentTargets';
 import { sendUserMessage } from '@/connection/actions';
+import { clearSentAttachments, isExpiredUploadRefusal, refreshExpiredAttachments } from '@/connection/attachmentActions';
 import { getRetentionProbeVariant } from '@/devsupport/retentionProbe';
 import { reportHandledError } from '@/observability/crashReporting';
+import { selectDraftBlocksSubmit, selectReadyUploadIds, useAttachmentStore } from '@/state/attachmentStore';
 import { useChannelStore } from '@/state/channelStore';
 import { useSettingsStore } from '@/state/settingsStore';
 import { useDictation } from '@/voice/useDictation';
+import { AttachmentChipRow } from './AttachmentChipRow';
+
+/** Whether the paperclip can send a file, and to which project's desktop folder (task #172). */
+export interface ComposerAttach {
+  projectId: string | null;
+  available: boolean;
+}
 
 export interface ComposerBarProps {
   sessionId: string;
+  /** Omitted (or unavailable), the paperclip shows dimmed and inert. */
+  attach?: ComposerAttach;
 }
 
+const NO_ATTACH: ComposerAttach = { projectId: null, available: false };
+
 const COMPOSER_MAX_HEIGHT = 120;
+/** The field's least height inside the box (design G2): one line and its padding. */
+const COMPOSER_FIELD_MIN_HEIGHT = 40;
 
 /** The line above the input after a send that did not land: a failure in danger, a session that ended muted. */
 interface ComposerNote {
@@ -31,15 +48,24 @@ function joinDictationText(baseText: string, dictatedText: string): string {
 }
 
 /**
- * The conversation footer: a growing multiline input, a send button gated on
- * channel establishment, and a dictation mic (hidden when dictation is off
- * or the engine is unavailable). Partial dictation results stream into the
- * input; a final result auto-sends when the setting says so.
+ * The conversation footer (task #172, design G2): a bordered box with the
+ * growing multiline field full width on top and, under it, the paperclip and
+ * the dictation mic on the left and Send on the right. Picked files wait above
+ * the box as chips (design 2, D1): one takes the row, several share it and
+ * scroll sideways. Send waits while a file is on its way or did not arrive,
+ * carries the ready ones as `uploadIds`, and may go with no text when files
+ * are ready. Partial dictation results stream into the field; a final result
+ * auto-sends when the setting says so. The mic hides when dictation is off or
+ * the engine is unavailable.
  */
-export function ComposerBar({ sessionId }: ComposerBarProps): React.JSX.Element {
+export function ComposerBar({ sessionId, attach = NO_ATTACH }: ComposerBarProps): React.JSX.Element {
   const theme = useTheme();
+  const router = useRouter();
+  const draftKey = sessionDraftKey(sessionId);
   const established = useChannelStore((state) => state.established);
   const dictationMode = useSettingsStore((state) => state.dictationMode);
+  const attachmentsBlockSend = useAttachmentStore((state) => selectDraftBlocksSubmit(state, draftKey, 'hold'));
+  const readyAttachmentCount = useAttachmentStore((state) => selectReadyUploadIds(state, draftKey, 'hold').length);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [note, setNote] = useState<ComposerNote | null>(null);
@@ -57,20 +83,27 @@ export function ComposerBar({ sessionId }: ComposerBarProps): React.JSX.Element 
   const sendText = useCallback(
     (messageText: string) => {
       const trimmedText = messageText.trim();
-      if (trimmedText.length === 0) return;
+      const attachmentState = useAttachmentStore.getState();
+      // A file on its way, or one that did not arrive, holds the send (design
+      // 4: "Send waits on it"); the text stays put.
+      if (selectDraftBlocksSubmit(attachmentState, draftKey, 'hold')) return;
+      const uploadIds = selectReadyUploadIds(attachmentState, draftKey, 'hold');
+      if (trimmedText.length === 0 && uploadIds.length === 0) return;
       setSending(true);
       setNote(null);
-      void sendUserMessage(sessionId, trimmedText)
+      void sendUserMessage(sessionId, trimmedText, uploadIds)
         .then(() => {
           textRef.current = '';
           dictationBaseRef.current = '';
           setText('');
+          // The desktop pasted them into the agent's input and keeps them.
+          clearSentAttachments(draftKey, 'hold');
         })
         .catch((error: unknown) => {
-          // Keep the text in both branches, so it can be retried or copied.
-          // The composer renders only while the session looks live or the
-          // desktop holds messages for its paused task, so a send that lands
-          // just after it ended is a normal condition, not a failure to
+          // Keep the text and the chips in every branch, so it can be retried
+          // or copied. The composer renders only while the session looks live
+          // or the desktop holds messages for its paused task, so a send that
+          // lands just after it ended is a normal condition, not a failure to
           // report (Sentry MOBILE-C). Keyed on the code, never the text, as
           // stopCommandTerminal does: a desktop that predates the code keeps
           // the branch below.
@@ -78,12 +111,20 @@ export function ComposerBar({ sessionId }: ComposerBarProps): React.JSX.Element 
             setNote({ text: 'Session ended', color: 'muted' });
             return;
           }
+          if (isExpiredUploadRefusal(error)) {
+            // The desktop no longer holds a chip's file (it restarted, or the
+            // file sat past its day): send those again; the person taps Send
+            // once they are back. Expected, so not reported.
+            void refreshExpiredAttachments(draftKey, 'hold');
+            setNote({ text: error instanceof Error ? error.message : 'Message failed to send', color: 'danger' });
+            return;
+          }
           reportHandledError('composer-send', error);
           setNote({ text: error instanceof Error ? error.message : 'Message failed to send', color: 'danger' });
         })
         .finally(() => setSending(false));
     },
-    [sessionId],
+    [draftKey, sessionId],
   );
 
   const onDictationStart = useCallback(() => {
@@ -111,30 +152,33 @@ export function ComposerBar({ sessionId }: ComposerBarProps): React.JSX.Element 
     [sendText, updateText],
   );
 
-  const sendDisabled = sending || !established || text.trim().length === 0;
+  const sendDisabled = sending || !established || attachmentsBlockSend || (text.trim().length === 0 && readyAttachmentCount === 0);
+  const attachProjectId = attach.projectId;
+  const attachLive = attach.available && attachProjectId !== null;
 
-  // The parent footer (SessionInputBar) owns the border and outer padding so
-  // the terminal/chat input rows sit at IDENTICAL geometry - toggling the
-  // lens must not shift the bottom rows by a pixel.
+  // The parent footer (SessionInputBar) owns the footer's outer border and
+  // padding; the composer draws its own box inside it (design G2).
   return (
-    <View>
+    <View style={{ gap: theme.spacing.sm }}>
       {note !== null ? (
         <Text variant="caption" color={note.color} style={{ paddingHorizontal: theme.spacing.xs }} testID="composer-note">
           {note.text}
         </Text>
       ) : null}
-      <Row gap="sm" style={styles.inputRow}>
-        {/* Read at render, not subscribed: one composer mounts per session
-            open, so a probe switch takes effect on the NEXT open, which is
-            exactly the open/close cycle this arm measures. */}
-        {getRetentionProbeVariant() === 'composer-no-dictation' ? null : (
-          <DictationMicButton
-            dictationEnabled={dictationMode !== 'off'}
-            onStart={onDictationStart}
-            onPartialResult={onPartialResult}
-            onFinalResult={onFinalResult}
-          />
-        )}
+      <AttachmentChipRow draftKey={draftKey} delivery="hold" testID="composer-attachments" />
+      <View
+        testID="composer-box"
+        style={[
+          styles.box,
+          {
+            gap: theme.spacing.xs,
+            padding: theme.spacing.xs,
+            borderRadius: theme.radii.lg,
+            borderColor: theme.colors.border,
+            backgroundColor: theme.colors.surface,
+          },
+        ]}
+      >
         <TextField
           ref={inputRef}
           testID="composer-input"
@@ -142,17 +186,50 @@ export function ComposerBar({ sessionId }: ComposerBarProps): React.JSX.Element 
           value={text}
           onChangeText={updateText}
           placeholder="Message the agent"
-          style={[styles.input, { maxHeight: COMPOSER_MAX_HEIGHT }]}
+          style={[
+            styles.input,
+            {
+              minHeight: COMPOSER_FIELD_MIN_HEIGHT,
+              maxHeight: COMPOSER_MAX_HEIGHT,
+              paddingHorizontal: theme.spacing.sm,
+              paddingVertical: theme.spacing.sm + 2,
+            },
+          ]}
         />
-        <IconButton
-          iconName="send"
-          variant="raised"
-          testID="composer-send"
-          accessibilityLabel="Send message"
-          disabled={sendDisabled}
-          onPress={() => sendText(textRef.current)}
-        />
-      </Row>
+        <Row gap="sm" style={styles.actionRow}>
+          <IconButton
+            iconName="attach"
+            variant="raised"
+            testID="composer-attach"
+            accessibilityLabel={attachLive ? 'Attach a file' : 'Attach a file, needs a desktop update'}
+            dimmed={!attachLive}
+            onPress={() => {
+              if (!attachLive || attachProjectId === null) return;
+              router.push({ pathname: '/attach-source', params: { draftKey, projectId: attachProjectId, delivery: 'hold' } });
+            }}
+          />
+          {/* Read at render, not subscribed: one composer mounts per session
+              open, so a probe switch takes effect on the NEXT open, which is
+              exactly the open/close cycle this arm measures. */}
+          {getRetentionProbeVariant() === 'composer-no-dictation' ? null : (
+            <DictationMicButton
+              dictationEnabled={dictationMode !== 'off'}
+              onStart={onDictationStart}
+              onPartialResult={onPartialResult}
+              onFinalResult={onFinalResult}
+            />
+          )}
+          <View style={styles.spacer} />
+          <IconButton
+            iconName="send"
+            variant="raised"
+            testID="composer-send"
+            accessibilityLabel="Send message"
+            disabled={sendDisabled}
+            onPress={() => sendText(textRef.current)}
+          />
+        </Row>
+      </View>
     </View>
   );
 }
@@ -206,13 +283,21 @@ function DictationMicButton({
 }
 
 const styles = StyleSheet.create({
-  inputRow: {
-    alignItems: 'flex-end',
+  box: {
+    borderWidth: StyleSheet.hairlineWidth,
   },
   input: {
-    flex: 1,
+    // The box draws the border and the fill; the field is bare inside it.
+    borderWidth: 0,
+    backgroundColor: 'transparent',
     // Android top-aligns multiline text; center it so the placeholder and a
     // single typed line sit mid-field like every chat composer.
     textAlignVertical: 'center',
+  },
+  actionRow: {
+    alignItems: 'center',
+  },
+  spacer: {
+    flex: 1,
   },
 });
