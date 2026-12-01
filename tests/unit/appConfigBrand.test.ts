@@ -183,6 +183,37 @@ describe('app.config.ts iOS plugin order', () => {
   });
 });
 
+/**
+ * Attachments (task #172) added expo-image-picker, whose plugin writes the same
+ * permission keys as expo-camera and expo-speech-recognition. On iOS the plugin
+ * that runs last wins, and `false` for either permission puts CAMERA or
+ * RECORD_AUDIO on Android's blocked list, which breaks pairing or dictation with
+ * every other gate green.
+ */
+describe('app.config.ts permission strings shared between plugins', () => {
+  type PermissionOptions = Partial<Record<'cameraPermission' | 'microphonePermission' | 'photosPermission', string | false>>;
+  const picker = (): PermissionOptions => pluginOptions<PermissionOptions>(appConfig, 'expo-image-picker');
+
+  it.each([
+    ['cameraPermission', 'expo-camera'],
+    ['microphonePermission', 'expo-speech-recognition'],
+  ] as const)('gives expo-image-picker the same %s string as %s, never false', (permissionKey, otherPlugin) => {
+    const shared = pluginOptions<PermissionOptions>(appConfig, otherPlugin)[permissionKey];
+
+    expect(typeof shared).toBe('string');
+    expect(shared).not.toBe('');
+    expect(picker()[permissionKey]).toBe(shared);
+  });
+
+  it('writes the photo library purpose string the same from the Info.plist and the picker plugin', () => {
+    const declared: unknown = appConfig.ios?.infoPlist?.NSPhotoLibraryUsageDescription;
+
+    expect(typeof declared).toBe('string');
+    expect(declared).not.toBe('');
+    expect(picker().photosPermission).toBe(declared);
+  });
+});
+
 describe('app.config.ts iOS privacy manifest', () => {
   // Declares what Sentry's SDK collects, required because React Native links
   // sentry-cocoa statically, so Apple does not auto-process the pod's own

@@ -11,6 +11,8 @@ import { useBoardStore } from '@/state/boardStore';
 import { boardColumnFixture, boardTaskFixture } from '@/devsupport/desktopFixtures';
 import {
   alignHeightToTextLineGrid,
+  ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT,
+  ATTACHMENT_COUNT_LINE_EXTRA_HEIGHT,
   clampSheetContentHeight,
   DESCRIPTION_FLOOR_HEIGHT,
   EDIT_SHEET_RESERVED_HEIGHT,
@@ -435,5 +437,58 @@ describe('EditTaskScreen description height cap', () => {
     expect(expectedMaxHeight).not.toBe(HISTORICAL_FIXED_CAP);
     expect(style.maxHeight).toBe(expectedMaxHeight);
     expect(style.minHeight).toBe(expectedMaxHeight);
+  });
+
+  // Task #172: the chip row and the existing-files line sit above Save, so both
+  // have to come out of the description's height or Save goes under the keyboard.
+  describe('with files', () => {
+    beforeEach(() => {
+      useAttachmentStore.getState().reset();
+    });
+
+    afterEach(async () => {
+      await act(() => {
+        useAttachmentStore.getState().reset();
+      });
+    });
+
+    function expectedWithExtras(extraHeight: number): number {
+      return alignHeightToTextLineGrid({
+        height: clampSheetContentHeight({
+          windowHeight: 852,
+          reservedHeight: EDIT_SHEET_RESERVED_HEIGHT + extraHeight + BOTTOM_INSET + SHEET_KEYBOARD_ALLOWANCE,
+          floorHeight: DESCRIPTION_FLOOR_HEIGHT,
+        }),
+        lineHeight: darkTerminalTheme.typography.body.lineHeight,
+        verticalPadding: 2 * darkTerminalTheme.spacing.sm,
+      });
+    }
+
+    it.each<[string, number, boolean, number]>([
+      ['the existing-files line', 2, false, ATTACHMENT_COUNT_LINE_EXTRA_HEIGHT],
+      ['the chip row', 0, true, ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT],
+      ['both', 2, true, ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT + ATTACHMENT_COUNT_LINE_EXTRA_HEIGHT],
+    ])('takes %s out of the description height', async (_description, attachmentCount, picked, extraHeight) => {
+      useBoardStore.setState((state) => {
+        const board = state.boardsByProjectId['project-1'];
+        return {
+          boardsByProjectId: {
+            'project-1': { ...board, tasksById: { 'task-1': { ...board.tasksById['task-1'], attachment_count: attachmentCount } } },
+          },
+        };
+      });
+      if (picked) {
+        useAttachmentStore.getState().addPicked('edit:task-1', 'project-1', 'hold', [
+          { uri: 'file:///cache/a.jpg', name: 'a.jpg', mediaType: 'image/jpeg', sizeBytes: 100, origin: 'photo', thumbUri: null },
+        ]);
+      }
+      mockWindowHeight(852);
+      await renderWithInsets();
+
+      // Sanity: on this window the extra really moves the aligned cap.
+      expect(expectedWithExtras(extraHeight)).toBeLessThan(expectedWithExtras(0));
+      const style = StyleSheet.flatten(screen.getByTestId('edit-task-description').props.style);
+      expect(style.maxHeight).toBe(expectedWithExtras(extraHeight));
+    });
   });
 });
