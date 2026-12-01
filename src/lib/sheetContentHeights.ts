@@ -225,6 +225,28 @@ export const PICKER_FILTER_EXTRA_HEIGHT = SHEET_TEXT_FIELD + SHEET_STACK_GAP;
  */
 export const DESCRIPTION_FLOOR_HEIGHT = 96;
 
+/**
+ * A draft's chip row on New task and Edit task (task #172, design 6): one
+ * AttachmentChip's height (ATTACHMENT_CHIP_HEIGHT, 52), the same whether one
+ * chip fills the row or several scroll in it, plus its Stack gap. Added to a
+ * sheet's budget only while the row shows. The paperclip shares the confirm
+ * button's 44-high row, so it adds nothing.
+ */
+const SHEET_ATTACHMENT_CHIP_ROW = 52;
+export const ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT = SHEET_ATTACHMENT_CHIP_ROW + SHEET_STACK_GAP;
+
+/** Edit task's muted "N files already on this task" line and its gap, added while the task has any. */
+export const ATTACHMENT_COUNT_LINE_EXTRA_HEIGHT = SHEET_CAPTION_LINE + SHEET_STACK_GAP;
+
+/**
+ * Three body lines (3 x 20) plus the field's padding: New task's description
+ * floor while chips show. With the row, the four-line floor no longer fits an
+ * 852pt window with the keyboard up (340 + 60 + a 34pt inset + 340 = 774, and
+ * 96 + 774 = 870), the failure this module exists to prevent. Three lines
+ * does: 76 + 774 = 850. A whole number of lines, like DESCRIPTION_FLOOR_HEIGHT.
+ */
+export const DESCRIPTION_FLOOR_WITH_ATTACHMENTS_HEIGHT = 76;
+
 /** Three touch-height rows (3 x minTouchSize): the least list that still reads as a list. */
 export const LIST_FLOOR_HEIGHT = 132;
 

@@ -1,19 +1,31 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Button, SheetScrollerSlot, Stack, Text, TextField, useTheme } from '@/components';
 import { ColumnChip } from '@/components/board/ColumnChip';
+import { AttachmentChipRow } from '@/components/composer/AttachmentChipRow';
+import { TaskSheetAttachButton } from '@/components/composer/TaskSheetAttachButton';
 import { CapabilityError } from '@/channel';
+import { createTaskDraftKey } from '@/attachments/attachmentTargets';
 import { createTask } from '@/connection/actions';
+import {
+  clearSentAttachments,
+  discardDraftAttachments,
+  isExpiredUploadRefusal,
+  refreshExpiredAttachments,
+} from '@/connection/attachmentActions';
 import { reportHandledError } from '@/observability/crashReporting';
-import { selectColumnsOrdered, useBoardStore } from '@/state/boardStore';
+import { selectDraftBlocksSubmit, selectDraftItems, selectReadyUploadIds, useAttachmentStore } from '@/state/attachmentStore';
+import { selectAttachmentsOffered, selectColumnsOrdered, useBoardStore } from '@/state/boardStore';
 import { triggerHaptic } from '@/lib/haptics';
 import {
   alignHeightToTextLineGrid,
+  ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT,
   clampSheetContentHeight,
   CREATE_SHEET_RESERVED_HEIGHT,
   DESCRIPTION_FLOOR_HEIGHT,
+  DESCRIPTION_FLOOR_WITH_ATTACHMENTS_HEIGHT,
   SHEET_KEYBOARD_ALLOWANCE,
 } from '@/lib/sheetContentHeights';
 
@@ -53,6 +65,12 @@ export function CreateTaskScreen(): React.JSX.Element {
   // useSyncExternalStore into an infinite loop. Same rule as SessionScreen.
   const board = useBoardStore((state) => (projectId ? (state.boardsByProjectId[projectId] ?? null) : null));
   const columns = useMemo(() => (board ? selectColumnsOrdered(board) : []), [board]);
+  // Files picked for the new task (task #172, design 6): staged on the desktop
+  // first, then stored on the task by create_task's uploadIds.
+  const draftKey = projectId ? createTaskDraftKey(projectId) : null;
+  const attachmentsOffered = useBoardStore((state) => selectAttachmentsOffered(state, projectId ?? null));
+  const hasAttachments = useAttachmentStore((state) => selectDraftItems(state, draftKey).length > 0);
+  const attachmentsBlockCreate = useAttachmentStore((state) => selectDraftBlocksSubmit(state, draftKey));
 
   const { height: windowHeight } = useWindowDimensions();
   /**
@@ -70,12 +88,17 @@ export function CreateTaskScreen(): React.JSX.Element {
    * keyboard on small phones too (a fixed 420 did not, per the 2026-08-15
    * iOS tester recording), and it is aligned to the text line grid so an
    * overflowing description clips at a whole line instead of mid-line.
+   *
+   * Picked files add a chip row, which the budget counts while it shows; the
+   * floor drops to three lines then, so the sheet still fits an 852pt window
+   * with the keyboard up (see DESCRIPTION_FLOOR_WITH_ATTACHMENTS_HEIGHT).
    */
   const descriptionMaxHeight = alignHeightToTextLineGrid({
     height: clampSheetContentHeight({
       windowHeight,
-      reservedHeight: CREATE_SHEET_RESERVED_HEIGHT + insets.bottom + SHEET_KEYBOARD_ALLOWANCE,
-      floorHeight: DESCRIPTION_FLOOR_HEIGHT,
+      reservedHeight:
+        CREATE_SHEET_RESERVED_HEIGHT + (hasAttachments ? ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT : 0) + insets.bottom + SHEET_KEYBOARD_ALLOWANCE,
+      floorHeight: hasAttachments ? DESCRIPTION_FLOOR_WITH_ATTACHMENTS_HEIGHT : DESCRIPTION_FLOOR_HEIGHT,
     }),
     lineHeight: theme.typography.body.lineHeight,
     verticalPadding: 2 * theme.spacing.sm,
@@ -101,22 +124,44 @@ export function CreateTaskScreen(): React.JSX.Element {
     [columns],
   );
 
+  // Set once a create carried the draft's files, so leaving the sheet does not
+  // discard uploads the desktop is storing on the new task.
+  const draftSentRef = useRef(false);
+  useEffect(
+    () => () => {
+      // Closed without Create: nothing picked here stays on the desktop
+      // against the device's upload cap.
+      if (draftKey !== null && !draftSentRef.current) discardDraftAttachments(draftKey);
+    },
+    [draftKey],
+  );
+
   const confirm = useCallback(() => {
     const trimmedTitle = title.trim();
-    if (trimmedTitle.length === 0 || !projectId) return;
+    if (trimmedTitle.length === 0 || !projectId || draftKey === null) return;
+    const uploadIds = selectReadyUploadIds(useAttachmentStore.getState(), draftKey);
     setCreateInFlight(true);
     setErrorMessage(null);
-    void createTask({ projectId, title: trimmedTitle, description: description.trim(), column: columnName })
+    void createTask({ projectId, title: trimmedTitle, description: description.trim(), column: columnName, uploadIds })
       .then(() => {
+        draftSentRef.current = true;
+        clearSentAttachments(draftKey);
         triggerHaptic('taskCreated');
         router.back();
       })
       .catch((error: unknown) => {
-        reportHandledError('create-task', error);
+        if (isExpiredUploadRefusal(error)) {
+          // The desktop no longer holds a picked file (it restarted, or the
+          // file sat unused past its day): send those again and let the person
+          // tap Create once they are back.
+          void refreshExpiredAttachments(draftKey);
+        } else {
+          reportHandledError('create-task', error);
+        }
         setErrorMessage(error instanceof CapabilityError ? error.message : 'Create failed - check the connection');
       })
       .finally(() => setCreateInFlight(false));
-  }, [projectId, title, description, columnName, router]);
+  }, [projectId, draftKey, title, description, columnName, router]);
 
   return (
     <View
@@ -183,18 +228,32 @@ export function CreateTaskScreen(): React.JSX.Element {
           </ScrollView>
         </SheetScrollerSlot>
 
+        {draftKey !== null ? <AttachmentChipRow draftKey={draftKey} inSheet testID="create-task-attachments" /> : null}
+
         {errorMessage ? (
           <Text variant="caption" color="danger">
             {errorMessage}
           </Text>
         ) : null}
 
-        <Button
-          label={createInFlight ? 'Creating...' : 'Create task'}
-          onPress={confirm}
-          disabled={title.trim().length === 0 || createInFlight}
-          testID="create-task-confirm"
-        />
+        {/* The paperclip shares the confirm button's row (planning pick on
+            #169), so picking nothing costs the sheet no height. */}
+        <View style={[styles.confirmRow, { gap: theme.spacing.sm }]}>
+          <TaskSheetAttachButton
+            draftKey={draftKey}
+            projectId={projectId ?? null}
+            available={attachmentsOffered}
+            testID="create-task-attach"
+          />
+          <View style={styles.confirmButton}>
+            <Button
+              label={createInFlight ? 'Creating...' : 'Create task'}
+              onPress={confirm}
+              disabled={title.trim().length === 0 || createInFlight || attachmentsBlockCreate}
+              testID="create-task-confirm"
+            />
+          </View>
+        </View>
       </Stack>
     </View>
   );
@@ -203,6 +262,13 @@ export function CreateTaskScreen(): React.JSX.Element {
 const styles = StyleSheet.create({
   columnChips: {
     flexDirection: 'row',
+  },
+  confirmRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  confirmButton: {
+    flex: 1,
   },
   container: {
     // Deliberately NOT flex: 1 - see the sheetAllowedDetents note above.

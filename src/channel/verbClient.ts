@@ -7,6 +7,10 @@ import {
   parseReadStreamResponsePayload,
   parseStartSessionResponsePayload,
   parseTranscriptWindowResponsePayload,
+  parseUploadAttachmentBeginResponsePayload,
+  parseUploadAttachmentFinishResponsePayload,
+  parseUploadAttachmentPieceResponsePayload,
+  parseUploadAttachmentStatusResponsePayload,
   type AnswerPermissionPromptRequestPayload,
   type AnswerPermissionPromptResponsePayload,
   type BoardToolReadName,
@@ -39,6 +43,13 @@ import {
   type StartSessionRequestPayload,
   type StartSessionResponsePayload,
   type TranscriptWindowResponsePayload,
+  type UploadAttachmentBeginResponsePayload,
+  type UploadAttachmentDiscardResponsePayload,
+  type UploadAttachmentFinishResponsePayload,
+  type UploadAttachmentPasteResponsePayload,
+  type UploadAttachmentPieceResponsePayload,
+  type UploadAttachmentRequestPayload,
+  type UploadAttachmentStatusResponsePayload,
   isRecord,
 } from '@kangentic/protocol';
 import type { CapabilityClient } from './capabilityClient';
@@ -274,8 +285,15 @@ export class VerbClient {
     });
   }
 
-  async sendUserMessage(sessionId: string, text: string): Promise<SendUserMessageResponsePayload> {
-    const payload: SendUserMessageRequestPayload = { sessionId, text };
+  /**
+   * `uploadIds` (protocol 0.32.0) are finished `upload-attachment` uploads the
+   * desktop pastes ahead of `text`, each the way a desktop drop pastes a file;
+   * `text` may then be empty. Omitted from the wire when there are none, so a
+   * message with no files reads exactly as it did before 0.32.0. Send ids only
+   * to a desktop whose snapshot carries `attachmentsOffered`.
+   */
+  async sendUserMessage(sessionId: string, text: string, uploadIds: readonly string[] = []): Promise<SendUserMessageResponsePayload> {
+    const payload: SendUserMessageRequestPayload = uploadIds.length > 0 ? { sessionId, text, uploadIds: [...uploadIds] } : { sessionId, text };
     const response = await this.requireOk('send-user-message', asRequestJson(payload));
     return this.parsePayload('send-user-message', response, (value) => {
       if (!isRecord(value) || typeof value.delivered !== 'boolean') throw new Error('send-user-message response is missing "delivered"');
@@ -397,6 +415,79 @@ export class VerbClient {
     return this.parsePayload('interactive-terminal', response, (value) => {
       if (!isRecord(value) || typeof value.written !== 'boolean') throw new Error('interactive-terminal response is missing "written"');
       return { written: value.written };
+    });
+  }
+
+  /**
+   * Starts an upload of a picked file (protocol 0.32.0's `upload-attachment`).
+   * The phone names the project, the file's name, a type hint and the size,
+   * never a path: the desktop picks the folder and types the file by the name's
+   * extension. Answered with the upload's id and the piece size to send.
+   * Refused with `unknown-project`, `attachment-too-large` or `upload-limit`.
+   */
+  async uploadAttachmentBegin(
+    input: { projectId: string; filename: string; mediaType: string; sizeBytes: number },
+    options?: { timeoutMs?: number },
+  ): Promise<UploadAttachmentBeginResponsePayload> {
+    const payload: UploadAttachmentRequestPayload = { action: 'begin', ...input };
+    const response = await this.requireOk('upload-attachment', asRequestJson(payload), options);
+    return this.parsePayload('upload-attachment', response, parseUploadAttachmentBeginResponsePayload);
+  }
+
+  /**
+   * Sends one piece (`data` is base64url, no padding) starting at `offset`,
+   * which must equal the bytes the desktop holds. Sending the last piece again
+   * is a no-op, so a piece whose answer was lost can go again. Refused with
+   * `upload-out-of-order` (ask `status`), `attachment-too-large` or
+   * `unknown-upload`.
+   */
+  async uploadAttachmentPiece(
+    input: { uploadId: string; offset: number; data: string },
+    options?: { timeoutMs?: number },
+  ): Promise<UploadAttachmentPieceResponsePayload> {
+    const payload: UploadAttachmentRequestPayload = { action: 'piece', ...input };
+    const response = await this.requireOk('upload-attachment', asRequestJson(payload), options);
+    return this.parsePayload('upload-attachment', response, parseUploadAttachmentPieceResponsePayload);
+  }
+
+  /** How many bytes of an upload arrived and whether `finish` ran: where a resume picks up. Refused with `unknown-upload`. */
+  async uploadAttachmentStatus(uploadId: string, options?: { timeoutMs?: number }): Promise<UploadAttachmentStatusResponsePayload> {
+    const payload: UploadAttachmentRequestPayload = { action: 'status', uploadId };
+    const response = await this.requireOk('upload-attachment', asRequestJson(payload), options);
+    return this.parsePayload('upload-attachment', response, parseUploadAttachmentStatusResponsePayload);
+  }
+
+  /** Closes an upload once every byte arrived. Idempotent. Refused with `upload-incomplete` or `unknown-upload`. */
+  async uploadAttachmentFinish(uploadId: string, options?: { timeoutMs?: number }): Promise<UploadAttachmentFinishResponsePayload> {
+    const payload: UploadAttachmentRequestPayload = { action: 'finish', uploadId };
+    const response = await this.requireOk('upload-attachment', asRequestJson(payload), options);
+    return this.parsePayload('upload-attachment', response, parseUploadAttachmentFinishResponsePayload);
+  }
+
+  /** Drops an upload the phone no longer needs. Never refused; `discarded` is false for an id already gone. */
+  async uploadAttachmentDiscard(uploadId: string): Promise<UploadAttachmentDiscardResponsePayload> {
+    const payload: UploadAttachmentRequestPayload = { action: 'discard', uploadId };
+    const response = await this.requireOk('upload-attachment', asRequestJson(payload));
+    return this.parsePayload('upload-attachment', response, (value) => {
+      if (!isRecord(value) || typeof value.discarded !== 'boolean') throw new Error('upload-attachment discard response is missing "discarded"');
+      return { discarded: value.discarded };
+    });
+  }
+
+  /**
+   * Pastes finished uploads into a live session's input as a desktop drop
+   * does, with no Enter. Refused with `unknown-session`, the not-accepting
+   * refusal `send-user-message` gives, `unknown-upload`, `upload-incomplete`,
+   * `upload-not-on-host`, or with NO code while the agent has a prompt or dialog
+   * open (try again once it closes). Never retried blindly: a paste whose
+   * answer was lost may already be in the agent's input.
+   */
+  async uploadAttachmentPaste(sessionId: string, uploadIds: readonly string[]): Promise<UploadAttachmentPasteResponsePayload> {
+    const payload: UploadAttachmentRequestPayload = { action: 'paste', sessionId, uploadIds: [...uploadIds] };
+    const response = await this.requireOk('upload-attachment', asRequestJson(payload));
+    return this.parsePayload('upload-attachment', response, (value) => {
+      if (!isRecord(value) || typeof value.pasted !== 'boolean') throw new Error('upload-attachment paste response is missing "pasted"');
+      return { pasted: value.pasted };
     });
   }
 

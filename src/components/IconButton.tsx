@@ -14,6 +14,14 @@ export interface IconButtonProps {
   accessibilityLabel: string;
   variant?: IconButtonVariant;
   disabled?: boolean;
+  /**
+   * Shown but unavailable for a reason the person cannot fix from here (the
+   * paperclip on a desktop that takes no files, task #172): inert like
+   * `disabled`, at the 0.4 the quick keys' dimmed slot uses rather than a
+   * disabled button's 0.5, so a control that is never coming back this
+   * session reads apart from one waiting on input.
+   */
+  dimmed?: boolean;
   /** The glyph's colour role on a plain or raised button (the fab always uses onAccent). */
   iconColor?: IconProps['color'];
   /**
@@ -25,6 +33,7 @@ export interface IconButtonProps {
 }
 
 const FAB_ICON_SIZE = 24;
+const DIMMED_OPACITY = 0.4;
 const BADGE_INSET = 4;
 
 /** The `fab` variant's diameter, for screens that must keep content clear of it. */
@@ -46,6 +55,7 @@ export function IconButton({
   accessibilityLabel,
   variant = 'raised',
   disabled = false,
+  dimmed = false,
   iconColor = 'primary',
   badge,
 }: IconButtonProps): React.JSX.Element {
@@ -53,23 +63,24 @@ export function IconButton({
   const isFab = variant === 'fab';
   const isRaised = variant === 'raised';
   const diameter = fabDiameter(theme);
+  const inert = disabled || dimmed;
 
   // Pressed depth comes from PressScale's scale transform; opacity only
-  // signals the disabled state.
+  // signals the disabled and dimmed states.
   return (
     <PressScale
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ disabled }}
+      accessibilityState={{ disabled: inert }}
       testID={testID}
       onPress={onPress}
-      disabled={disabled}
+      disabled={inert}
       style={[
         styles.base,
         {
           minHeight: theme.minTouchSize,
           minWidth: theme.minTouchSize,
-          opacity: disabled ? 0.5 : 1,
+          opacity: dimmed ? DIMMED_OPACITY : disabled ? 0.5 : 1,
         },
         isRaised && {
           backgroundColor: theme.colors.surfaceRaised,
