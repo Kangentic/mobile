@@ -1,10 +1,12 @@
 import React from 'react';
 import { Dimensions, StyleSheet } from 'react-native';
+import type { BoardTaskWire } from '@kangentic/protocol';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider } from '@/components';
 import { darkTerminalTheme } from '@/components/theme/tokens';
 import { EditTaskScreen } from '@/screens/EditTaskScreen';
+import { useAttachmentStore } from '@/state/attachmentStore';
 import { useBoardStore } from '@/state/boardStore';
 import { boardColumnFixture, boardTaskFixture } from '@/devsupport/desktopFixtures';
 import {
@@ -21,15 +23,27 @@ jest.mock('react-native-safe-area-context', () =>
 );
 
 const mockBack = jest.fn();
+const mockPush = jest.fn();
 let mockParams: { taskId?: string; projectId?: string } = { taskId: 'task-1', projectId: 'project-1' };
 jest.mock('expo-router', () => ({
   useLocalSearchParams: () => mockParams,
-  useRouter: () => ({ replace: jest.fn(), back: mockBack, push: jest.fn() }),
+  useRouter: () => ({ replace: jest.fn(), back: mockBack, push: mockPush }),
 }));
 
 const mockUpdateTaskFields = jest.fn().mockResolvedValue(undefined);
 jest.mock('@/connection/actions', () => ({
   updateTaskFields: (input: unknown) => mockUpdateTaskFields(input),
+}));
+
+const mockClearSentAttachments = jest.fn();
+const mockDiscardDraftAttachments = jest.fn();
+jest.mock('@/connection/attachmentActions', () => ({
+  clearSentAttachments: (draftKey: string) => mockClearSentAttachments(draftKey),
+  discardDraftAttachments: (draftKey: string) => mockDiscardDraftAttachments(draftKey),
+  refreshExpiredAttachments: jest.fn().mockResolvedValue(undefined),
+  isExpiredUploadRefusal: () => false,
+  removeAttachment: jest.fn(),
+  retryAttachment: jest.fn(),
 }));
 
 function seedBoard(): void {
@@ -127,6 +141,113 @@ describe('EditTaskScreen', () => {
     mockParams = { taskId: 'task-missing', projectId: 'project-1' };
     await renderEditTaskScreen();
     expect(screen.queryByTestId('edit-task-title')).toBeNull();
+  });
+
+  /**
+   * Attaching files to the task (task #172, design 6 and the planning pick on
+   * #169): the paperclip beside Save, the files the task already has, and a
+   * save that may carry nothing but a ready file.
+   */
+  describe('attachments', () => {
+    const DRAFT_KEY = 'edit:task-1';
+
+    function setTask(fields: Partial<BoardTaskWire>, attachmentsOffered = true): void {
+      useBoardStore.setState((state) => {
+        const board = state.boardsByProjectId['project-1'];
+        return {
+          boardsByProjectId: {
+            'project-1': { ...board, attachmentsOffered, tasksById: { 'task-1': { ...board.tasksById['task-1'], ...fields } } },
+          },
+        };
+      });
+    }
+
+    beforeEach(() => {
+      useAttachmentStore.getState().reset();
+    });
+
+    afterEach(async () => {
+      await act(() => {
+        useAttachmentStore.getState().reset();
+      });
+    });
+
+    it.each([
+      [0, null],
+      [1, '1 file already on this task'],
+      [2, '2 files already on this task'],
+    ])('says how many files a task with %d already has', async (attachmentCount, line) => {
+      setTask({ attachment_count: attachmentCount });
+      await renderEditTaskScreen();
+
+      if (line === null) expect(screen.queryByTestId('edit-task-attachment-count')).toBeNull();
+      else expect(screen.getByTestId('edit-task-attachment-count').props.children).toBe(line);
+    });
+
+    it('opens the source sheet for this task where the desktop takes files', async () => {
+      setTask({});
+      await renderEditTaskScreen();
+
+      await fireEvent.press(screen.getByTestId('edit-task-attach'));
+      expect(mockPush).toHaveBeenCalledWith({
+        pathname: '/attach-source',
+        params: { draftKey: DRAFT_KEY, projectId: 'project-1', delivery: 'hold' },
+      });
+    });
+
+    const WORKFLOW_FIELDS: Partial<BoardTaskWire> = {
+      workflow: {
+        id: 'workflow-1',
+        title: 'Checkout hardening',
+        project_id: 'project-1',
+        state: 'running',
+        color_slot: 1,
+        route: [],
+        waiting_for: [],
+        lock_reason: null,
+        gate_target_id: null,
+      },
+    };
+
+    it.each<[string, Partial<BoardTaskWire>, boolean]>([
+      ['a workflow task, as on the desktop', WORKFLOW_FIELDS, true],
+      ['a desktop that takes no files', {}, false],
+    ])('dims the paperclip for %s', async (_description, fields, offered) => {
+      setTask(fields, offered);
+      await renderEditTaskScreen();
+
+      const paperclip = screen.getByTestId('edit-task-attach');
+      expect(paperclip.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+      await fireEvent.press(paperclip);
+      expect(mockPush).not.toHaveBeenCalled();
+    });
+
+    it('saves a ready file alone, sending it as uploadIds, then clears the draft', async () => {
+      setTask({});
+      const [localId] = useAttachmentStore.getState().addPicked(DRAFT_KEY, 'project-1', 'hold', [
+        { uri: 'file:///cache/a.jpg', name: 'a.jpg', mediaType: 'image/jpeg', sizeBytes: 100, origin: 'photo', thumbUri: null },
+      ]);
+      await renderEditTaskScreen();
+      expect(screen.getByTestId('edit-task-save').props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+
+      await act(() => {
+        useAttachmentStore.getState().update(localId, { status: 'ready', uploadId: 'upload-1', finished: true });
+      });
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('edit-task-save'));
+      });
+
+      expect(mockUpdateTaskFields).toHaveBeenCalledWith({ projectId: 'project-1', taskId: 'task-1', uploadIds: ['upload-1'] });
+      expect(mockClearSentAttachments).toHaveBeenCalledWith(DRAFT_KEY);
+      expect(mockBack).toHaveBeenCalled();
+    });
+
+    it('discards what was picked when the sheet closes without Save', async () => {
+      setTask({});
+      const { unmount } = await renderEditTaskScreen();
+      await unmount();
+      expect(mockDiscardDraftAttachments).toHaveBeenCalledWith(DRAFT_KEY);
+    });
   });
 });
 
