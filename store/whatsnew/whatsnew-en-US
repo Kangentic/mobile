@@ -1,2 +1,4 @@
-- Push notifications now come back on their own when the desktop has lost this phone's registration (needs desktop 0.65.0 or later). Before, they stayed off until you restarted the app.
-- Starting a Command Terminal from the phone no longer sometimes replaces the app with an error screen.
+- Send photos and files from your phone: tap the paperclip to drop one into a session or attach it to a task. Photos are sent without their location data. Needs desktop 0.67.0 or later.
+- New Shift and arrow keys on the terminal's quick-key bar.
+- Android: alerts show how long ago they happened, and the Stay connected notification reads more clearly.
+- Android: fixes a crash when a push arrived while the app was in the background.

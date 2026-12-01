@@ -429,6 +429,13 @@ three entries, App Store Connect takes five, because Apple splits Diagnostics in
   declaring is allowed and under-declaring is the violation, so read both stores' definitions
   before the next submission rather than relying on this note. The alternative is Sentry's
   project setting that stops storing IP addresses, which removes the location at the source.
+- **Photos and files sent from the phone need no entry** (attachments, task #172, protocol
+  0.32.0; decided by the maintainer on 2026-12-01, before v1.7.0). The app receives only the
+  photos or files the person picks and sends each one to their own paired desktop, end-to-end
+  encrypted over the session channel. The relay forwards ciphertext only, so neither Kangentic
+  nor any third party can read them, which is the same path typed messages and terminal input
+  have always taken without an entry. `docs/privacy-policy.md` describes it under Photos and
+  files. Re-read this if attachments ever reach anything other than the paired desktop.
 - Declare **no** other type. In particular: no personal info, no precise location, no photos,
   no audio, no contacts, no in-app search history or other user actions beyond the screen names
   in the App interactions entry above, and no "Diagnostics" beyond the crash types above
