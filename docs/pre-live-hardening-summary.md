@@ -103,10 +103,15 @@ single worst control in the app to need two taps.
   available. Not a silent skip - a decision.
 - **Left/right arrows in the terminal quick keys**, dropped for touch size (eight shares left
   40dp per key on a 360dp phone, under the 44pt minimum) and because they edit inside an input
-  line, which is keyboard-up work anyway.
+  line, which is keyboard-up work anyway. **Reversed by task #169 (decisions E2 and F2,
+  2026-11-30):** agents draw menus that move sideways, so an arrows key now swaps the first four
+  keys for all four arrows in place. Both layers keep seven keys, about 45.7dp each on a 360dp
+  phone, which is what answers the touch-size argument above.
 - **A sticky `Ctrl` modifier** (the Blink/Termius pattern). It would need the keyboard raised to
   press the letter, which is the wrong cost for an interrupt. `Ctrl+C` stays hardcoded, matching
-  how TeamViewer treats Ctrl+Alt+Del.
+  how TeamViewer treats Ctrl+Alt+Del. This still stands after #169 added a sticky **Shift**
+  (decision F2, for Claude Code's Shift+Tab mode switch): Shift works as a sticky key because
+  everything it modifies, Tab and the arrows, is on the bar, so it never needs the keyboard up.
 - **`.maestro/paired/home-needs-you-approve.yaml` selects on copy text** (`"Approve:.*"`) rather
   than a testID. The Home row has no structural prompt-pending signal by design - uniform inbox
   styling is the product decision - so honouring the rule means adding a marker to production

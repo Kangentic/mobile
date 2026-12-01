@@ -1,7 +1,7 @@
 import React from 'react';
 import { StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { NOW_TICK_MS, ThemeProvider } from '@/components';
+import { NOW_TICK_MS, ThemeProvider, darkTerminalTheme } from '@/components';
 import { CommandTerminalsScreen, EARLIER_READ_FAILED_MESSAGE, STOP_FAILED_MESSAGE } from '@/screens/CommandTerminalsScreen';
 import { useActivityStore } from '@/state/activityStore';
 import { useBoardStore } from '@/state/boardStore';
@@ -347,6 +347,17 @@ describe('CommandTerminalsScreen', () => {
         pathname: '/command-terminal',
         params: { launchId: 'launch-from-sheet', projectId: PROJECT_ID },
       });
+    });
+
+    it("draws its mark in the button's own ink, the label's onAccent, not the grey a neutral button takes", async () => {
+      await renderSheet();
+
+      // Task #169, change 7: the grey `rest` tone sat at about 1.1:1 on the
+      // amber fill. The Board header's terminals button keeps `rest`: it sits
+      // on a dark raised button.
+      const mark = screen.getByTestId('command-terminals-new-mark');
+      expect(mark.props.color).toBe(darkTerminalTheme.colors.onAccent);
+      expect(mark.props.color).not.toBe(darkTerminalTheme.colors.textSecondary);
     });
 
     it('is enabled below four', async () => {
