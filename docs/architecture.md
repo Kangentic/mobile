@@ -122,16 +122,17 @@ decides *what* it may do:
 | `read-stream` | Subscribe one session's live feeds: raw PTY tail, activity/usage/permission telemetry, and chunked transcript deltas; its `transcript-window` action serves byte-budgeted history pages (the subscribe response carries the scrollback snapshot and the outstanding `awaitedPromptId`). `transcript-window` alone needs no LIVE session (protocol 0.10.0): it reads session records plus their on-disk JSONL, which is what lets a completed task's conversation be read after its agent is gone. Every other action still requires one. |
 | `read-board` | Project list (no `projectId`, carrying the desktop's project groups since 0.11.0), a board snapshot + live board-change subscription, or - via the `archived` action (0.10.0) - a one-shot page of COMPLETED tasks with each one's lifetime session summary. Archived tasks are deliberately not in the snapshot: a board subscription re-snapshots on every change, and the archive only grows. |
 | `read-diff` | A task's diff file list (+ a live change-signal watch) or one file's old/new content. With no `taskId` (protocol 0.20.0) it diffs the PROJECT FOLDER against the project's default base branch, a Command Terminal's Changes, and its pings carry `projectId` instead |
-| `send-user-message` | Send a composed message into an agent session (bracketed paste desktop-side) |
+| `send-user-message` | Send a composed message into an agent session (bracketed paste desktop-side). Since protocol 0.32.0 it may carry `uploadIds`, finished `upload-attachment` uploads pasted ahead of the text (which may then be empty), refused for a held session with `upload-needs-live-session` |
 | `move-task` | Move a task between board columns |
 | `answer-permission-prompt` | Respond to an outstanding agent permission prompt |
 | `interactive-terminal` | Raw keystroke write to the session PTY (full terminal parity) |
 | `board-tool-read` | The allowlisted read half of the desktop's task/backlog command registry (search, stats, transcripts, ...). A completed task's Summary reads `get_task_report` (protocol 0.24.0: its route, span, commits and per-file changes) and falls back to `find_task` when an older desktop refuses it |
-| `board-tool-write` | The allowlisted mutate half (create/update/delete task, backlog CRUD, link PR, ...) |
+| `board-tool-write` | The allowlisted mutate half (create/update/delete task, backlog CRUD, link PR, ...). Since protocol 0.32.0 `create_task` and `update_task` take `uploadIds` (finished uploads, stored as the task's attachments and consumed), and the desktop refuses desktop-path `attachments` from a phone |
 | `register-push` | Register/unregister this device's Expo push token plus its 32-byte notification-decrypt key with the desktop's push notifier (it only lets the desktop send the device ciphertext) |
 | `start-session` | Ask the desktop to start or resume a task's agent session (protocol 0.15.0). The desktop answers when the start is ACCEPTED, `outcome: 'starting'` or `'live'`, not when the agent is up; the successor then arrives as the same board and stream events a column move produces. The phone sends it for Resume on a paused task, gated on the board row's `resumable` flag (protocol 0.16.0, see Resume below), so no earlier desktop ever receives it, and with `trigger: 'open'` for the resume on open, gated on the snapshot's `resumeOnOpenOffered` (protocol 0.28.0, answered `not-eligible` when the desktop does nothing; see Resume on open below). The session screen's "Start again" for an ended session is a follow-up (a button on the swap veil during the waiting phase) |
 | `pause-session` | Ask the desktop to pause a task's LIVE session exactly as its Pause button does (protocol 0.18.0): keyed by task, the conversation kept for a later Resume, and the pause sticks on an auto-spawn column. The desktop answers `{ ok }` when the pause is ACCEPTED (recorded), while the agent shuts down behind it; the paused row then arrives as a board event. The phone sends it only from the long-press hub's Pause, gated on the board row's `pausable` (see Pause below) |
 | `command-terminal` | Start or stop a Command Terminal (protocol 0.20.0): the AGENT CLI the desktop's Ctrl+Shift+P layer runs at a project's root, with no task. `start` names only the project (no command, branch, model or effort); the desktop runs its own New terminal path unattended and answers `{ ok, sessionId, slot, name }` once the session exists. `stop` names the session and ends only a Command Terminal. Protocol 0.24.0 adds `list-earlier`, which names the project and answers the desktop panel's Earlier list (ended conversations that can still be resumed, newest first, none a live terminal holds), and `resume`, which names the project and an `agentSessionId` from that list and is answered as a start, with the conversation's own name. Refusals carry typed codes (`command-terminal-limit`, `unknown-project`, `agent-unavailable`, `command-terminal-start-failed`, `not-command-terminal`, `unknown-session`, and for a resume `conversation-gone` and `conversation-open`). The phone shows Terminals only where a snapshot's `commandTerminalsOffered` says the desktop serves it AND this device holds it, and sends the two 0.24.0 actions only where `earlierConversationsOffered` says so (see Command Terminals below) |
+| `upload-attachment` | Send a picked file to the desktop (protocol 0.32.0, task #172). Bytes go IN, in pieces, into a folder the desktop chooses: `begin` names the project, a file name, a type hint and the size and is answered with an upload id and the piece size; `piece` carries base64url data from the bytes the desktop holds (the last piece again is a no-op); `status` says how many arrived, which is how a send resumes after a reconnect; `finish` closes it; `discard` drops one; `paste` pastes finished uploads into a live session's input as a desktop drop does, with no Enter. At most 10 MiB an upload. Every upload is bound to the device and the project. The phone never names a path and nothing is read back. Refusals carry typed codes (`attachment-too-large`, `upload-out-of-order`, `unknown-upload`, `upload-incomplete`, `upload-limit`, `upload-needs-live-session`, `upload-not-on-host`). The paperclip is live only where a snapshot's `attachmentsOffered` says so (see Attachments from the phone below) |
 
 **There is no shell, file-read, or arbitrary-command verb in the protocol.** It is absent, not
 filtered. `answer-permission-prompt` is the most sensitive verb: the phone renders exactly what
@@ -141,7 +142,9 @@ which ride the same permission machinery). `command-terminal` is the one verb wh
 reads like a command channel, and is not one: it starts the project's agent CLI, never a shell,
 the phone names no command, and the desktop ends a terminal the moment its agent exits, so no
 bare shell is ever left for `interactive-terminal` to type into (the phone's half of that
-promise is under Command Terminals below). The default pairing grant is ALL THIRTEEN verbs
+promise is under Command Terminals below). `upload-attachment` is not a file verb in that sense
+either: it carries bytes IN to a folder the desktop picks and caps, the phone names no path, and
+nothing on the desktop is ever read back to the phone. The default pairing grant is ALL FOURTEEN verbs
 (`DEFAULT_PAIRING_CAPABILITIES` in the desktop's `pairing-service.ts`): pairing proves
 possession of both devices, so pairing is the approval, and the desktop's Mobile Devices
 settings narrow a device per-verb after the fact. The `board-tool-*` surface is NOT
@@ -901,6 +904,53 @@ bracketed paste, exactly like its own Send box). Dictation uses the OS speech en
 per-message cost), isolated in `src/voice/useDictation.ts`. Partial results stream into the
 composer; on a final result the default mode **auto-sends**, configurable in Settings to
 review-before-sending or off (`src/state/settingsStore.ts`, key `settings.dictationMode`).
+
+Since task #172 (design G2) the composer is a bordered box in two rows: the multiline field
+full width on top, and under it the paperclip and the mic on the left with Send at the right.
+Chat's footer is therefore taller than the Terminal lens's quick-key row. The Terminal lens
+keeps its own fit while Chat shows: `TerminalPane` ignores a layout taken while its lens is not
+showing once the Terminal lens has a height of its own (pinned in `TerminalPane.test.tsx`).
+
+## Attachments from the phone
+
+Protocol 0.32.0's `upload-attachment` (task #172, design #169) sends a photo or file from the
+phone to the desktop, then into a running agent or onto a task.
+
+- **Where the paperclip is.** In the session footer of both lenses (a Command Terminal's
+  included) and beside the confirm button on New task and Edit task. It is ALWAYS shown, and
+  dimmed and inert where it cannot send: a snapshot without `attachmentsOffered`, a paused task's
+  held composer (files go only to a running session), and Edit task for a workflow task (as on
+  the desktop). It opens the `attach-source` form sheet (Photos, Camera, Files), titled "Send to
+  the agent" in a session and "Attach to the task" on a task sheet. From the task sheets that is
+  a sheet opened over a sheet, proved on an Android release build and the iOS simulator.
+- **What happens to a file.** A photo from Photos or Camera is decoded at a 2048 px long edge and
+  saved as JPEG at 0.8 (`src/attachments/attachmentPicker.ts`): it shrinks, loses its EXIF and
+  location, and HEIC becomes JPEG, under a name ending `.jpg` because the desktop types a stored
+  file by its extension. A GIF or WebP under the cap is kept as it is (an animation would stop).
+  A file from Files goes as it is, except HEIC and HEIF, which agents cannot attach. Anything
+  over 10 MiB is "Not sent: over 10 MB" before the desktop is asked.
+- **Where it goes.** The Terminal lens pastes each file into the agent's input as soon as it
+  arrives, exactly as a desktop drop does, with no Enter, and shows no preview: the paperclip
+  spins while a file travels. Chat holds it as a chip above the composer until Send, which
+  carries the ready ones as `send-user-message`'s `uploadIds` and may go with no text. New task
+  and Edit task stage the files first, and Create or Save passes them to `create_task` or
+  `update_task`, which store them on the task; they reach its agent in its first message. Edit
+  task says how many files the task already has, from the board row's `attachment_count`.
+- **How it is sent** (`src/connection/attachmentUpload.ts`). One file at a time, first picked
+  first: `begin`, the pieces in order from the bytes the desktop holds, `finish`, then for the
+  Terminal lens `paste`. A dropped connection is NOT a failure: the file stays sending, its
+  spinner keeps turning, and once the channel is established again it asks `status` and carries
+  on from there; a request timeout is handled the same way, three times in a row at most. An
+  upload the desktop forgot (`unknown-upload`: it restarted, or the file sat unused past its day)
+  is sent again once from `begin`, which is why the picked file is kept until the item is sent or
+  removed. Only a refusal a retry cannot fix ends "Not sent". A paste is never repeated blindly,
+  since a paste whose answer was lost may already be in the agent's input: a failed one reads
+  "File not sent" on the Terminal lens's notice line and the paperclip pastes the held upload
+  again. A task sheet closed without saving discards its uploads, so none sit against the
+  device's cap of eight unused uploads.
+- **Where it is held.** `src/state/attachmentStore.ts`, in memory only, keyed by draft (a
+  session id, `create:<projectId>`, `edit:<taskId>`), and wiped with the rest of the desktop's
+  content on unpair.
 
 ## Workflows
 
