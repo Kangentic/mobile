@@ -845,20 +845,16 @@ describe('reportHandledError', () => {
   it('keeps the excluded names in step with what the real classes assign', async () => {
     // The door matches by a literal that another module owns. Each side has
     // its own test, and both stay green when one is renamed without the
-    // other; this is the test that goes red. ChannelDisconnectedError is
-    // pure and constructed for real; NotConnectedError's module pulls in
-    // react-native, so its literal is read out of the source text instead.
+    // other; this is the test that goes red. Both classes are constructed for
+    // real: ChannelDisconnectedError's module is pure, and NotConnectedError
+    // lives in the import-free connectionErrors.ts (connectionManager.ts,
+    // which pulls in react-native, only re-exports it).
     const { ChannelDisconnectedError } = await import('@/channel/capabilityClient');
-    const connectionManagerSource = readFileSync(
-      join(__dirname, '..', '..', 'src', 'connection', 'connectionManager.ts'),
-      'utf8'
-    );
-    const notConnectedName = /class NotConnectedError extends Error \{[^}]*this\.name = '([^']+)'/s.exec(connectionManagerSource)?.[1];
-    expect(notConnectedName).toBeDefined();
+    const { NotConnectedError } = await import('@/connection/connectionErrors');
 
     const crashReporting = await loadInitialisedCrashReporting();
     crashReporting.reportHandledError('composer-send', new ChannelDisconnectedError('socket closed'));
-    crashReporting.reportHandledError('composer-send', Object.assign(new Error('x'), { name: notConnectedName }));
+    crashReporting.reportHandledError('composer-send', new NotConnectedError());
 
     expect(sentryState.captureException).not.toHaveBeenCalled();
   });
