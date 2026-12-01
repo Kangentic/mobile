@@ -454,6 +454,42 @@ describe('the attachment uploader', () => {
     expect(desktop.calls.filter((call) => call.action === 'piece')).toHaveLength(1);
   });
 
+  // X on a chip is pressed from a render handler, and a chip spins for as long
+  // as the phone is offline, so that is exactly when a person presses it.
+  it('takes a file back while disconnected without throwing, though there is no channel to discard it over', () => {
+    const { dependencies } = harness({
+      verbs: () => {
+        throw new NotConnectedError();
+      },
+    });
+    const uploader = createAttachmentUploader(dependencies);
+    const localId = addFile('session-1');
+    useAttachmentStore.getState().update(localId, { uploadId: 'upload-held' });
+
+    expect(() => uploader.cancel(localId)).not.toThrow();
+    expect(itemOf(localId)).toBeUndefined();
+  });
+
+  it('sends a file again only once when the desktop keeps forgetting it at the paste', async () => {
+    const { desktop, dependencies, paste } = harness();
+    let pasteCalls = 0;
+    paste.mockImplementation(async () => {
+      pasteCalls += 1;
+      // A bound, so an unbounded re-upload fails this test instead of hanging it.
+      if (pasteCalls > 5) return undefined;
+      throw new CapabilityError('upload-attachment', 'Gone', 'unknown-upload');
+    });
+    const uploader = createAttachmentUploader(dependencies);
+    const localId = addFile('session-1', 'paste');
+
+    uploader.kick();
+    await uploader.whenIdle();
+
+    expect(desktop.actions().filter((action) => action === 'begin')).toHaveLength(2);
+    expect(paste).toHaveBeenCalledTimes(2);
+    expect(itemOf(localId)).toMatchObject({ status: 'failed', failure: NOT_SENT });
+  });
+
   /** Waits that resolve at once, for tests that ride through several pauses. */
   const immediateWait = { waitUntilEstablished: async () => undefined };
 

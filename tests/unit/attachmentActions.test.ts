@@ -48,9 +48,9 @@ async function load() {
   const actions = await import('@/connection/attachmentActions');
   const { useAttachmentStore } = await import('@/state/attachmentStore');
   const { useChannelStore } = await import('@/state/channelStore');
-  const { CapabilityError, ChannelDisconnectedError } = await import('@/channel');
+  const { CapabilityError, CapabilityTimeoutError, ChannelDisconnectedError } = await import('@/channel');
   const rules = await import('@/attachments/attachmentRules');
-  return { actions, useAttachmentStore, useChannelStore, CapabilityError, ChannelDisconnectedError, rules };
+  return { actions, useAttachmentStore, useChannelStore, CapabilityError, CapabilityTimeoutError, ChannelDisconnectedError, rules };
 }
 
 type Loaded = Awaited<ReturnType<typeof load>>;
@@ -278,6 +278,47 @@ describe('retryFailedPastes', () => {
   });
 });
 
+/**
+ * Moving an item back to `sending` is only half of a retry: nothing sends it
+ * unless the uploader is started again, and its chip or paperclip would spin
+ * forever. The items here are seeded straight into the store, so no uploader is
+ * running until the call under test starts one (`prepare` is its first step).
+ */
+describe('starting the uploader again', () => {
+  const failed = { status: 'failed', failure: 'Not sent' };
+
+  it('starts sending after Retry on a chip', async () => {
+    const loaded = await load();
+    const localId = seed(loaded, 'edit:task-1', 'hold', 'a.png', failed);
+    expect(mocks.prepareAttachment).not.toHaveBeenCalled();
+
+    loaded.actions.retryAttachment(localId);
+
+    expect(mocks.prepareAttachment).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts sending after the paperclip retries a failed paste', async () => {
+    const loaded = await load();
+    seed(loaded, 'session-1', 'paste', 'a.png', failed);
+    expect(mocks.prepareAttachment).not.toHaveBeenCalled();
+
+    loaded.actions.retryFailedPastes('session-1');
+
+    expect(mocks.prepareAttachment).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts sending the file the desktop no longer holds, after an expired-upload refusal', async () => {
+    const loaded = await load();
+    seed(loaded, 'edit:task-1', 'hold', 'gone.png', { status: 'ready', uploadId: 'upload-gone', finished: true });
+    mocks.uploadAttachmentStatus.mockRejectedValue(new loaded.CapabilityError('upload-attachment', 'gone', 'unknown-upload'));
+    expect(mocks.prepareAttachment).not.toHaveBeenCalled();
+
+    await loaded.actions.refreshExpiredAttachments('edit:task-1');
+
+    expect(mocks.prepareAttachment).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('working copy cleanup', () => {
   const SOURCE = 'file:///cache/picked.png';
   const REENCODED = 'file:///cache/picked-2048.jpg';
@@ -391,5 +432,25 @@ describe('waiting for the channel (through the uploader)', () => {
     await waitUntil(() => item(loaded, localId).status === 'ready', { label: 'ready after the channel came back' });
     expect(mocks.uploadAttachmentBegin).toHaveBeenCalledTimes(2);
     expect(item(loaded, localId).uploadId).toBe('upload-1');
+  });
+
+  // A request can time out while the channel stays up, and then no store change
+  // is coming: the wait has to resolve at once or the file spins until
+  // something unrelated touches the channel store.
+  it('retries a timed-out request at once while the channel is still established', async () => {
+    const loaded = await load();
+    loaded.useChannelStore.getState().reset();
+    loaded.useChannelStore.getState().markEstablished();
+    mocks.prepareAttachment.mockResolvedValue({ localUri: 'file:///cache/p.png', name: 'p.png', mediaType: 'image/png', sizeBytes: 0 });
+    mocks.uploadAttachmentBegin
+      .mockRejectedValueOnce(new loaded.CapabilityTimeoutError('upload-attachment'))
+      .mockResolvedValue({ uploadId: 'upload-1', pieceBytes: 4 });
+    mocks.uploadAttachmentFinish.mockResolvedValue({ finished: true });
+
+    loaded.actions.addAttachments('session-1', 'project-1', 'hold', [picked('p.png')]);
+    const [localId] = loaded.useAttachmentStore.getState().order;
+
+    await waitUntil(() => item(loaded, localId).status === 'ready', { label: 'ready with no channel store change' });
+    expect(mocks.uploadAttachmentBegin).toHaveBeenCalledTimes(2);
   });
 });
