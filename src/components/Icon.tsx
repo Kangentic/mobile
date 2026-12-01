@@ -1,8 +1,14 @@
 import React from 'react';
 import {
   Archive,
+  ArrowBigUp,
+  ArrowBigUpDash,
+  ArrowDown,
   ArrowDownToLine,
+  ArrowLeft,
   ArrowLeftRight,
+  ArrowRight,
+  ArrowUp,
   Ban,
   Bot,
   ChevronDown,
@@ -17,6 +23,8 @@ import {
   History,
   ListFilter,
   Mic,
+  Move,
+  Paperclip,
   Plus,
   Send,
   Settings,
@@ -59,7 +67,15 @@ export type IconName =
   | 'terminal'
   | 'disable-automations'
   | 'enable-automations'
-  | 'history';
+  | 'history'
+  | 'shift'
+  | 'shift-locked'
+  | 'arrows'
+  | 'arrow-left'
+  | 'arrow-up'
+  | 'arrow-down'
+  | 'arrow-right'
+  | 'attach';
 
 const ICON_REGISTRY: Record<IconName, LucideIcon> = {
   'chevron-forward': ChevronRight,
@@ -96,6 +112,18 @@ const ICON_REGISTRY: Record<IconName, LucideIcon> = {
   'enable-automations': Columns3Cog,
   // The desktop Command Terminal rail's Earlier row glyph (CommandTerminalRail.tsx).
   history: History,
+  // The terminal quick keys' Shift (task #169, F2): ArrowBigUp, and the caps
+  // lock form with its bar beneath once a double tap holds it on.
+  shift: ArrowBigUp,
+  'shift-locked': ArrowBigUpDash,
+  // The quick keys' arrows key, which swaps in the four arrows (#169, E2),
+  // and the four arrows themselves (QuickKeyBar's SendKey says why glyphs).
+  arrows: Move,
+  'arrow-left': ArrowLeft,
+  'arrow-up': ArrowUp,
+  'arrow-down': ArrowDown,
+  'arrow-right': ArrowRight,
+  attach: Paperclip,
 };
 
 export interface IconProps {
@@ -111,6 +139,11 @@ export interface IconProps {
   size?: number;
   /** Stroke thickness, matching the direct-lucide call sites' default. */
   strokeWidth?: number;
+  /**
+   * Fills the glyph's closed shapes (lucide's default is none), for a glyph
+   * whose filled form is a state of its own: the quick keys' locked Shift.
+   */
+  fill?: string;
   testID?: string;
   style?: StyleProp<ViewStyle>;
 }
@@ -121,13 +154,18 @@ export function Icon({
   colorOverride,
   size = 20,
   strokeWidth = 2,
+  fill,
   testID,
   style,
 }: IconProps): React.JSX.Element {
   const theme = useTheme();
   const colorValue = colorOverride ?? colorForTextRole(color, theme.colors);
   const LucideComponent = ICON_REGISTRY[name];
-  const glyph = <LucideComponent size={size} color={colorValue} strokeWidth={strokeWidth} style={style} />;
+  // `fill` is passed only when set: lucide's Icon (read in its Icon.mjs)
+  // spreads the caller's props over the Svg AFTER its own `fill="none"`, so
+  // an explicit undefined would replace that default on every outline glyph.
+  const fillProps = fill === undefined ? {} : { fill };
+  const glyph = <LucideComponent size={size} color={colorValue} strokeWidth={strokeWidth} {...fillProps} style={style} />;
   // lucide forwards `testID` as the web-only `data-testid` prop, which is
   // inert in React Native - passing it straight through leaves a selector
   // neither RNTL nor Maestro can ever match. A wrapping View carries it

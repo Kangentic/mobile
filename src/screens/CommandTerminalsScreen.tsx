@@ -194,7 +194,7 @@ export function CommandTerminalsScreen(): React.JSX.Element {
           ) : null}
           <Button
             label="New terminal"
-            leading={<ActivityMarkIcon mark="terminal-new" tone="rest" size={ROW_MARK_SIZE} />}
+            leading={<ActivityMarkIcon mark="terminal-new" tone="on-accent" size={ROW_MARK_SIZE} testID="command-terminals-new-mark" />}
             variant="primary"
             disabled={atLimit || projectId === null || !offered}
             onPress={onNew}

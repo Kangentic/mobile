@@ -9,11 +9,14 @@ import { useTheme } from './theme/ThemeProvider';
 /**
  * A mark's tone: the three the branding manifest names (activity.json `tones`),
  * the working hue, the needs-you hue and the surface's muted foreground (a
- * button at rest, like the "new terminal" mark), plus the phone's own
- * `danger`, for the stop mark leading a destructive sheet row ("Stop
- * terminal"), which takes the row's colour as Delete's trash glyph does.
+ * button at rest, like the Board header's "new terminal" mark on its dark
+ * raised button), plus the phone's own two. `danger` is for the stop mark
+ * leading a destructive sheet row ("Stop terminal"), which takes the row's
+ * colour as Delete's trash glyph does. `on-accent` is for a mark on an accent
+ * fill, the New terminal primary button, which takes the label's ink (task
+ * #169, change 7: the grey `rest` sat at about 1.1:1 on the amber).
  */
-export type ActivityMarkTone = 'working' | 'needs-you' | 'rest' | 'danger';
+export type ActivityMarkTone = 'working' | 'needs-you' | 'rest' | 'danger' | 'on-accent';
 
 function colorForTone(tone: ActivityMarkTone, colors: ReturnType<typeof useTheme>['colors']): string {
   switch (tone) {
@@ -25,6 +28,8 @@ function colorForTone(tone: ActivityMarkTone, colors: ReturnType<typeof useTheme
       return colors.textSecondary;
     case 'danger':
       return colors.danger;
+    case 'on-accent':
+      return colors.onAccent;
   }
 }
 

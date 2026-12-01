@@ -344,14 +344,16 @@ describe('tones', () => {
     ['needs-you', colors.statusNeedsYou],
     ['rest', colors.textSecondary],
     ['danger', colors.danger],
+    // A mark on an accent fill takes the fill's ink (task #169, change 7).
+    ['on-accent', colors.onAccent],
   ] as const satisfies readonly (readonly [ActivityMarkTone, string])[])('tone %s resolves to its theme colour', async (tone, expectedColor) => {
     await renderIcon({ mark: 'terminal-idle', tone, testID: 'toned-mark' });
 
     expect(screen.getByTestId('toned-mark').props.color).toBe(expectedColor);
   });
 
-  it('keeps the four tone colours distinct, so a mapping that collapsed two would show', () => {
-    expect(new Set([colors.statusWorking, colors.statusNeedsYou, colors.textSecondary, colors.danger]).size).toBe(4);
+  it('keeps the five tone colours distinct, so a mapping that collapsed two would show', () => {
+    expect(new Set([colors.statusWorking, colors.statusNeedsYou, colors.textSecondary, colors.danger, colors.onAccent]).size).toBe(5);
   });
 
   it('tints the spinning stop control\'s two layers by the same tone mapping', async () => {

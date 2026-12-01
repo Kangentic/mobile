@@ -645,8 +645,14 @@ holds, is parked at a detail-shaped 210x48 grid, so the mirror is identical whet
 surface shows the session or not. The park is a mobile feature, not a desktop one: a session no
 phone streams keeps whatever grid the last desktop surface left.) A pre-0.4.0 desktop that reports
 no grid falls back to inferring the column count from the scrollback. Arrow keys track the
-terminal's DECCKM mode (CSI vs SS3); the quick-key bar (Esc / Tab / arrows / Enter / Ctrl-C /
-slash) plus a text input row write through `interactive-terminal`.
+terminal's DECCKM mode (CSI vs SS3). The quick-key bar and the direct key field (`DirectKeyInput`,
+which takes the soft keyboard's typing once you tap the terminal) write through
+`interactive-terminal`. The bar is seven keys: a paperclip (dimmed and inert until the desktop can
+take files from the phone), Esc, Tab, Shift, an arrows key, Enter and Ctrl+C. The arrows key swaps
+the first four for ← ↑ ↓ → in place, so the arrows key, Enter and Ctrl+C never move (task #169,
+decision E2). Shift (decision F2) applies to the next Tab or arrow, or stays on after a double
+tap, and sends xterm's own modifier forms: back-tab `ESC [ Z` and `ESC [ 1 ; 2 A`, which DECCKM
+does not change.
 
 **A long-press on the terminal raises no menu and no keyboard.** A long-press is a
 `contextmenu` event, and xterm's own listener for it (its desktop right-click paste,
