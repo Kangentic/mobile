@@ -1383,6 +1383,24 @@ describe('activityStore - protocol 0.31.0 desktop time', () => {
     useActivityStore.getState().applyActivityEvent(at(0, { type: 'activity', state: 'idle', reason: { kind: 'idle' } }));
     expect(stamp()).toBeNull();
   });
+
+  /**
+   * A permission RESOLVE is not a change that raises an alert, so it never moves
+   * the stamp. The sequence makes the prompt id differ from the awaited one
+   * (null after the first resolve), so only the `pending` half of the guard
+   * protects the stamp.
+   *
+   * Mutation seen failing: dropping `payload.pending &&` from the permission
+   * case's guard.
+   */
+  it('never moves the stamp on a permission resolve', () => {
+    useActivityStore.getState().applyActivityEvent(at(2_000, { type: 'permission', promptId: 'prompt-1', pending: true }));
+    useActivityStore.getState().applyActivityEvent(at(4_000, { type: 'permission', promptId: 'prompt-1', pending: false }));
+    expect(stamp()).toBe(2_000);
+
+    useActivityStore.getState().applyActivityEvent(at(5_000, { type: 'permission', promptId: 'prompt-1', pending: false }));
+    expect(stamp()).toBe(2_000);
+  });
 });
 
 /**

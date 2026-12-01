@@ -1139,7 +1139,8 @@ describe('notificationReconciler', () => {
    * resolve, so the entry IS the verdict and no staleness rule is consulted.
    * What must hold is the bound: an alert is removed only when its category and
    * ids match AND its own envelope `sentAt` is at or before `notifiedAt`, and an
-   * alert carrying no `sentAt` (a local alert under the same stable id) is kept.
+   * alert carrying no `sentAt` (a local alert under the same stable id whose
+   * change came with no desktop time) is kept.
    * A blind cancel by stable id, the obvious shortcut, breaks both.
    */
   describe('dismissNotificationsClearedBy', () => {
@@ -1165,7 +1166,7 @@ describe('notificationReconciler', () => {
       notifeeMock.getDisplayedNotifications.mockResolvedValue([
         { id: sessionAlertId('input-required', 'sess-1'), notification: { data: pushedData('input-required', 'sess-1', 'task-1', sentAt) } },
         { id: sessionAlertId('turn-complete', 'sess-1'), notification: { data: pushedData('turn-complete', 'sess-1', 'task-1', sentAt) } },
-        // A local alert: the same stable id a push would use, but no desktop sentAt.
+        // An unstamped local alert: the same stable id a push would use, but no desktop sentAt.
         { id: sessionAlertId('input-required', 'sess-2'), notification: { data: taskData('input-required', 'sess-2', 'task-2', Date.now()) } },
         { id: 'kangentic-connection', notification: { android: { channelId: 'connection' } } },
       ]);

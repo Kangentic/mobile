@@ -50,9 +50,11 @@ export const POSTED_AT_DATA_KEY = 'postedAt';
  * `data` (epoch milliseconds on the DESKTOP's clock, as a string). Not the same
  * value as `postedAt`, which is the phone's clock at display time: a sealed
  * clear bounds what it removes by the desktop's `sentAt` (clearEntryCovers), so
- * only the desktop's own clock can be compared against it. Absent on everything
- * that is not a decrypted push (a local alert, the placeholder, an alert posted
- * before this key existed), and an absent one is never cleared.
+ * only the desktop's own clock can be compared against it. A local alert
+ * carries it too when the change that raised it came with the desktop's time
+ * (protocol 0.31.0 `ActivityEvent.at`, see localNotifier). Absent on the
+ * placeholder, on a local alert whose change carried no desktop time, and on
+ * an alert posted before this key existed, and an absent one is never cleared.
  */
 export const SENT_AT_DATA_KEY = 'sentAt';
 
