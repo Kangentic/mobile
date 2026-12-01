@@ -18,6 +18,20 @@ const BRAND_BACKGROUND_COLOR = '#0f0d0a';
  */
 const BRAND_NOTIFICATION_COLOR = '#c0562f';
 
+/**
+ * The iOS purpose strings, one constant per Info.plist key. Two plugins write
+ * NSCameraUsageDescription (expo-camera, expo-image-picker) and two write
+ * NSMicrophoneUsageDescription (expo-speech-recognition, expo-image-picker),
+ * and on iOS the plugin that runs last wins, so each key is written from one
+ * string and plugin order cannot change what a person reads.
+ *
+ * The photos string is the attachments feature's (task #172): the app opens
+ * the system photo picker and reads only the photos the person picks.
+ */
+const CAMERA_PERMISSION = 'Kangentic uses the camera to scan a desktop pairing QR code and to take photos you send to your agent.';
+const PHOTOS_PERMISSION = 'Kangentic opens only the photos you pick, to send them to your agent.';
+const MICROPHONE_PERMISSION = 'Kangentic uses the microphone to dictate messages to your agent.';
+
 const config: ExpoConfig = {
   name: 'Kangentic',
   slug: 'mobile',
@@ -316,28 +330,20 @@ const config: ExpoConfig = {
       // legal conclusion. It is set now because TestFlight internal testing
       // does not act on it and changing it is a one-line edit plus a rebuild.
       ITSAppUsesNonExemptEncryption: false,
-      // Required by Apple even though this app never touches the photo library.
-      // Builds 1 and 2 were both REJECTED in post-upload processing with
-      // ITMS-90683 for its absence, and the rejection is worth understanding
-      // because it is invisible to everything upstream: `altool --validate-app`
-      // passed, the upload reported UPLOAD SUCCEEDED, and Apple then refused the
-      // binary by email.
+      // The photo library's purpose string. Since task #172 the app has a real
+      // photos feature: the paperclip's Photos row opens the system picker
+      // (expo-image-picker), which hands over only the photos the person picks.
+      // expo-image-picker's plugin writes the same key from the same constant,
+      // so the two cannot disagree.
       //
-      // The cause is a linked symbol, not a feature. Apple scans the binary
-      // statically, and `expo-file-system/ios/Legacy/FileSystemHelpers.swift`
-      // calls `PHPhotoLibrary.authorizationStatus` in a helper for reading `ph://`
-      // URIs. Nothing in src/ uses that path, but expo-file-system is a core
-      // transitive dependency and cannot be dropped, so the string is mandatory.
-      //
-      // Worded truthfully rather than inventing a feature. The OS only ever shows
-      // a purpose string when the matching API is actually called, and no code
-      // path here calls it, so this text is read by App Review and not by users.
-      // The dependency scan that found this also checked for location, contacts,
-      // calendar, health, bluetooth, NFC and media-library APIs and found none;
-      // camera and speech recognition already have their strings from their config
-      // plugins.
-      NSPhotoLibraryUsageDescription:
-        'Kangentic does not read or write your photos. This declaration is required because a file-access framework the app links references the Photos API.',
+      // It was declared before that feature existed, and the history still
+      // matters: builds 1 and 2 were both REJECTED in post-upload processing
+      // with ITMS-90683 for its absence, invisibly to everything upstream
+      // (`altool --validate-app` passed and the upload reported UPLOAD
+      // SUCCEEDED before Apple refused the binary by email). Apple scans the
+      // binary statically, and expo-file-system's legacy helper references
+      // `PHPhotoLibrary`, so the key is mandatory with or without the picker.
+      NSPhotoLibraryUsageDescription: PHOTOS_PERMISSION,
     },
     // Declares what Sentry's SDK collects. React Native links sentry-cocoa
     // statically, so Apple does NOT auto-process its manifest the way it
@@ -930,14 +936,28 @@ const config: ExpoConfig = {
     [
       'expo-camera',
       {
-        cameraPermission: 'Kangentic uses the camera to scan a desktop pairing QR code.',
+        cameraPermission: CAMERA_PERMISSION,
       },
     ],
     [
       'expo-speech-recognition',
       {
-        microphonePermission: 'Kangentic uses the microphone to dictate messages to your agent.',
+        microphonePermission: MICROPHONE_PERMISSION,
         speechRecognitionPermission: 'Kangentic uses speech recognition to turn your dictation into text.',
+      },
+    ],
+    // The paperclip's Photos and Camera rows (task #172). Every string is the
+    // shared constant, never `false`: `microphonePermission: false` would put
+    // RECORD_AUDIO on Android's blocked list and break dictation, and
+    // `cameraPermission: false` would block CAMERA, which pairing needs.
+    // Android picks photos through the system photo picker, which needs no
+    // media permission at all.
+    [
+      'expo-image-picker',
+      {
+        photosPermission: PHOTOS_PERMISSION,
+        cameraPermission: CAMERA_PERMISSION,
+        microphonePermission: MICROPHONE_PERMISSION,
       },
     ],
   ],
