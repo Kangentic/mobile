@@ -4,7 +4,7 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { PriorityLevelWire } from '@kangentic/protocol';
-import { selectPriorityScale, selectResumeOnOpenOffered, useBoardStore } from '@/state/boardStore';
+import { selectAttachmentsOffered, selectPriorityScale, selectResumeOnOpenOffered, useBoardStore } from '@/state/boardStore';
 import { boardSnapshotFixture } from '@/devsupport/desktopFixtures';
 
 const SCALE: PriorityLevelWire[] = [
@@ -40,6 +40,31 @@ describe('boardStore and the 0.28.0 board fields', () => {
       applyFlags('project-1', { resumeOnOpenOffered: true });
       expect(selectResumeOnOpenOffered(useBoardStore.getState(), 'project-1')).toBe(true);
       expect(selectResumeOnOpenOffered(useBoardStore.getState(), 'project-2')).toBe(false);
+    });
+  });
+
+  describe('attachmentsOffered (protocol 0.32.0)', () => {
+    function applyAttachmentsOffered(projectId: string, wireValue: boolean | undefined): void {
+      useBoardStore.getState().applyBoardSnapshot(boardSnapshotFixture({ projectId, tasks: [], ...(wireValue === undefined ? {} : { attachmentsOffered: wireValue }) }));
+    }
+
+    it.each([
+      ['true', true, true],
+      ['false', false, false],
+      ['absent', undefined, false],
+    ])('stores %s as %s', (_label, wireValue, expected) => {
+      applyAttachmentsOffered('project-1', wireValue);
+
+      expect(useBoardStore.getState().boardsByProjectId['project-1'].attachmentsOffered).toBe(expected);
+    });
+
+    it('is selected false for no project and an unknown project, true once a snapshot offers it', () => {
+      expect(selectAttachmentsOffered(useBoardStore.getState(), null)).toBe(false);
+      expect(selectAttachmentsOffered(useBoardStore.getState(), 'project-1')).toBe(false);
+
+      applyAttachmentsOffered('project-1', true);
+      expect(selectAttachmentsOffered(useBoardStore.getState(), 'project-1')).toBe(true);
+      expect(selectAttachmentsOffered(useBoardStore.getState(), 'project-2')).toBe(false);
     });
   });
 

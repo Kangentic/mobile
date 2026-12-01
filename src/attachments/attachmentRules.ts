@@ -178,10 +178,14 @@ export function photoAttachmentName(pickedName: string | null, mediaType: string
 /**
  * A re-encoded picture is JPEG whatever it was, so its name ends `.jpg`
  * (`IMG_0001.HEIC` goes as `IMG_0001.jpg`): the desktop types a stored file by
- * its extension, and a JPEG named `.heic` would be stored as HEIC.
+ * its extension, and a JPEG named `.heic` would be stored as HEIC. A name that
+ * is only an extension (`.heic`) has no stem to keep, so it goes as `photo.jpg`
+ * rather than `.heic.jpg`.
  */
 export function reencodedName(name: string): string {
-  return `${stemOf(name)}.jpg`;
+  const dot = name.lastIndexOf('.');
+  const stem = dot < 0 ? name : name.slice(0, dot);
+  return `${stem === '' ? 'photo' : stem}.jpg`;
 }
 
 const KEPT_PICTURE_TYPES: ReadonlySet<string> = new Set(['image/gif', 'image/webp']);
@@ -192,12 +196,14 @@ const CONVERTED_FILE_TYPES: ReadonlySet<string> = new Set(['image/heic', 'image/
  *
  * - A photo from Photos or Camera always is, which shrinks it to a 2048 px long
  *   edge and drops its EXIF and location, unless it is a GIF or WebP that fits
- *   under the cap (re-encoding would stop an animation).
+ *   under the cap (re-encoding would stop an animation). Both pickers are
+ *   asked for pictures only, so a photo whose type the picker did not report
+ *   (it reads `application/octet-stream`) is still a picture, and is
+ *   re-encoded rather than sent with its EXIF.
  * - A file from Files goes as it is, except HEIC and HEIF, which agents cannot
  *   attach: those are converted the same way.
  */
 export function shouldReencode(origin: AttachmentOrigin, mediaType: string, sizeBytes: number | null): boolean {
-  if (!mediaType.startsWith('image/')) return false;
   if (origin === 'file') return CONVERTED_FILE_TYPES.has(mediaType);
   if (KEPT_PICTURE_TYPES.has(mediaType)) return sizeBytes === null || sizeBytes > ATTACHMENT_MAX_BYTES;
   return true;

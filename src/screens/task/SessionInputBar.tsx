@@ -5,7 +5,7 @@ import { Stack, Text, useTheme } from '@/components';
 import { ComposerBar } from '@/components/composer/ComposerBar';
 import { QuickKeyBar } from '@/components/terminal/QuickKeyBar';
 import { TERMINAL_FILE_NOT_SENT } from '@/attachments/attachmentRules';
-import { sessionDraftKey } from '@/attachments/attachmentTargets';
+import { sessionDraftKey, type SessionAttach } from '@/attachments/attachmentTargets';
 import { selectTerminalAttachState, useAttachmentStore } from '@/state/attachmentStore';
 import { selectAttachmentsOffered, useBoardStore } from '@/state/boardStore';
 import { SessionModeToggle, type SessionMode } from './SessionModeToggle';
@@ -120,8 +120,8 @@ export function SessionInputBar({
   // otherwise. A paused task's held composer dims it too: files go only to a
   // session that is running, and a held message waits for the next agent.
   const attachmentsOffered = useBoardStore((state) => selectAttachmentsOffered(state, projectId));
-  const quickKeyAttach = { projectId, available: attachmentsOffered && projectId !== null };
-  const composerAttach = { projectId, available: quickKeyAttach.available && composerSessionId === null };
+  const quickKeyAttach: SessionAttach = { projectId, available: attachmentsOffered && projectId !== null };
+  const composerAttach: SessionAttach = { ...quickKeyAttach, available: quickKeyAttach.available && composerSessionId === null };
   const terminalAttachState = useAttachmentStore((state) =>
     selectTerminalAttachState(state, sessionId === null ? null : sessionDraftKey(sessionId)),
   );

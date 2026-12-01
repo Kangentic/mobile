@@ -220,8 +220,10 @@ src/
                   #   a stored file by its extension), which pictures are re-encoded, the piece
                   #   plan, and the draft keys. Plus attachmentPicker.ts, the native glue: the
                   #   three system pickers, the 2048 px JPEG re-encode (drops EXIF and location,
-                  #   turns HEIC into JPEG) and the piece reads. The uploader lives in
-                  #   connection/attachmentUpload.ts, the drafts in state/attachmentStore.ts
+                  #   turns HEIC into JPEG), the piece reads, and the delete of a working copy
+                  #   in the app's cache once its item leaves the draft. The uploader lives in
+                  #   connection/attachmentUpload.ts, the drafts in state/attachmentStore.ts,
+                  #   the task sheets' draft lifecycle in components/composer/useTaskSheetAttachments.ts
   channel/        # Relay WebSocket transport, KK session manager (responder), slot derivation,
                   #   capability client, typed verb client, feed router, subscription manager
                   #   (whose cold-start fan-out - one read-board per project, one read-stream per

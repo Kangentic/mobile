@@ -9,7 +9,8 @@ import {
   failureCopyForCode,
 } from '@/attachments/attachmentRules';
 import { encodePiece, nextPiece, progressPercent } from '@/attachments/piecePlan';
-import { useAttachmentStore, type AttachmentItem, type AttachmentItemPatch } from '@/state/attachmentStore';
+import { RESTARTED_UPLOAD, useAttachmentStore, type AttachmentItem, type AttachmentItemPatch } from '@/state/attachmentStore';
+import { CommandTerminalInputHeldError, NotConnectedError } from './connectionErrors';
 
 /**
  * Sends picked files to the desktop over protocol 0.32.0's `upload-attachment`
@@ -63,7 +64,12 @@ export interface AttachmentUploader {
   whenIdle: () => Promise<void>;
 }
 
-/** Timeouts in a row, with no answer between them, before a file reads "Not sent". */
+/**
+ * Timeouts in a row, with no progress between them, before a file reads "Not
+ * sent". Progress is an upload begun or a piece taken: a `status` answer is NOT
+ * progress, or a desktop that answers `status` but never takes a piece would
+ * refill the budget after every timeout and keep the file sending forever.
+ */
 const MAX_CONSECUTIVE_TIMEOUTS = 3;
 
 /** `upload-out-of-order` recoveries (ask `status`, send from there) before giving up. */
@@ -79,7 +85,7 @@ interface SendBudget {
 
 /** A dropped channel, or none yet: wait for the next established session. */
 function isChannelDown(error: unknown): boolean {
-  return error instanceof ChannelDisconnectedError || (error instanceof Error && error.name === 'NotConnectedError');
+  return error instanceof ChannelDisconnectedError || error instanceof NotConnectedError;
 }
 
 /** Failures that are part of normal use and say nothing about a defect, so they are never reported. */
@@ -88,7 +94,7 @@ function isExpectedFailure(error: unknown): boolean {
     error instanceof CapabilityError ||
     error instanceof CapabilityTimeoutError ||
     isChannelDown(error) ||
-    (error instanceof Error && error.name === 'CommandTerminalInputHeldError')
+    error instanceof CommandTerminalInputHeldError
   );
 }
 
@@ -137,7 +143,7 @@ export function createAttachmentUploader(dependencies: AttachmentUploaderDepende
     }
     if (error instanceof CapabilityError && error.code === UNKNOWN_UPLOAD_ERROR_CODE && budget.restartsLeft > 0) {
       budget.restartsLeft -= 1;
-      update(localId, { uploadId: null, pieceBytes: null, finished: false, progress: 0 });
+      update(localId, RESTARTED_UPLOAD);
       return 'again';
     }
     if (error instanceof CapabilityError && error.code === UPLOAD_OUT_OF_ORDER_ERROR_CODE && budget.outOfOrderLeft > 0) {
@@ -180,6 +186,9 @@ export function createAttachmentUploader(dependencies: AttachmentUploaderDepende
       receivedBytes = 0;
       pieceBytes = begun.pieceBytes;
       update(localId, { uploadId, pieceBytes, progress: 0 });
+      // An upload begun is progress. A `status` answer below is not (see
+      // MAX_CONSECUTIVE_TIMEOUTS), so the resume branch leaves the budget alone.
+      budget.timeoutsLeft = MAX_CONSECUTIVE_TIMEOUTS;
     } else {
       const status = await dependencies.verbs().uploadAttachmentStatus(uploadId, REQUEST_OPTIONS);
       if (current(localId) === undefined) return;
@@ -191,7 +200,6 @@ export function createAttachmentUploader(dependencies: AttachmentUploaderDepende
         return;
       }
     }
-    budget.timeoutsLeft = MAX_CONSECUTIVE_TIMEOUTS;
     for (let piece = nextPiece(receivedBytes, sizeBytes, pieceBytes); piece !== null; piece = nextPiece(receivedBytes, sizeBytes, pieceBytes)) {
       const bytes = await dependencies.readPiece(localUri, piece.offset, piece.length);
       if (bytes.length !== piece.length) throw new Error('A piece read short of its length');
@@ -234,7 +242,7 @@ export function createAttachmentUploader(dependencies: AttachmentUploaderDepende
     } catch (error) {
       if (error instanceof CapabilityError && error.code === UNKNOWN_UPLOAD_ERROR_CODE && budget.restartsLeft > 0) {
         budget.restartsLeft -= 1;
-        update(localId, { uploadId: null, pieceBytes: null, finished: false, progress: 0 });
+        update(localId, RESTARTED_UPLOAD);
         return 'restart';
       }
       throw error;

@@ -1,9 +1,10 @@
 import { UNKNOWN_UPLOAD_ERROR_CODE } from '@kangentic/protocol';
 import { CapabilityError } from '@/channel';
-import { prepareAttachment, readAttachmentPiece } from '@/attachments/attachmentPicker';
+import { deleteCachedCopy, prepareAttachment, readAttachmentPiece } from '@/attachments/attachmentPicker';
+import { ATTACHMENTS_PER_DRAFT_MAX } from '@/attachments/attachmentRules';
 import type { AttachmentDelivery } from '@/attachments/attachmentTargets';
 import { reportHandledError } from '@/observability/crashReporting';
-import { selectDraftItems, useAttachmentStore, type PickedAttachment } from '@/state/attachmentStore';
+import { RESTARTED_UPLOAD, selectDraftItems, useAttachmentStore, type AttachmentItem, type PickedAttachment } from '@/state/attachmentStore';
 import { useChannelStore } from '@/state/channelStore';
 import { pasteUploads } from './actions';
 import { createAttachmentUploader, type AttachmentUploader } from './attachmentUpload';
@@ -28,35 +29,73 @@ function waitUntilEstablished(): Promise<void> {
   });
 }
 
+/** Deletes the cache copies an item read from: the picker's copy and, for a re-encoded picture, the JPEG made from it. */
+function releaseWorkingCopies(item: AttachmentItem): void {
+  deleteCachedCopy(item.sourceUri);
+  if (item.localUri !== null && item.localUri !== item.sourceUri) deleteCachedCopy(item.localUri);
+}
+
+/**
+ * Once an item leaves the store, by any path (pasted, sent with a message or a
+ * task, X on its chip, a task sheet closed, the unpair wipe), nothing reads its
+ * working copies again, so they are deleted rather than left in the cache for
+ * the system to clear. One subscription rather than a delete at each remove, so
+ * a path added later cannot forget it. A retry or a refresh keeps the item and
+ * so keeps its files: an expired upload goes again from them.
+ */
+function installWorkingCopyCleanup(): void {
+  useAttachmentStore.subscribe((state, previousState) => {
+    // Every removal builds a new `order`; a progress write keeps it.
+    if (state.order === previousState.order) return;
+    for (const localId of previousState.order) {
+      if (state.itemsById[localId] !== undefined) continue;
+      const removed = previousState.itemsById[localId];
+      if (removed !== undefined) releaseWorkingCopies(removed);
+    }
+  });
+}
+
 let uploader: AttachmentUploader | null = null;
 
 function attachmentUploader(): AttachmentUploader {
-  uploader ??= createAttachmentUploader({
-    verbs: requireVerbClient,
-    waitUntilEstablished,
-    prepare: (item) =>
-      prepareAttachment({
-        sourceUri: item.sourceUri,
-        name: item.name,
-        mediaType: item.mediaType,
-        sizeBytes: item.sizeBytes,
-        origin: item.origin,
-      }),
-    readPiece: readAttachmentPiece,
-    paste: pasteUploads,
-    reportUnexpected: (error) => reportHandledError('attachment-upload', error),
-  });
+  if (uploader === null) {
+    // Every item enters through addAttachments, which comes here first, so the
+    // cleanup is in place before the store holds anything to clean.
+    installWorkingCopyCleanup();
+    uploader = createAttachmentUploader({
+      verbs: requireVerbClient,
+      waitUntilEstablished,
+      prepare: (item) =>
+        prepareAttachment({
+          sourceUri: item.sourceUri,
+          name: item.name,
+          mediaType: item.mediaType,
+          sizeBytes: item.sizeBytes,
+          origin: item.origin,
+        }),
+      readPiece: readAttachmentPiece,
+      paste: pasteUploads,
+      reportUnexpected: (error) => reportHandledError('attachment-upload', error),
+    });
+  }
   return uploader;
 }
 
-/** Puts picked files in a draft and starts sending them. */
+/**
+ * Puts picked files in a draft and starts sending them. A draft holds at most
+ * ATTACHMENTS_PER_DRAFT_MAX files (the most ids one request may name, and what
+ * keeps the chip row a short list); the source sheet already asks the pickers
+ * for no more than the room left, and this holds the cap for any other caller.
+ */
 export function addAttachments(draftKey: string, projectId: string, delivery: AttachmentDelivery, picked: readonly PickedAttachment[]): void {
-  if (picked.length === 0) return;
-  useAttachmentStore.getState().addPicked(draftKey, projectId, delivery, picked);
+  const room = ATTACHMENTS_PER_DRAFT_MAX - selectDraftItems(useAttachmentStore.getState(), draftKey).length;
+  const accepted = picked.slice(0, Math.max(0, room));
+  if (accepted.length === 0) return;
+  useAttachmentStore.getState().addPicked(draftKey, projectId, delivery, accepted);
   attachmentUploader().kick();
 }
 
-/** Retry on a "Not sent" chip, or the Terminal lens's paperclip after "File not sent": a held upload is pasted again. */
+/** Retry on a "Not sent" chip: back to sending, and the uploader picks it up. */
 export function retryAttachment(localId: string): void {
   useAttachmentStore.getState().retry(localId);
   attachmentUploader().kick();
@@ -75,20 +114,33 @@ export function removeAttachment(localId: string): void {
   attachmentUploader().cancel(localId);
 }
 
-/** A task sheet closed without Create or Save: nothing it picked stays on the desktop against the device's upload cap. */
-export function discardDraftAttachments(draftKey: string): void {
-  for (const item of selectDraftItems(useAttachmentStore.getState(), draftKey)) attachmentUploader().cancel(item.localId);
+/**
+ * A task sheet closed without Create or Save landing: nothing it picked stays
+ * on the desktop against the device's upload cap. `keepUploadIds` are files
+ * riding a Create or Save still in flight, which the desktop may be storing on
+ * the task right now: they leave the draft with no discard, since nothing will
+ * show them again, and the request's outcome decides the rest
+ * (`clearSentAttachments` on success, a second discard on failure).
+ */
+export function discardDraftAttachments(draftKey: string, keepUploadIds: readonly string[] = []): void {
+  const keep = new Set(keepUploadIds);
+  for (const item of selectDraftItems(useAttachmentStore.getState(), draftKey)) {
+    if (item.uploadId !== null && keep.has(item.uploadId)) continue;
+    attachmentUploader().cancel(item.localId);
+  }
 }
 
 /**
  * A draft's files went out with a message, a new task or an edit: the desktop
  * holds them now (pasted, or stored on the task), so they leave the draft with
- * no discard.
+ * no discard. Only the files that request named: one picked while it was in
+ * flight did not ride it, and stays in the draft for the next send.
  */
-export function clearSentAttachments(draftKey: string, delivery?: AttachmentDelivery): void {
+export function clearSentAttachments(draftKey: string, sentUploadIds: readonly string[], delivery?: AttachmentDelivery): void {
+  const sent = new Set(sentUploadIds);
   const store = useAttachmentStore.getState();
   for (const item of selectDraftItems(store, draftKey, delivery)) {
-    if (item.status === 'ready') store.remove(item.localId);
+    if (item.uploadId !== null && sent.has(item.uploadId)) store.remove(item.localId);
   }
 }
 
@@ -104,22 +156,14 @@ export function isExpiredUploadRefusal(error: unknown): boolean {
  * is resent on their behalf.
  */
 export async function refreshExpiredAttachments(draftKey: string, delivery?: AttachmentDelivery): Promise<void> {
-  const ready = selectDraftItems(useAttachmentStore.getState(), draftKey, delivery).filter(
-    (item) => item.status === 'ready' && item.uploadId !== null,
-  );
-  for (const item of ready) {
+  for (const item of selectDraftItems(useAttachmentStore.getState(), draftKey, delivery)) {
+    const uploadId = item.uploadId;
+    if (item.status !== 'ready' || uploadId === null) continue;
     try {
-      await requireVerbClient().uploadAttachmentStatus(item.uploadId as string);
+      await requireVerbClient().uploadAttachmentStatus(uploadId);
     } catch (error) {
       if (!isExpiredUploadRefusal(error)) continue;
-      useAttachmentStore.getState().update(item.localId, {
-        status: 'sending',
-        uploadId: null,
-        pieceBytes: null,
-        finished: false,
-        progress: 0,
-        failure: null,
-      });
+      useAttachmentStore.getState().update(item.localId, { ...RESTARTED_UPLOAD, status: 'sending', failure: null });
     }
   }
   attachmentUploader().kick();

@@ -226,14 +226,19 @@ export const PICKER_FILTER_EXTRA_HEIGHT = SHEET_TEXT_FIELD + SHEET_STACK_GAP;
 export const DESCRIPTION_FLOOR_HEIGHT = 96;
 
 /**
- * A draft's chip row on New task and Edit task (task #172, design 6): one
- * AttachmentChip's height (ATTACHMENT_CHIP_HEIGHT, 52), the same whether one
- * chip fills the row or several scroll in it, plus its Stack gap. Added to a
- * sheet's budget only while the row shows. The paperclip shares the confirm
- * button's 44-high row, so it adds nothing.
+ * One AttachmentChip's height (task #172, design 2): a 42 dp thumbnail inside
+ * 4 dp of padding and a hairline. Declared here, where the sheet budget counts
+ * it, and imported by the chip, so the two cannot drift apart.
  */
-const SHEET_ATTACHMENT_CHIP_ROW = 52;
-export const ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT = SHEET_ATTACHMENT_CHIP_ROW + SHEET_STACK_GAP;
+export const ATTACHMENT_CHIP_HEIGHT = 52;
+
+/**
+ * A draft's chip row on New task and Edit task (design 6): one chip's height,
+ * the same whether one chip fills the row or several scroll in it, plus its
+ * Stack gap. Added to a sheet's budget only while the row shows. The paperclip
+ * shares the confirm button's 44-high row, so it adds nothing.
+ */
+export const ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT = ATTACHMENT_CHIP_HEIGHT + SHEET_STACK_GAP;
 
 /** Edit task's muted "N files already on this task" line and its gap, added while the task has any. */
 export const ATTACHMENT_COUNT_LINE_EXTRA_HEIGHT = SHEET_CAPTION_LINE + SHEET_STACK_GAP;

@@ -270,21 +270,28 @@ task's agent is started by the desktop's own column flow, not by this verb. The 
 Terminals only where a snapshot's `commandTerminalsOffered` is true: this desktop serves the verb
 AND this device holds it.
 `upload-attachment` (protocol 0.32.0, task #172) is not a file verb in the sense above: it moves
-BYTES IN and nothing out. The phone sends a file it picked, in pieces, and the desktop chooses the
-folder (the project's `.kangentic/uploads/`), cleans the name, types the file by its extension and
-caps it at 10 MiB an upload and eight unused uploads a device. The phone never names a desktop
+BYTES IN and nothing out. The phone sends a file it picked, in pieces, and never names a desktop
 path, and nothing is ever read back: the protocol has no action that returns a byte of a stored
-file. Every upload is bound to the device that began it and its project, so an id another device
-or project holds reads `unknown-upload`, exactly as an expired one does, and says nothing about
-anyone else's files. A finished upload reaches an agent only by the two paths a person on the
-desktop already has: a paste into a LIVE session's input exactly as a desktop drop pastes a file,
-with no Enter and refused while the agent has a prompt or dialog open (bracketed paste off, so a
-path typed raw cannot answer it), or storage on a task through `create_task` / `update_task`,
-which from 0.32.0 refuse the desktop-path `attachments` a phone could name before. What the phone
-sends is the person's own choice from a system picker that hands over only what they pick; a
-photo from Photos or Camera is re-encoded first, which removes its EXIF and location data. The
-picks and their upload state live in memory only and are wiped with the desktop's content on
-unpair. The phone offers the paperclip only where a snapshot's `attachmentsOffered` is true.
+file. The rest is the desktop's contract (the phone cannot check it). The desktop chooses the
+folder (the project's `.kangentic/uploads/`), cleans the name, types the file by its extension and
+caps it at 10 MiB an upload and eight unused uploads a device. The name is the one the picker
+gave, sent as it is, so the desktop's cleaning is the single place it is made safe. Every upload
+is bound to the device that began it and its project, so an id another device or project holds
+reads `unknown-upload`, exactly as an expired one does, and says nothing about anyone else's
+files. A finished upload reaches an agent only by the two paths a person on the desktop already
+has: a paste into a LIVE session's input exactly as a desktop drop pastes a file, with no Enter
+and refused while the agent has a prompt or dialog open (bracketed paste off, so a path typed raw
+cannot answer it), or storage on a task through `create_task` / `update_task`, which from 0.32.0
+refuse the desktop-path `attachments` a phone could name before. What the phone sends is the
+person's own choice from a system picker that hands over only what they pick. A photo from Photos
+or Camera is re-encoded first, which removes its EXIF and location data, a photo the picker
+reported no type for included (`shouldReencode`). The one exception is a GIF or WebP small enough
+to send as it is: it goes as picked, so an animation survives, and keeps whatever metadata it
+carries. The picks and their upload state live in memory only and are wiped with the desktop's
+content on unpair. The working copies the pickers and the re-encode leave in the app's own cache
+are deleted once a file leaves its draft (sent, pasted, removed, or wiped on unpair); only a copy
+whose draft was still open when the app closed outlives that, until the system clears the cache.
+The phone offers the paperclip only where a snapshot's `attachmentsOffered` is true.
 `interactive-terminal` is deliberately
 raw keystrokes to one session's PTY - powerful, but scoped to the agent session the desktop is
 already running, never a new shell. Its resize/release actions (the phone sizing that PTY to the
@@ -401,7 +408,9 @@ per-device key expiry, so a lost phone is not trusted forever even if revocation
 
 A blind relay forwards ciphertext only, but it still sees source and destination IP addresses,
 connection timing, frame sizes and frequency, and the pairing graph (which devices talk to which
-relay slot). This app does not claim otherwise. Mitigations: self-hosting your own
+relay slot). This app does not claim otherwise. A file sent from the phone (`upload-attachment`)
+shows as a burst of large frames, so the relay can tell that a file went and roughly how large it
+was, though not its name or content. Mitigations: self-hosting your own
 `relay` instance, single-use pairing tokens, and relay slot tokens so only paired
 devices can consume relay capacity at all.
 

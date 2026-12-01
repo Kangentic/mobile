@@ -1,5 +1,5 @@
 import * as DocumentPicker from 'expo-document-picker';
-import { File, FileMode } from 'expo-file-system';
+import { File, FileMode, Paths } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import type { PickedAttachment } from '@/state/attachmentStore';
@@ -129,6 +129,23 @@ export async function prepareAttachment(source: {
     mediaType: 'image/jpeg',
     sizeBytes: new File(saved.uri).size,
   };
+}
+
+/**
+ * Deletes a working copy once nothing reads it: the copy a picker made in the
+ * app's cache, or the JPEG a re-encode wrote there. Only a file inside the
+ * app's own cache directory is ever touched, so a URI that points anywhere
+ * else (a person's photo library, a provider's content URI) is left alone, and
+ * a failure is ignored: the system clears the cache in any case.
+ */
+export function deleteCachedCopy(uri: string): void {
+  try {
+    if (!uri.startsWith(Paths.cache.uri) || uri.includes('/../')) return;
+    const file = new File(uri);
+    if (file.exists) file.delete();
+  } catch {
+    // Already gone, or not a file this app may delete.
+  }
 }
 
 /** One piece of a prepared file, read at its offset with no more of the file in memory. */

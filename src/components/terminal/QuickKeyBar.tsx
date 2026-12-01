@@ -5,28 +5,48 @@ import { Icon, MonoText, Row, Text, useTheme } from '@/components';
 import type { IconName } from '@/components/Icon';
 import { StatusSpinner } from '@/components/StatusSpinner';
 import { quickKeySequence, quickKeyTakesShift, type QuickKeyInput } from '@/terminal/keySequences';
-import { selectTerminalAttachState, useAttachmentStore } from '@/state/attachmentStore';
+import { selectTerminalAttachState, useAttachmentStore, type TerminalAttachState } from '@/state/attachmentStore';
 import { selectArrowsShown, selectShiftState, useTerminalUiStore, type ShiftState } from '@/state/terminalUiStore';
 import { writeTerminal } from '@/connection/actions';
 import { retryFailedPastes } from '@/connection/attachmentActions';
-import { sessionDraftKey } from '@/attachments/attachmentTargets';
-
-/**
- * Whether the paperclip can send a file, and to which project's desktop
- * folder. `available` is false on a desktop that takes no files from this
- * phone; the key then stays, dimmed and inert, so the row keeps seven slots.
- */
-export interface QuickKeyAttach {
-  projectId: string | null;
-  available: boolean;
-}
+import { NO_SESSION_ATTACH, sessionDraftKey, type SessionAttach } from '@/attachments/attachmentTargets';
 
 export interface QuickKeyBarProps {
   sessionId: string;
-  attach?: QuickKeyAttach;
+  /** Unavailable (or omitted), the paperclip stays, dimmed and inert, so the row keeps seven slots. */
+  attach?: SessionAttach;
 }
 
-const NO_ATTACH: QuickKeyAttach = { projectId: null, available: false };
+/** What the paperclip key does on a press. */
+type AttachKeyAction = 'none' | 'open-sheet' | 'retry';
+
+/** Everything the paperclip key shows in one of its states, so the key is one element whatever it shows. */
+interface AttachKeyFace {
+  label: string;
+  disabled: boolean;
+  busy: boolean;
+  dimmed: boolean;
+  spinner: boolean;
+  action: AttachKeyAction;
+}
+
+/**
+ * The paperclip key's face for a state: dimmed and inert on a desktop that
+ * takes no files, a spinner while a file travels, "Send the file again" after
+ * one did not reach the agent, and the source sheet otherwise.
+ */
+function attachKeyFace(live: boolean, attachState: TerminalAttachState): AttachKeyFace {
+  if (!live) {
+    return { label: 'Attach a file, needs a desktop update', disabled: true, busy: false, dimmed: true, spinner: false, action: 'none' };
+  }
+  if (attachState === 'sending') {
+    return { label: 'Sending a file to the agent', disabled: true, busy: true, dimmed: false, spinner: true, action: 'none' };
+  }
+  if (attachState === 'failed') {
+    return { label: 'Send the file again', disabled: false, busy: false, dimmed: false, spinner: false, action: 'retry' };
+  }
+  return { label: 'Attach a file', disabled: false, busy: false, dimmed: false, spinner: false, action: 'open-sheet' };
+}
 
 /** A key that changes the bar itself and sends nothing. */
 type ControlKeyId = 'attach' | 'shift' | 'arrows';
@@ -140,7 +160,7 @@ const DIMMED_OPACITY = 0.4;
  * shifted arrow takes xterm's modifier form in either mode. Failures are
  * dropped silently (the connection banner is the surface for that state).
  */
-export function QuickKeyBar({ sessionId, attach = NO_ATTACH }: QuickKeyBarProps): React.JSX.Element {
+export function QuickKeyBar({ sessionId, attach = NO_SESSION_ATTACH }: QuickKeyBarProps): React.JSX.Element {
   const theme = useTheme();
   const router = useRouter();
   const attachState = useAttachmentStore((state) => selectTerminalAttachState(state, sessionDraftKey(sessionId)));
@@ -194,57 +214,35 @@ export function QuickKeyBar({ sessionId, attach = NO_ATTACH }: QuickKeyBarProps)
 
   const renderAttachKey = (): React.JSX.Element => {
     const projectId = attach.projectId;
-    if (!attach.available || projectId === null) {
-      return (
-        <Pressable
-          key="attach"
-          testID="quick-key-attach"
-          accessibilityRole="button"
-          accessibilityLabel="Attach a file, needs a desktop update"
-          accessibilityState={{ disabled: true, busy: false }}
-          disabled
-          style={keyStyle({ dimmed: true })}
-        >
-          <Icon name="attach" size={KEY_ICON_SIZE} />
-        </Pressable>
-      );
-    }
-    if (attachState === 'sending') {
-      return (
-        <Pressable
-          key="attach"
-          testID="quick-key-attach"
-          accessibilityRole="button"
-          accessibilityLabel="Sending a file to the agent"
-          accessibilityState={{ disabled: true, busy: true }}
-          disabled
-          style={keyStyle({})}
-        >
-          <StatusSpinner size={KEY_ICON_SIZE} color={theme.colors.textSecondary} testID="attach-key-spinner" />
-        </Pressable>
-      );
-    }
-    const failed = attachState === 'failed';
-    // The state is spelled out, never left off: the three branches are one
-    // native view, and on Android a branch that passes no state kept the
-    // sending branch's busy in the spoken description (seen 2026-12-01).
+    const face = attachKeyFace(attach.available && projectId !== null, attachState);
+    // ONE element for every state, its accessibility state always spelled
+    // out: the states are one native view, and on Android a state that passed
+    // none kept the sending state's busy in the spoken description (seen
+    // 2026-12-01).
     return (
       <Pressable
         key="attach"
         testID="quick-key-attach"
         accessibilityRole="button"
-        accessibilityLabel={failed ? 'Send the file again' : 'Attach a file'}
-        accessibilityState={{ disabled: false, busy: false }}
+        accessibilityLabel={face.label}
+        accessibilityState={{ disabled: face.disabled, busy: face.busy }}
+        disabled={face.disabled}
         onPress={() => {
-          if (failed) {
+          if (face.action === 'retry') {
             retryFailedPastes(sessionId);
             return;
           }
-          router.push({ pathname: '/attach-source', params: { draftKey: sessionDraftKey(sessionId), projectId, delivery: 'paste' } });
+          if (face.action === 'open-sheet' && projectId !== null) {
+            router.push({ pathname: '/attach-source', params: { draftKey: sessionDraftKey(sessionId), projectId, delivery: 'paste' } });
+          }
         }}
-        style={keyStyle({})}
+        style={keyStyle({ dimmed: face.dimmed })}
       >
-        <Icon name="attach" size={KEY_ICON_SIZE} />
+        {face.spinner ? (
+          <StatusSpinner size={KEY_ICON_SIZE} color={theme.colors.textSecondary} testID="attach-key-spinner" />
+        ) : (
+          <Icon name="attach" size={KEY_ICON_SIZE} />
+        )}
       </Pressable>
     );
   };

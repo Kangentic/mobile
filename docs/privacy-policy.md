@@ -16,9 +16,11 @@ Kangentic app. This policy explains what the app accesses and why.
   photo library. Each one is sent only to your paired desktop, end-to-end encrypted over the same
   channel as everything else, so the relay cannot read it, and it is not sent to Kangentic or any
   third party. A photo from Photos or Camera is re-encoded before it is sent, which removes its
-  location and other embedded (EXIF) data; a file from Files is sent as it is (except a HEIC
-  picture, which is converted the same way). While a file is being sent the app keeps a working
-  copy in its own cache, which your device clears.
+  location and other embedded (EXIF) data, except a GIF or WebP small enough to send as it is,
+  which goes unchanged so an animation survives and keeps any data it carries; a file from Files
+  is sent as it is (except a HEIC picture, which is converted the same way). While a file is being
+  sent the app keeps a working copy in its own cache, and deletes it once the file is sent or you
+  remove it; a copy left behind when the app closes is cleared by your device.
 - **Microphone.** Used only when you tap dictation in the message composer, to turn speech into
   text via your device's built-in speech recognition. Audio is not stored or transmitted by
   Kangentic. Your device's speech engine may itself send audio to its own provider (for example

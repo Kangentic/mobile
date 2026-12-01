@@ -57,14 +57,15 @@ jest.mock('@/connection/actions', () => ({
 }));
 
 // The attachment actions (task #172) reach the native pickers and the channel;
-// the sheet's part is which of them it calls, and with what.
+// the sheet's part is which of them it calls, and with what. Every argument is
+// forwarded, so an assertion sees the ids a call carries, not just the draft.
 const mockClearSentAttachments = jest.fn();
 const mockDiscardDraftAttachments = jest.fn();
 const mockRefreshExpiredAttachments = jest.fn().mockResolvedValue(undefined);
 jest.mock('@/connection/attachmentActions', () => ({
-  clearSentAttachments: (draftKey: string) => mockClearSentAttachments(draftKey),
-  discardDraftAttachments: (draftKey: string) => mockDiscardDraftAttachments(draftKey),
-  refreshExpiredAttachments: (draftKey: string) => mockRefreshExpiredAttachments(draftKey),
+  clearSentAttachments: (...args: unknown[]) => mockClearSentAttachments(...args),
+  discardDraftAttachments: (...args: unknown[]) => mockDiscardDraftAttachments(...args),
+  refreshExpiredAttachments: (...args: unknown[]) => mockRefreshExpiredAttachments(...args),
   isExpiredUploadRefusal: (error: unknown) => (error as { code?: string } | null)?.code === 'unknown-upload',
   removeAttachment: jest.fn(),
   retryAttachment: jest.fn(),
@@ -341,14 +342,16 @@ describe('CreateTaskScreen attachments', () => {
       column: 'To Do',
       uploadIds: ['upload-1'],
     });
-    expect(mockClearSentAttachments).toHaveBeenCalledWith(DRAFT_KEY);
+    // Only the ids the create carried: a file picked while it was in flight
+    // did not ride it.
+    expect(mockClearSentAttachments).toHaveBeenCalledWith(DRAFT_KEY, ['upload-1']);
     expect(mockBack).toHaveBeenCalled();
   });
 
-  it('discards what was picked when the sheet closes without Create, and never after one', async () => {
+  it('discards what was picked when the sheet closes without Create, and after one only what it did not carry', async () => {
     const { unmount } = await renderCreateTaskScreen();
     await unmount();
-    expect(mockDiscardDraftAttachments).toHaveBeenCalledWith(DRAFT_KEY);
+    expect(mockDiscardDraftAttachments).toHaveBeenCalledWith(DRAFT_KEY, []);
 
     jest.clearAllMocks();
     offerAttachments();
@@ -360,7 +363,67 @@ describe('CreateTaskScreen attachments', () => {
       await fireEvent.press(screen.getByTestId('create-task-confirm'));
     });
     await created.unmount();
-    expect(mockDiscardDraftAttachments).not.toHaveBeenCalled();
+    // The sent file left the draft first, with no discard; the close then
+    // discards only what is left, and spares nothing (no request is in flight).
+    expect(mockClearSentAttachments).toHaveBeenCalledWith(DRAFT_KEY, ['upload-1']);
+    expect(mockDiscardDraftAttachments).toHaveBeenCalledWith(DRAFT_KEY, []);
+    expect(mockClearSentAttachments.mock.invocationCallOrder[0]).toBeLessThan(mockDiscardDraftAttachments.mock.invocationCallOrder[0]);
+  });
+
+  describe('the sheet closing while Create is in flight', () => {
+    async function pressCreateAndLeaveItPending(): Promise<{
+      created: Awaited<ReturnType<typeof render>>;
+      settle: { resolve: () => void; reject: (error: Error) => void };
+    }> {
+      offerAttachments();
+      const localId = pickFile();
+      useAttachmentStore.getState().update(localId, { status: 'ready', uploadId: 'upload-1', finished: true });
+      const settle: { resolve: () => void; reject: (error: Error) => void } = {
+        resolve: () => undefined,
+        reject: () => undefined,
+      };
+      mockCreateTask.mockReturnValueOnce(
+        new Promise<void>((resolve, reject) => {
+          settle.resolve = () => resolve();
+          settle.reject = (error: Error) => reject(error);
+        }),
+      );
+      const created = await renderCreateTaskScreen();
+      await fireEvent.changeText(screen.getByTestId('create-task-title'), 'With a file');
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('create-task-confirm'));
+      });
+      expect(mockCreateTask).toHaveBeenCalledTimes(1);
+      return { created, settle };
+    }
+
+    it('spares the in-flight file from the close discard, then clears it on success without going back', async () => {
+      const { created, settle } = await pressCreateAndLeaveItPending();
+      await created.unmount();
+      expect(mockDiscardDraftAttachments).toHaveBeenCalledWith(DRAFT_KEY, ['upload-1']);
+
+      await act(async () => {
+        settle.resolve();
+      });
+      expect(mockClearSentAttachments).toHaveBeenCalledWith(DRAFT_KEY, ['upload-1']);
+      // The sheet is gone: going back would pop the screen beneath it.
+      expect(mockBack).not.toHaveBeenCalled();
+    });
+
+    it('discards the spared file once the create fails after the sheet closed', async () => {
+      const { created, settle } = await pressCreateAndLeaveItPending();
+      await created.unmount();
+      mockDiscardDraftAttachments.mockClear();
+
+      await act(async () => {
+        settle.reject(new Error('relay down'));
+      });
+      expect(mockDiscardDraftAttachments).toHaveBeenCalledTimes(1);
+      // One argument: no keep list, so the file the failed request carried goes too.
+      expect(mockDiscardDraftAttachments.mock.calls[0]).toEqual([DRAFT_KEY]);
+      expect(mockClearSentAttachments).not.toHaveBeenCalled();
+      expect(mockBack).not.toHaveBeenCalled();
+    });
   });
 
   it('sends the gone files again when the desktop no longer holds one, and reports nothing', async () => {

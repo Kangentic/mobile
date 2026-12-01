@@ -1,22 +1,16 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Button, SheetScrollerSlot, Stack, Text, TextField, useTheme } from '@/components';
 import { ColumnChip } from '@/components/board/ColumnChip';
 import { AttachmentChipRow } from '@/components/composer/AttachmentChipRow';
-import { TaskSheetAttachButton } from '@/components/composer/TaskSheetAttachButton';
+import { TaskSheetConfirmRow } from '@/components/composer/TaskSheetAttachButton';
+import { useTaskSheetAttachments } from '@/components/composer/useTaskSheetAttachments';
 import { CapabilityError } from '@/channel';
 import { createTaskDraftKey } from '@/attachments/attachmentTargets';
 import { createTask } from '@/connection/actions';
-import {
-  clearSentAttachments,
-  discardDraftAttachments,
-  isExpiredUploadRefusal,
-  refreshExpiredAttachments,
-} from '@/connection/attachmentActions';
 import { reportHandledError } from '@/observability/crashReporting';
-import { selectDraftBlocksSubmit, selectDraftItems, selectReadyUploadIds, useAttachmentStore } from '@/state/attachmentStore';
 import { selectAttachmentsOffered, selectColumnsOrdered, useBoardStore } from '@/state/boardStore';
 import { triggerHaptic } from '@/lib/haptics';
 import {
@@ -69,8 +63,14 @@ export function CreateTaskScreen(): React.JSX.Element {
   // first, then stored on the task by create_task's uploadIds.
   const draftKey = projectId ? createTaskDraftKey(projectId) : null;
   const attachmentsOffered = useBoardStore((state) => selectAttachmentsOffered(state, projectId ?? null));
-  const hasAttachments = useAttachmentStore((state) => selectDraftItems(state, draftKey).length > 0);
-  const attachmentsBlockCreate = useAttachmentStore((state) => selectDraftBlocksSubmit(state, draftKey));
+  const {
+    hasAttachments,
+    blocksSubmit: attachmentsBlockCreate,
+    beginSubmit,
+    submitSucceeded,
+    submitFailed,
+    isMounted,
+  } = useTaskSheetAttachments(draftKey);
 
   const { height: windowHeight } = useWindowDimensions();
   /**
@@ -124,22 +124,10 @@ export function CreateTaskScreen(): React.JSX.Element {
     [columns],
   );
 
-  // Set once a create carried the draft's files, so leaving the sheet does not
-  // discard uploads the desktop is storing on the new task.
-  const draftSentRef = useRef(false);
-  useEffect(
-    () => () => {
-      // Closed without Create: nothing picked here stays on the desktop
-      // against the device's upload cap.
-      if (draftKey !== null && !draftSentRef.current) discardDraftAttachments(draftKey);
-    },
-    [draftKey],
-  );
-
   const confirm = useCallback(() => {
     const trimmedTitle = title.trim();
     if (trimmedTitle.length === 0 || !projectId || draftKey === null) return;
-    const uploadIds = selectReadyUploadIds(useAttachmentStore.getState(), draftKey);
+    const uploadIds = beginSubmit();
     setCreateInFlight(true);
     setErrorMessage(null);
     void createTask({
@@ -150,24 +138,18 @@ export function CreateTaskScreen(): React.JSX.Element {
       ...(uploadIds.length > 0 ? { uploadIds } : {}),
     })
       .then(() => {
-        draftSentRef.current = true;
-        clearSentAttachments(draftKey);
+        submitSucceeded(uploadIds);
         triggerHaptic('taskCreated');
-        router.back();
+        if (isMounted()) router.back();
       })
       .catch((error: unknown) => {
-        if (isExpiredUploadRefusal(error)) {
-          // The desktop no longer holds a picked file (it restarted, or the
-          // file sat unused past its day): send those again and let the person
-          // tap Create once they are back.
-          void refreshExpiredAttachments(draftKey);
-        } else {
-          reportHandledError('create-task', error);
-        }
+        // An expired upload is an expected condition (its files are already
+        // going up again), so only every other failure is reported.
+        if (!submitFailed(error)) reportHandledError('create-task', error);
         setErrorMessage(error instanceof CapabilityError ? error.message : 'Create failed - check the connection');
       })
       .finally(() => setCreateInFlight(false));
-  }, [projectId, draftKey, title, description, columnName, router]);
+  }, [projectId, draftKey, title, description, columnName, router, beginSubmit, submitSucceeded, submitFailed, isMounted]);
 
   return (
     <View
@@ -242,24 +224,16 @@ export function CreateTaskScreen(): React.JSX.Element {
           </Text>
         ) : null}
 
-        {/* The paperclip shares the confirm button's row (planning pick on
-            #169), so picking nothing costs the sheet no height. */}
-        <View style={[styles.confirmRow, { gap: theme.spacing.sm }]}>
-          <TaskSheetAttachButton
-            draftKey={draftKey}
-            projectId={projectId ?? null}
-            available={attachmentsOffered}
-            testID="create-task-attach"
+        <TaskSheetConfirmRow
+          attach={{ draftKey, projectId: projectId ?? null, available: attachmentsOffered, testID: 'create-task-attach' }}
+        >
+          <Button
+            label={createInFlight ? 'Creating...' : 'Create task'}
+            onPress={confirm}
+            disabled={title.trim().length === 0 || createInFlight || attachmentsBlockCreate}
+            testID="create-task-confirm"
           />
-          <View style={styles.confirmButton}>
-            <Button
-              label={createInFlight ? 'Creating...' : 'Create task'}
-              onPress={confirm}
-              disabled={title.trim().length === 0 || createInFlight || attachmentsBlockCreate}
-              testID="create-task-confirm"
-            />
-          </View>
-        </View>
+        </TaskSheetConfirmRow>
       </Stack>
     </View>
   );
@@ -268,13 +242,6 @@ export function CreateTaskScreen(): React.JSX.Element {
 const styles = StyleSheet.create({
   columnChips: {
     flexDirection: 'row',
-  },
-  confirmRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  confirmButton: {
-    flex: 1,
   },
   container: {
     // Deliberately NOT flex: 1 - see the sheetAllowedDetents note above.

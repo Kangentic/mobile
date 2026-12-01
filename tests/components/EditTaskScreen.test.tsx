@@ -35,13 +35,15 @@ jest.mock('@/connection/actions', () => ({
   updateTaskFields: (input: unknown) => mockUpdateTaskFields(input),
 }));
 
+// Every argument is forwarded, so an assertion sees the ids a call carries.
 const mockClearSentAttachments = jest.fn();
 const mockDiscardDraftAttachments = jest.fn();
+const mockRefreshExpiredAttachments = jest.fn().mockResolvedValue(undefined);
 jest.mock('@/connection/attachmentActions', () => ({
-  clearSentAttachments: (draftKey: string) => mockClearSentAttachments(draftKey),
-  discardDraftAttachments: (draftKey: string) => mockDiscardDraftAttachments(draftKey),
-  refreshExpiredAttachments: jest.fn().mockResolvedValue(undefined),
-  isExpiredUploadRefusal: () => false,
+  clearSentAttachments: (...args: unknown[]) => mockClearSentAttachments(...args),
+  discardDraftAttachments: (...args: unknown[]) => mockDiscardDraftAttachments(...args),
+  refreshExpiredAttachments: (...args: unknown[]) => mockRefreshExpiredAttachments(...args),
+  isExpiredUploadRefusal: (error: unknown) => (error as { code?: string } | null)?.code === 'unknown-upload',
   removeAttachment: jest.fn(),
   retryAttachment: jest.fn(),
 }));
@@ -238,15 +240,101 @@ describe('EditTaskScreen', () => {
       });
 
       expect(mockUpdateTaskFields).toHaveBeenCalledWith({ projectId: 'project-1', taskId: 'task-1', uploadIds: ['upload-1'] });
-      expect(mockClearSentAttachments).toHaveBeenCalledWith(DRAFT_KEY);
+      expect(mockClearSentAttachments).toHaveBeenCalledWith(DRAFT_KEY, ['upload-1']);
       expect(mockBack).toHaveBeenCalled();
+    });
+
+    function pickHeld(status: 'ready' | 'sending' | 'failed'): string {
+      const [localId] = useAttachmentStore.getState().addPicked(DRAFT_KEY, 'project-1', 'hold', [
+        { uri: 'file:///cache/a.jpg', name: 'a.jpg', mediaType: 'image/jpeg', sizeBytes: 100, origin: 'photo', thumbUri: null },
+      ]);
+      if (status === 'ready') useAttachmentStore.getState().update(localId, { status: 'ready', uploadId: 'upload-1', finished: true });
+      if (status === 'failed') useAttachmentStore.getState().update(localId, { status: 'failed', failure: 'Not sent: over 10 MB' });
+      return localId;
+    }
+
+    it('sends the gone files again, shows the refusal and stays open when the desktop forgot an upload', async () => {
+      setTask({});
+      pickHeld('ready');
+      mockUpdateTaskFields.mockRejectedValueOnce(Object.assign(new Error('The upload is gone'), { code: 'unknown-upload' }));
+      await renderEditTaskScreen();
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('edit-task-save'));
+      });
+
+      expect(mockRefreshExpiredAttachments).toHaveBeenCalledWith(DRAFT_KEY);
+      expect(screen.getByText('The upload is gone')).toBeTruthy();
+      expect(mockBack).not.toHaveBeenCalled();
+    });
+
+    it.each<['sending' | 'failed']>([['sending'], ['failed']])('keeps Save disabled while a chip is %s, even with a changed title', async (status) => {
+      setTask({});
+      pickHeld(status);
+      await renderEditTaskScreen();
+      await fireEvent.changeText(screen.getByTestId('edit-task-title'), 'Renamed title');
+
+      expect(screen.getByTestId('edit-task-save').props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+      await fireEvent.press(screen.getByTestId('edit-task-save'));
+      expect(mockUpdateTaskFields).not.toHaveBeenCalled();
+    });
+
+    describe('the sheet closing while Save is in flight', () => {
+      async function pressSaveAndLeaveItPending(): Promise<{
+        saved: Awaited<ReturnType<typeof render>>;
+        settle: { resolve: () => void; reject: (error: Error) => void };
+      }> {
+        setTask({});
+        pickHeld('ready');
+        const settle: { resolve: () => void; reject: (error: Error) => void } = {
+          resolve: () => undefined,
+          reject: () => undefined,
+        };
+        mockUpdateTaskFields.mockReturnValueOnce(
+          new Promise<void>((resolve, reject) => {
+            settle.resolve = () => resolve();
+            settle.reject = (error: Error) => reject(error);
+          }),
+        );
+        const saved = await renderEditTaskScreen();
+        await act(async () => {
+          await fireEvent.press(screen.getByTestId('edit-task-save'));
+        });
+        expect(mockUpdateTaskFields).toHaveBeenCalledTimes(1);
+        return { saved, settle };
+      }
+
+      it('spares the in-flight file from the close discard, then clears it on success without going back', async () => {
+        const { saved, settle } = await pressSaveAndLeaveItPending();
+        await saved.unmount();
+        expect(mockDiscardDraftAttachments).toHaveBeenCalledWith(DRAFT_KEY, ['upload-1']);
+
+        await act(async () => {
+          settle.resolve();
+        });
+        expect(mockClearSentAttachments).toHaveBeenCalledWith(DRAFT_KEY, ['upload-1']);
+        expect(mockBack).not.toHaveBeenCalled();
+      });
+
+      it('discards the spared file once the save fails after the sheet closed', async () => {
+        const { saved, settle } = await pressSaveAndLeaveItPending();
+        await saved.unmount();
+        mockDiscardDraftAttachments.mockClear();
+
+        await act(async () => {
+          settle.reject(new Error('relay down'));
+        });
+        expect(mockDiscardDraftAttachments).toHaveBeenCalledTimes(1);
+        expect(mockDiscardDraftAttachments.mock.calls[0]).toEqual([DRAFT_KEY]);
+        expect(mockClearSentAttachments).not.toHaveBeenCalled();
+        expect(mockBack).not.toHaveBeenCalled();
+      });
     });
 
     it('discards what was picked when the sheet closes without Save', async () => {
       setTask({});
       const { unmount } = await renderEditTaskScreen();
       await unmount();
-      expect(mockDiscardDraftAttachments).toHaveBeenCalledWith(DRAFT_KEY);
+      expect(mockDiscardDraftAttachments).toHaveBeenCalledWith(DRAFT_KEY, []);
     });
   });
 });

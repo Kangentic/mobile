@@ -1,6 +1,8 @@
 import React from 'react';
+import { StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { IconButton } from '../IconButton';
+import { useTheme } from '../theme/ThemeProvider';
 
 export interface TaskSheetAttachButtonProps {
   /** The task sheet's draft (`create:<projectId>` or `edit:<taskId>`), or null before the sheet knows its project. */
@@ -39,3 +41,35 @@ export function TaskSheetAttachButton({ draftKey, projectId, available, testID }
     />
   );
 }
+
+export interface TaskSheetConfirmRowProps {
+  /** The paperclip's props; it sits left of the confirm button. */
+  attach: TaskSheetAttachButtonProps;
+  /** The confirm button (Create task, Save changes), which takes the rest of the row. */
+  children: React.ReactNode;
+}
+
+/**
+ * New task's and Edit task's confirm row (planning pick on #169): the
+ * paperclip beside the confirm button, so picking nothing costs the sheet no
+ * height. One component, so the two sheets keep one layout.
+ */
+export function TaskSheetConfirmRow({ attach, children }: TaskSheetConfirmRowProps): React.JSX.Element {
+  const theme = useTheme();
+  return (
+    <View style={[styles.confirmRow, { gap: theme.spacing.sm }]}>
+      <TaskSheetAttachButton {...attach} />
+      <View style={styles.confirmButton}>{children}</View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  confirmRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  confirmButton: {
+    flex: 1,
+  },
+});

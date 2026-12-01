@@ -31,6 +31,7 @@ import { isTerminalRetained } from '@/state/terminalFeed';
 import { bindFeedToStores, createSnapshotSinks } from './storeFeed';
 import { runBootstrap } from './bootstrap';
 import { refreshAllHeldEarlierConversations, refreshHeldEarlierConversations } from './commandTerminalEarlier';
+import { NotConnectedError } from './connectionErrors';
 
 // The notifee-backed notification modules (foreground service, local
 // notifier, push registration, channels) load lazily: notifee throws at import
@@ -105,12 +106,9 @@ let activeConnection: ActiveConnection | null = null;
 let teardownActiveConnection: ((intent: ConnectionTeardownIntent) => void) | null = null;
 let connectGeneration = 0;
 
-export class NotConnectedError extends Error {
-  constructor() {
-    super('Not connected to the desktop');
-    this.name = 'NotConnectedError';
-  }
-}
+// Declared in the import-free connectionErrors.ts so the vitest-tier uploader
+// can test it with instanceof; re-exported here for every existing importer.
+export { NotConnectedError };
 
 export function getActiveConnection(): ActiveConnection | null {
   return activeConnection;

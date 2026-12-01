@@ -15,6 +15,20 @@ const EDIT_PREFIX = 'edit:';
 /** How a picked file is used once the desktop holds it. */
 export type AttachmentDelivery = 'paste' | 'hold';
 
+/**
+ * What a session footer's paperclip (Chat's composer, the Terminal lens's
+ * quick key) is handed: whether it can send a file, and to which project's
+ * desktop folder. `available` is false on a desktop that takes no files from
+ * this phone; the paperclip then stays, dimmed and inert, rather than going.
+ */
+export interface SessionAttach {
+  projectId: string | null;
+  available: boolean;
+}
+
+/** A footer with no project, or a caller that passes nothing: the paperclip dimmed. */
+export const NO_SESSION_ATTACH: SessionAttach = { projectId: null, available: false };
+
 export function createTaskDraftKey(projectId: string): string {
   return `${CREATE_PREFIX}${projectId}`;
 }
