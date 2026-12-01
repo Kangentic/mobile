@@ -15,6 +15,7 @@ import {
   baseAttachmentName,
   failureCopyForCode,
   formatAttachmentSize,
+  photoAttachmentName,
   reencodedName,
   resolveMediaType,
   shouldReencode,
@@ -85,6 +86,25 @@ describe('names and types', () => {
     expect(baseAttachmentName(null, 'image/jpeg', now)).toBe('photo-20261201-093012.jpg');
     expect(baseAttachmentName('  ', 'application/pdf', now)).toBe('file-20261201-093012.pdf');
     expect(baseAttachmentName(null, 'application/x-unknown', now)).toBe('file-20261201-093012');
+  });
+
+  // Seen on the emulator (2026-12-01): Android's photo picker hands over its
+  // media id as the name (`18.jpg`) and the camera a UUID
+  // (`d032449a-2a0b-4ddd-b3ec-36a8f27eac99.jpg`). Neither is a name a person
+  // gave, so a photo goes under the built name instead.
+  it('treats a Photos or Camera name that is only an id as no name', () => {
+    expect(photoAttachmentName('18.jpg', 'image/jpeg', now)).toBe('photo-20261201-093012.jpg');
+    expect(photoAttachmentName('1000000033.png', 'image/png', now)).toBe('photo-20261201-093012.png');
+    expect(photoAttachmentName('d032449a-2a0b-4ddd-b3ec-36a8f27eac99.jpg', 'image/jpeg', now)).toBe('photo-20261201-093012.jpg');
+    expect(photoAttachmentName('D032449A-2A0B-4DDD-B3EC-36A8F27EAC99.JPG', 'image/jpeg', now)).toBe('photo-20261201-093012.jpg');
+    expect(photoAttachmentName(null, 'image/jpeg', now)).toBe('photo-20261201-093012.jpg');
+  });
+
+  it('keeps a Photos name a person could have given, digits and all', () => {
+    expect(photoAttachmentName('IMG_0001.HEIC', 'image/heic', now)).toBe('IMG_0001.HEIC');
+    expect(photoAttachmentName('gps-photo.jpg', 'image/jpeg', now)).toBe('gps-photo.jpg');
+    expect(photoAttachmentName('2026 trip.jpg', 'image/jpeg', now)).toBe('2026 trip.jpg');
+    expect(photoAttachmentName('20261201_093012.jpg', 'image/jpeg', now)).toBe('20261201_093012.jpg');
   });
 
   it('names a re-encoded picture .jpg, so the desktop types it as JPEG', () => {

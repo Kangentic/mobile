@@ -160,6 +160,21 @@ export function baseAttachmentName(pickedName: string | null, mediaType: string,
   return extension === undefined ? `${prefix}-${timestampForName(now)}` : `${prefix}-${timestampForName(now)}.${extension}`;
 }
 
+/** A media-store id (`18`) or a UUID: a stem the OS made up, not a name. */
+const OS_MADE_STEM = /^(?:\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
+/**
+ * The name a picture from Photos or Camera goes under, before any re-encode.
+ * Seen on Android (2026-12-01): the system photo picker names a pick by its
+ * media id (`18.jpg`) and the camera by a UUID, so a name whose stem is only
+ * one of those counts as no name and the photo gets the built one.
+ */
+export function photoAttachmentName(pickedName: string | null, mediaType: string, now: Date): string {
+  const trimmed = pickedName === null ? '' : pickedName.trim();
+  const madeUp = trimmed !== '' && OS_MADE_STEM.test(stemOf(trimmed));
+  return baseAttachmentName(madeUp ? null : trimmed, mediaType, now);
+}
+
 /**
  * A re-encoded picture is JPEG whatever it was, so its name ends `.jpg`
  * (`IMG_0001.HEIC` goes as `IMG_0001.jpg`): the desktop types a stored file by
