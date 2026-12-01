@@ -200,6 +200,7 @@ export function reportCaughtError(error: Error, boundary: CaughtErrorBoundary): 
  * component test, on failure and not on success.
  */
 export type HandledErrorSite =
+  | 'attachment-upload'
   | 'board-archived-read'
   | 'command-terminal-earlier'
   | 'command-terminal-launch'
@@ -262,6 +263,13 @@ const CAPABILITY_ERROR_CODES = {
   'command-terminal-start-failed': true,
   'conversation-gone': true,
   'conversation-open': true,
+  'attachment-too-large': true,
+  'upload-out-of-order': true,
+  'unknown-upload': true,
+  'upload-incomplete': true,
+  'upload-limit': true,
+  'upload-needs-live-session': true,
+  'upload-not-on-host': true,
 } as const satisfies Record<CapabilityErrorCode, true>;
 
 function isCapabilityErrorCode(candidate: unknown): candidate is CapabilityErrorCode {
