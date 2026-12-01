@@ -272,6 +272,104 @@ describe('backgroundPushTask', () => {
   });
 
   /**
+   * Android shows an alert's age only when asked (notifee's showTimestamp
+   * defaults off), and a push delivered hours late must still say when it
+   * happened: the decrypted alert shows the desktop's own send time.
+   *
+   * Mutation that reddens this: drop `timestamp`/`showTimestamp` from the
+   * decrypted display, or pass the posting time instead of `sentAt`.
+   */
+  it('shows a decrypted alert with its desktop send time as the age Android displays', async () => {
+    const sentAt = Date.now() - 3 * 60 * 60 * 1000;
+    decryptPushBlobMock.mockResolvedValueOnce({
+      title: 'Agent went idle',
+      body: 'Ship the release',
+      category: 'turn-complete',
+      data: { category: 'turn-complete', taskId: 'task-1', projectId: 'project-1', sessionId: 'sess-1' },
+      sentAt,
+      clears: [],
+    });
+    const { registerBackgroundPushTask } = await loadModule();
+    registerBackgroundPushTask();
+
+    const executor = taskManagerState.defineTask.mock.calls[0][1] as TaskExecutor;
+    await executor({
+      data: { notification: null, data: { blob: 'a-real-envelope' } },
+      error: null,
+      executionInfo: { taskName: 'kangentic-background-push' },
+    });
+
+    const notification = taskManagerState.displayNotification.mock.calls[0][0] as {
+      data?: Record<string, string>;
+      android?: { timestamp?: number; showTimestamp?: boolean };
+    };
+    expect(notification.android?.showTimestamp).toBe(true);
+    expect(notification.android?.timestamp).toBe(sentAt);
+    // A new field beside the posting time, never in place of it: the
+    // reconciler and the tap latch read postedAt.
+    expect(Number(notification.data?.postedAt)).toBeGreaterThan(sentAt);
+  });
+
+  /**
+   * A desktop clock running ahead of the phone's must not make Android show an
+   * alert as arriving "in 1m": the age is clamped to the posting time.
+   *
+   * Mutation that reddens this: use `decrypted.sentAt` unclamped.
+   */
+  it('clamps a decrypted alert whose send time is in the phone\'s future to its posting time', async () => {
+    decryptPushBlobMock.mockResolvedValueOnce({
+      title: 'Agent went idle',
+      body: 'Ship the release',
+      category: 'turn-complete',
+      data: { category: 'turn-complete', taskId: 'task-1', projectId: 'project-1', sessionId: 'sess-1' },
+      sentAt: Date.now() + 60_000,
+      clears: [],
+    });
+    const { registerBackgroundPushTask } = await loadModule();
+    registerBackgroundPushTask();
+
+    const executor = taskManagerState.defineTask.mock.calls[0][1] as TaskExecutor;
+    await executor({
+      data: { notification: null, data: { blob: 'a-real-envelope' } },
+      error: null,
+      executionInfo: { taskName: 'kangentic-background-push' },
+    });
+
+    const notification = taskManagerState.displayNotification.mock.calls[0][0] as {
+      data?: Record<string, string>;
+      android?: { timestamp?: number; showTimestamp?: boolean };
+    };
+    expect(notification.android?.showTimestamp).toBe(true);
+    expect(notification.android?.timestamp).toBe(Number(notification.data?.postedAt));
+  });
+
+  /**
+   * The undecryptable fallback says when it arrived: it has no desktop time to
+   * show, and its posting time is the arrival.
+   *
+   * Mutation that reddens this: drop `timestamp`/`showTimestamp` from
+   * displayPlaceholder.
+   */
+  it('shows the placeholder with its arrival time as the age Android displays', async () => {
+    const { registerBackgroundPushTask } = await loadModule();
+    registerBackgroundPushTask();
+
+    const executor = taskManagerState.defineTask.mock.calls[0][1] as TaskExecutor;
+    await executor({
+      data: { notification: null, data: { blob: 'not-a-real-envelope' } },
+      error: null,
+      executionInfo: { taskName: 'kangentic-background-push' },
+    });
+
+    const notification = taskManagerState.displayNotification.mock.calls[0][0] as {
+      data?: Record<string, string>;
+      android?: { timestamp?: number; showTimestamp?: boolean };
+    };
+    expect(notification.android?.showTimestamp).toBe(true);
+    expect(notification.android?.timestamp).toBe(Number(notification.data?.postedAt));
+  });
+
+  /**
    * The placeholder names nothing, so it keeps a random id and carries no
    * routing. Its posting time is the one thing it does carry: the reconciler
    * dismisses it only once every project was re-read AFTER it.

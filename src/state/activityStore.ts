@@ -152,6 +152,23 @@ export interface SessionActivityEntry {
   /** Epoch ms of the last snapshot/event touching this session. */
   lastEventAt: number;
   /**
+   * The DESKTOP's time (protocol 0.31.0 `ActivityEvent.at`) of the change that
+   * put this entry in its current state: a state change, a new pending prompt,
+   * or the session's end. Null when that change carried no time (an older
+   * desktop) or came from a snapshot, which carries none.
+   *
+   * The local notifier stamps an alert it posts with this as the alert's
+   * `sentAt`, so a sealed clear the desktop sends after the keepalive ends can
+   * cover it (clearEntryCovers: `sentAt <= notifiedAt`, both on the desktop's
+   * clock). Two rules keep that safe, and both err toward keeping an alert:
+   * only the change that raises an alert moves it (a usage or preview push
+   * arriving later must not carry the stamp past the desktop's record, which
+   * would only lose the clear), and a change with no time, or a snapshot,
+   * resets it to null rather than leaving an EARLIER change's time behind,
+   * which would make a newer alert look old enough for a late clear to remove.
+   */
+  desktopTransitionAt: number | null;
+  /**
    * Epoch ms of when this session ENTERED its current triage section. This
    * is the feed's ordering key, deliberately NOT lastEventAt: two agents
    * working at once each bump lastEventAt on every token, so ordering by it
@@ -423,6 +440,7 @@ function emptyEntry(sessionId: string, taskId: string, projectId: string, kind: 
     messagePreview: null,
     inheritedPreview: false,
     lastEventAt: Date.now(),
+    desktopTransitionAt: null,
     enteredSectionAt: Date.now(),
     sectionChangedAt: null,
     unreadCount: 0,
@@ -436,6 +454,15 @@ function emptyEntry(sessionId: string, taskId: string, projectId: string, kind: 
     // Unknown until a snapshot or a status push says so.
     statusPushed: false,
   };
+}
+
+/**
+ * The desktop's time on an activity event (protocol 0.31.0), or null when it
+ * sent none. The feed router's `isBridgeEvent` already refuses a value that is
+ * not a finite number; a non-positive one is read here as no time at all.
+ */
+function desktopTimeOf(event: ActivityEvent): number | null {
+  return event.at !== undefined && event.at > 0 ? event.at : null;
 }
 
 /**
@@ -699,6 +726,10 @@ export const useActivityStore = create<ActivityStoreState>((set) => ({
         // 0.16.0+ desktop sends both on every snapshot, an older one neither.
         statusPushed: existing.statusPushed || snapshot.resuming !== undefined || snapshot.resumable !== undefined,
         lastEventAt: Date.now(),
+        // A snapshot carries no desktop time, and an alert it raises (a
+        // reconnect that reveals a prompt) must not inherit an earlier change's
+        // time: see the field.
+        desktopTransitionAt: null,
         // The successor's own snapshot is where a borrowed preview is handed
         // back: null re-arms the Home row's peek of THIS session's transcript.
         messagePreview: existing.inheritedPreview ? null : existing.messagePreview,
@@ -792,6 +823,7 @@ export const useActivityStore = create<ActivityStoreState>((set) => ({
       switch (payload.type) {
         case 'activity':
           updated.activityObserved = true;
+          if (payload.state !== existing.state) updated.desktopTransitionAt = desktopTimeOf(event);
           updated.state = payload.state;
           updated.reason = payload.reason;
           // The 'suspended' retirement, and deliberately NARROWER than the
@@ -821,6 +853,7 @@ export const useActivityStore = create<ActivityStoreState>((set) => ({
         case 'permission':
           // A prompt is the agent asking something, so the agent is up.
           updated.activityObserved = true;
+          if (payload.pending && payload.promptId !== existing.awaitedPromptId) updated.desktopTransitionAt = desktopTimeOf(event);
           updated.awaitedPromptId = payload.pending ? payload.promptId : null;
           // Options belong to THIS prompt: replaced on a new pending prompt
           // (absent = desktop probed nothing), cleared when it resolves.
@@ -845,6 +878,7 @@ export const useActivityStore = create<ActivityStoreState>((set) => ({
         case 'session-ended':
           updated.feedStatus = 'ended';
           updated.endedIntentionally = payload.intentional;
+          updated.desktopTransitionAt = desktopTimeOf(event);
           break;
         // The session's lifecycle status changed after its snapshot (protocol
         // 0.16.0): queued -> running, -> suspended, -> exited, for this same

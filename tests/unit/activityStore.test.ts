@@ -1312,6 +1312,80 @@ describe('activityStore', () => {
 });
 
 /**
+ * Protocol 0.31.0: the desktop's own time on an activity event (`at`), kept for
+ * the change that put the entry in its current state. The local notifier stamps
+ * the alert that change raises with it, so the desktop's sealed clear can cover
+ * the alert on the desktop's clock (clearEntryCovers: `sentAt <= notifiedAt`).
+ * Every rule here errs toward KEEPING an alert: a stamp that is too late only
+ * loses a clear, a stamp that is too early lets a late clear remove a newer one.
+ */
+describe('activityStore - protocol 0.31.0 desktop time', () => {
+  beforeEach(() => {
+    useActivityStore.getState().reset();
+    useActivityStore.getState().registerSession('sess-1', 'task-1', 'project-1');
+    // The fixture's snapshot says 'thinking'.
+    useActivityStore.getState().applySnapshot('sess-1', 'task-1', 'project-1', streamSnapshotFixture());
+  });
+
+  const stamp = (): number | null => useActivityStore.getState().bySessionId['sess-1'].desktopTransitionAt;
+  const at = (desktopTime: number, payload: ActivityEventPayload): ActivityEvent => ({ ...activityEvent('sess-1', payload), at: desktopTime });
+
+  it('records the desktop time of a state change, a new pending prompt and the end', () => {
+    useActivityStore.getState().applyActivityEvent(at(1_000, { type: 'activity', state: 'idle', reason: { kind: 'idle' } }));
+    expect(stamp()).toBe(1_000);
+
+    useActivityStore.getState().applyActivityEvent(at(2_000, { type: 'permission', promptId: 'prompt-1', pending: true }));
+    expect(stamp()).toBe(2_000);
+
+    useActivityStore.getState().applyActivityEvent(at(3_000, { type: 'session-ended', intentional: false }));
+    expect(stamp()).toBe(3_000);
+  });
+
+  /**
+   * A turn-complete alert fires 45 s after the idle edge, with whatever the
+   * entry holds by then. A preview or usage push in that window carries a
+   * LATER desktop time than the desktop's own record of the notification.
+   *
+   * Mutation seen failing: setting the stamp on every applied event.
+   */
+  it('keeps the stamp of the change that raised an alert, whatever arrives after it', () => {
+    useActivityStore.getState().applyActivityEvent(at(1_000, { type: 'activity', state: 'idle', reason: { kind: 'idle' } }));
+
+    useActivityStore.getState().applyActivityEvent(at(5_000, { type: 'usage', usage: usageFixture() }));
+    useActivityStore.getState().applyActivityEvent(at(6_000, { type: 'message-preview', text: 'Done.' }));
+    useActivityStore.getState().applyActivityEvent(at(7_000, { type: 'activity', state: 'idle', reason: { kind: 'idle' } }));
+    expect(stamp()).toBe(1_000);
+
+    useActivityStore.getState().applyActivityEvent(at(8_000, { type: 'permission', promptId: 'prompt-1', pending: true }));
+    useActivityStore.getState().applyActivityEvent(at(9_000, { type: 'permission', promptId: 'prompt-1', pending: true }));
+    expect(stamp()).toBe(8_000);
+  });
+
+  /**
+   * An earlier change's time left behind would make a NEWER alert look old
+   * enough for a late clear about the earlier one to remove it.
+   *
+   * Mutations seen failing: keeping the old stamp when `at` is absent; leaving
+   * the stamp untouched by applySnapshot.
+   */
+  it('resets to null on a change with no desktop time and on a snapshot, never keeping an earlier time', () => {
+    useActivityStore.getState().applyActivityEvent(at(1_000, { type: 'activity', state: 'idle', reason: { kind: 'idle' } }));
+    useActivityStore.getState().applyActivityEvent(activityEvent('sess-1', { type: 'activity', state: 'thinking', reason: { kind: 'turn-active' } }));
+    expect(stamp()).toBeNull();
+
+    useActivityStore.getState().applyActivityEvent(at(2_000, { type: 'activity', state: 'idle', reason: { kind: 'idle' } }));
+    expect(stamp()).toBe(2_000);
+    useActivityStore.getState().applySnapshot('sess-1', 'task-1', 'project-1', streamSnapshotFixture());
+    expect(stamp()).toBeNull();
+  });
+
+  it('reads a non-positive desktop time as none', () => {
+    useActivityStore.getState().applyActivityEvent(at(0, { type: 'activity', state: 'idle', reason: { kind: 'idle' } }));
+    expect(stamp()).toBeNull();
+  });
+});
+
+/**
  * Protocol 0.16.0: the snapshot's `resuming` / `resumable`, the live `status`
  * payload, and the successor a resume's `session-ended` names.
  */

@@ -87,6 +87,10 @@ async function displayPlaceholder(): Promise<void> {
       ...ANDROID_NOTIFICATION_PRESENTATION,
       channelId: NEEDS_ATTENTION_CHANNEL_ID,
       pressAction: { id: 'default', launchActivity: 'default' },
+      // The age Android shows after the title. The placeholder has no desktop
+      // time to show, so it says when it arrived.
+      timestamp: postedAt,
+      showTimestamp: true,
     },
   });
   noteNotificationDisplayed({ platformId, routing: null, postedAt, promptIdAtPost: null });
@@ -108,6 +112,13 @@ async function displayDecryptedOrPlaceholder(decrypted: DecryptedPushNotificatio
           ...ANDROID_NOTIFICATION_PRESENTATION,
           channelId: channelIdForCategory(decrypted.category),
           pressAction: { id: 'default', launchActivity: 'default' },
+          // The age Android shows after the title: when the desktop sent it, so
+          // a push delivered late still says when it happened. Clamped to now,
+          // so a desktop clock running ahead never shows "in 1m". A field beside
+          // postedAt, never in place of it: the reconciler and the tap latch
+          // read postedAt.
+          timestamp: Math.min(decrypted.sentAt, postedAt),
+          showTimestamp: true,
         },
       });
       noteNotificationDisplayed({ platformId, routing: posting.routing, postedAt, promptIdAtPost: null });
