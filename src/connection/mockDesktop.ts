@@ -5110,6 +5110,9 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
       // Protocol 0.28.0: the resume on open is offered (see start-session's
       // `trigger: 'open'` below), and the desktop's default priority scale.
       resumeOnOpenOffered: true,
+      // Protocol 0.32.0: files from the phone, served by the upload-attachment
+      // case below, so the paperclip is live on the rig and the store shelves.
+      attachmentsOffered: true,
       priorities: MOCK_PRIORITY_SCALE,
       // Protocol 0.29.0: the desktop's card Priority and Labels switches, both
       // at their default in both projects, so the rig and the store shelves

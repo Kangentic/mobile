@@ -11,6 +11,7 @@ import {
   ArrowUp,
   Ban,
   Bot,
+  Camera,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -19,13 +20,16 @@ import {
   CirclePause,
   CirclePlay,
   Columns3Cog,
+  File,
   GitPullRequest,
   History,
+  Image,
   ListFilter,
   Mic,
   Move,
   Paperclip,
   Plus,
+  RotateCw,
   Send,
   Settings,
   ShieldHalf,
@@ -34,6 +38,7 @@ import {
   SquareTerminal,
   Trash,
   User,
+  X,
   type LucideIcon,
 } from 'lucide-react-native';
 import { View, type StyleProp, type ViewStyle } from 'react-native';
@@ -75,7 +80,12 @@ export type IconName =
   | 'arrow-up'
   | 'arrow-down'
   | 'arrow-right'
-  | 'attach';
+  | 'attach'
+  | 'photo'
+  | 'camera'
+  | 'file'
+  | 'close'
+  | 'retry';
 
 const ICON_REGISTRY: Record<IconName, LucideIcon> = {
   'chevron-forward': ChevronRight,
@@ -124,6 +134,13 @@ const ICON_REGISTRY: Record<IconName, LucideIcon> = {
   'arrow-down': ArrowDown,
   'arrow-right': ArrowRight,
   attach: Paperclip,
+  // The paperclip's source sheet rows (task #172, design 3), and a chip's
+  // remove and retry (design 2 and 4), as the design draws them.
+  photo: Image,
+  camera: Camera,
+  file: File,
+  close: X,
+  retry: RotateCw,
 };
 
 export interface IconProps {
