@@ -10,6 +10,7 @@ import type { ActivityEvent } from '@kangentic/protocol';
 // time, so the mocked react-native / notifee are in place before they load.
 import notifee from '@notifee/react-native';
 import { startLocalNotifier } from '@/notifications/localNotifier';
+import { clearEntryCovers, readSentAt, routingFromNotificationData } from '@/notifications/notificationRouting';
 import * as notificationSignals from '@/notifications/notificationSignals';
 import {
   publishNotificationDismissed,
@@ -1015,6 +1016,48 @@ describe('startLocalNotifier', () => {
     expect(displayNotification).toHaveBeenCalledTimes(1);
     expect(displayNotification.mock.calls[0][0].title).toBe('Agent went idle');
     expect(displayNotification.mock.calls[0][0].data?.sentAt).toBe('200000');
+  });
+
+  /**
+   * The round trip the clear rule depends on: what fire() writes is what
+   * readSentAt reads, and the desktop's sealed clear covers the alert exactly
+   * when its notifiedAt is at or after that time.
+   *
+   * Mutation seen failing: writing the stamp under a different key than
+   * SENT_AT_DATA_KEY in fire().
+   */
+  it('writes a stamp the clear rule reads back, so a clear sealed at that time covers the alert', () => {
+    seedSession();
+    stopNotifier = startLocalNotifier();
+    appStateMock.emit('background');
+
+    const desktopTime = 900_000;
+    useActivityStore.getState().applyActivityEvent({ ...permissionEvent('prompt-1'), at: desktopTime });
+
+    expect(displayNotification).toHaveBeenCalledTimes(1);
+    const { data } = displayNotification.mock.calls[0][0];
+    const routing = routingFromNotificationData(data);
+    expect(readSentAt(data)).toBe(desktopTime);
+    if (routing === null) throw new Error('the local alert carried no routing');
+    const entry = { category: 'input-required' as const, projectId: 'project-1', taskId: 'task-1', sessionId: 'sess-1', notifiedAt: desktopTime };
+    expect(clearEntryCovers(entry, routing, readSentAt(data))).toBe(true);
+    expect(clearEntryCovers({ ...entry, notifiedAt: desktopTime - 1 }, routing, readSentAt(data))).toBe(false);
+  });
+
+  /**
+   * Mutation seen failing: dropping `updated.desktopTransitionAt =
+   * desktopTimeOf(event)` from the session-ended case in activityStore.ts.
+   */
+  it('stamps a session-failed alert with the desktop time of the unintentional end', () => {
+    seedSession();
+    stopNotifier = startLocalNotifier();
+    appStateMock.emit('background');
+
+    useActivityStore.getState().applyActivityEvent({ ...sessionEndedEvent(false), at: 777_000 });
+
+    expect(displayNotification).toHaveBeenCalledTimes(1);
+    expect(displayNotification.mock.calls[0][0].data?.category).toBe('session-failed');
+    expect(displayNotification.mock.calls[0][0].data?.sentAt).toBe('777000');
   });
 
   describe('a Command Terminal alert', () => {

@@ -2038,8 +2038,9 @@ if its category and all three ids match AND its own envelope `sentAt` is at or b
 `notifiedAt`. The bound makes delivery order irrelevant: a clear that Doze held back can land after
 a fresh push for the same session and category, and must not remove it. So each decrypted Android
 alert stores its envelope `sentAt` (the desktop's clock) in `data` beside `postedAt` (the phone's),
-and an alert with no `sentAt` (the placeholder, one posted before this) is never removed by a
-clear; the reconciler judges it on the next open. `sessionKind` is not compared.
+and an alert with no `sentAt` (the placeholder, one posted before this, a local alert whose change
+carried no desktop time) is never removed by a clear; the reconciler judges it on the next open.
+`sessionKind` is not compared.
 
 **Local alerts are clearable from protocol 0.31.0.** While the keepalive holds the channel open the
 desktop sends this phone no push, and the local notifier posts the alert itself. Each activity

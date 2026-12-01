@@ -520,7 +520,10 @@ and an unopenable one does nothing rather than show the placeholder
 (`.claude/rules/e2e-notification-privacy.md`). A clear removes an alert only if the category and
 all three ids match AND the alert's own envelope `sentAt` is at or before the clear's `notifiedAt`,
 so a clear that Doze or APNs delivered late cannot remove a newer alert; an alert carrying no
-`sentAt` (a local alert, the placeholder) is never removed by one. Android applies clears in its
+`sentAt` (the placeholder, or a local alert whose change carried no desktop time) is never removed
+by one. From protocol 0.31.0 a local alert raised from an activity event that carries the
+desktop's `at` stores that time as its `sentAt`, so it is cleared on the desktop's clock like a
+decrypted push (`docs/architecture.md`, "Local alerts are clearable"). Android applies clears in its
 receive task, iOS applies a standalone clear in the same task via the background mode (best-effort
 by Apple's terms, and never after a force-quit) and a piggybacked one in the extension, which also
 removes an older delivered alert the incoming push replaces. Whether an extension can remove
