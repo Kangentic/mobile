@@ -659,7 +659,9 @@ targets/nse/                 # iOS Notification Service Extension source (Swift)
 app/                          # expo-router route wrappers (thin - render the src/screens/ implementation)
   task/[taskId]/              # the session view (index.tsx); file-diff.tsx hosts the per-file diff
   create-task.tsx, edit-task.tsx, move-task.tsx, task-actions.tsx, project-picker.tsx,
-  section-filter.tsx          #   native form-sheet routes
+  section-filter.tsx, attach-source.tsx
+                              #   native form-sheet routes (attach-source is the paperclip's
+                              #   Photos / Camera / Files sheet, opened over New and Edit task too)
   command-terminal.tsx, command-terminals.tsx, command-terminal-actions.tsx
                               #   an open Command Terminal, and its two form sheets
   workflow.tsx, workflows.tsx # one workflow's view, and the Board header's Workflows sheet
@@ -673,9 +675,12 @@ src/
   brand/          # Generated brand data (brandmark, Overseer frames, activity marks, the
                   #   priority meter's numbers) - syncBranding.mjs owns it
   pairing/        # QR validation, device identity, the IKpsk0 pairing state machine, trust anchor storage
+  attachments/    # Files from the phone (protocol 0.32.0): the pure rules and piece plan, plus
+                  #   attachmentPicker.ts, the native pickers and the photo re-encode
   channel/        # Relay WebSocket transport, KK session manager (responder), slot derivation,
                   #   capability client, typed verb client, feed router, subscription manager
   connection/     # Lifecycle composer: connect/dispose, bootstrap, store feed glue, actions API,
+                  #   the attachment uploader (attachmentUpload.ts) and its wiring,
                   #   dev-only mockDesktop peer (EXPO_PUBLIC_KANGENTIC_MOCK)
   navigation/     # The pending-navigation slot + PendingNavigationRunner: the only code that
                   #   performs a navigation published from outside React; and screenTracking,

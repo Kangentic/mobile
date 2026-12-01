@@ -1,14 +1,24 @@
 # Kangentic Privacy Policy
 
-Last updated: 2026-11-21
+Last updated: 2026-12-01
 
 Kangentic Mobile is a remote-control companion for agent sessions running in the desktop
 Kangentic app. This policy explains what the app accesses and why.
 
 ## What the app accesses
 
-- **Camera.** Used only to scan the QR code the desktop app displays during pairing. Camera
-  frames are processed on-device to read the code and are never stored or transmitted.
+- **Camera.** Used to scan the QR code the desktop app displays during pairing, and, when you
+  choose Camera after tapping the paperclip, to take a photo you send to your agent. Pairing
+  frames are processed on-device to read the code and are never stored or transmitted. A photo
+  you take is handled as described under Photos and files.
+- **Photos and files.** When you tap the paperclip and choose Photos or Files, your device's own
+  picker opens and the app receives only the photos or files you pick; it never browses your
+  photo library. Each one is sent only to your paired desktop, end-to-end encrypted over the same
+  channel as everything else, so the relay cannot read it, and it is not sent to Kangentic or any
+  third party. A photo from Photos or Camera is re-encoded before it is sent, which removes its
+  location and other embedded (EXIF) data; a file from Files is sent as it is (except a HEIC
+  picture, which is converted the same way). While a file is being sent the app keeps a working
+  copy in its own cache, which your device clears.
 - **Microphone.** Used only when you tap dictation in the message composer, to turn speech into
   text via your device's built-in speech recognition. Audio is not stored or transmitted by
   Kangentic. Your device's speech engine may itself send audio to its own provider (for example
@@ -135,8 +145,10 @@ metadata. We would rather say so than imply otherwise.
 Pairing keys and trust anchors are stored using your device's secure hardware-backed storage
 (Keychain on iOS, Android Keystore on Android). Session content lives only in memory on your
 device while the app is running: it is never written to a Kangentic-operated server, nor to any
-third-party service. The only data that leaves your device and is stored elsewhere is a crash
-report, which is retained by Sentry for 30 days and contains no session content.
+third-party service. A photo or file you choose to send is stored by your own paired desktop, in
+your project's folder, and nowhere else. Apart from that, the only data that leaves your device
+and is stored elsewhere is a crash report, which is retained by Sentry for 30 days and contains no
+session content.
 
 ## Changes to this policy
 
