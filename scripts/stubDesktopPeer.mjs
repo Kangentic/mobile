@@ -25,6 +25,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  base64UrlDecode,
   bytesToHex,
   createKKHandshake,
   createPairingResponderHandshake,
@@ -44,6 +45,8 @@ import {
   randomBytes,
   SessionFrameKind,
   unwrapSessionFrame,
+  UPLOAD_ATTACHMENT_MAX_BYTES,
+  UPLOAD_PIECE_MAX_BYTES,
   wrapSessionFrame,
 } from '@kangentic/protocol';
 
@@ -442,6 +445,9 @@ function stubBoardSnapshot(activeSessionId) {
       stubWorkflowTask(),
     ],
     backlog: [],
+    // Protocol 0.32.0: files from the phone, served by upload-attachment, so a
+    // paired flow sees the paperclip live (the only offered flag the stub sends).
+    attachmentsOffered: true,
   };
 }
 
@@ -702,6 +708,11 @@ function runSession(relayUrl, desktopStatic, phoneStaticPublicKey, scale) {
     let activeSessionId = STUB_SESSION_ID;
     let respawnCounter = 1;
     let codexStreamSubscribed = false;
+    // Files the phone sent (protocol 0.32.0's upload-attachment, task #172):
+    // byte counts by upload id, never the bytes. Per session, as a desktop
+    // restart forgets them.
+    const uploads = new Map();
+    let uploadCounter = 0;
     // The /refuse-stream magic command: while on, every read-stream SUBSCRIBE
     // for the active session is refused with a codeless `ok: false`, the shape
     // the desktop's capability router sends when a handler throws, while the
@@ -962,11 +973,85 @@ function runSession(relayUrl, desktopStatic, phoneStaticPublicKey, scale) {
       }, 1000);
     }
 
+    /**
+     * upload-attachment (protocol 0.32.0, task #172), answered the way the
+     * desktop's upload store answers it: a piece starts at the bytes held, the
+     * last piece again is a no-op, `finish` is idempotent, and the caps and
+     * refusal codes are the protocol's. A paste is accepted for the live
+     * session and writes nothing.
+     */
+    function answerUploadAttachment(payload, ok, failWithCode, uploadRefusal) {
+      switch (payload.action) {
+        case 'begin': {
+          if (payload.projectId !== STUB_PROJECT.id) return failWithCode('unknown-project', `No such project: ${payload.projectId}`);
+          if (payload.sizeBytes > UPLOAD_ATTACHMENT_MAX_BYTES) return failWithCode('attachment-too-large', 'The file is larger than a task attachment may be.');
+          uploadCounter += 1;
+          const uploadId = `stub-upload-${uploadCounter}`;
+          uploads.set(uploadId, { sizeBytes: payload.sizeBytes, receivedBytes: 0, lastPiece: null, finished: payload.sizeBytes === 0 });
+          console.log(`[upload] begin ${uploadId}: ${payload.filename}, ${payload.sizeBytes} bytes`);
+          return ok({ uploadId, pieceBytes: UPLOAD_PIECE_MAX_BYTES });
+        }
+        case 'piece': {
+          const upload = uploads.get(payload.uploadId);
+          if (upload === undefined) return failWithCode('unknown-upload', 'The upload is gone or was never begun.');
+          const length = base64UrlDecode(payload.data).length;
+          if (upload.lastPiece !== null && upload.lastPiece.offset === payload.offset && upload.lastPiece.length === length) {
+            return ok({ receivedBytes: upload.receivedBytes });
+          }
+          if (upload.finished || payload.offset !== upload.receivedBytes) {
+            return failWithCode('upload-out-of-order', `Expected a piece at ${upload.receivedBytes}.`);
+          }
+          if (length > UPLOAD_PIECE_MAX_BYTES || payload.offset + length > upload.sizeBytes) {
+            return failWithCode('attachment-too-large', 'The piece runs past the declared size.');
+          }
+          upload.receivedBytes += length;
+          upload.lastPiece = { offset: payload.offset, length };
+          return ok({ receivedBytes: upload.receivedBytes });
+        }
+        case 'status': {
+          const upload = uploads.get(payload.uploadId);
+          if (upload === undefined) return failWithCode('unknown-upload', 'The upload is gone or was never begun.');
+          return ok({ receivedBytes: upload.receivedBytes, finished: upload.finished });
+        }
+        case 'finish': {
+          const upload = uploads.get(payload.uploadId);
+          if (upload === undefined) return failWithCode('unknown-upload', 'The upload is gone or was never begun.');
+          if (upload.receivedBytes !== upload.sizeBytes) return failWithCode('upload-incomplete', 'The upload has not received every byte yet.');
+          upload.finished = true;
+          return ok({ uploadId: payload.uploadId, sizeBytes: upload.sizeBytes, mediaType: 'application/octet-stream' });
+        }
+        case 'discard':
+          return ok({ discarded: uploads.delete(payload.uploadId) });
+        case 'paste': {
+          if (activeSessionId === null || payload.sessionId !== activeSessionId) return failWithCode('unknown-session', `No such session: ${payload.sessionId}`);
+          const refusal = uploadRefusal(payload.uploadIds);
+          if (refusal !== null) return refusal();
+          console.log(`[upload] pasted ${payload.uploadIds.length} file(s) into ${payload.sessionId}, no Enter`);
+          return ok({ pasted: true });
+        }
+        default:
+          return failWithCode('unsupported-verb', `Unknown upload-attachment action: ${String(payload.action)}`);
+      }
+    }
+
     function answerCapabilityRequest(request) {
       const { requestId, verb, payload } = request;
       console.log(`[verb] ${verb}`, JSON.stringify(payload));
       const ok = (responsePayload) => sendSafe({ type: 'capability-response', requestId, ok: true, ...(responsePayload === undefined ? {} : { payload: responsePayload }) }, 'a capability response');
       const fail = (error) => sendSafe({ type: 'capability-response', requestId, ok: false, error }, 'a capability response');
+      // A refusal with the protocol's stable `code`, which the phone branches
+      // on (never on `error`, the desktop's display text).
+      const failWithCode = (code, error) => sendSafe({ type: 'capability-response', requestId, ok: false, error, code }, 'a capability response');
+      // The uploads a request names, or the refusal the desktop's resolveUploads
+      // gives; null when every one is held and finished.
+      const uploadRefusal = (uploadIds) => {
+        for (const uploadId of uploadIds) {
+          const upload = uploads.get(uploadId);
+          if (upload === undefined) return () => failWithCode('unknown-upload', 'The upload is gone or was never begun.');
+          if (!upload.finished) return () => failWithCode('upload-incomplete', 'The upload has not received every byte yet.');
+        }
+        return null;
+      };
 
       switch (verb) {
         case 'read-board': {
@@ -1099,6 +1184,11 @@ function runSession(relayUrl, desktopStatic, phoneStaticPublicKey, scale) {
           return ok(stubDiffFileList());
         case 'send-user-message':
           console.log(`[message] phone says: ${payload.text}`);
+          if (Array.isArray(payload.uploadIds)) {
+            const refusal = uploadRefusal(payload.uploadIds);
+            if (refusal !== null) return refusal();
+            console.log(`[message] with ${payload.uploadIds.length} file(s) pasted ahead of the text`);
+          }
           if (payload.text.trim() === '/respawn') {
             respawnActiveSession();
             return ok({ delivered: true });
@@ -1174,6 +1264,13 @@ function runSession(relayUrl, desktopStatic, phoneStaticPublicKey, scale) {
         case 'board-tool-write': {
           console.log(`[board-tool] ${payload.tool}`, JSON.stringify(payload.params));
           const params = payload.params ?? {};
+          // Protocol 0.32.0: create_task and update_task store finished uploads
+          // on the task and consume them, as the desktop does.
+          if ((payload.tool === 'create_task' || payload.tool === 'update_task') && Array.isArray(params.uploadIds)) {
+            const refusal = uploadRefusal(params.uploadIds);
+            if (refusal !== null) return refusal();
+            for (const uploadId of params.uploadIds) uploads.delete(uploadId);
+          }
           if (payload.tool === 'create_task') {
             createdTaskCounter += 1;
             const created = stubTask(`stub-created-${createdTaskCounter}`, 100 + createdTaskCounter, String(params.title ?? 'Untitled stub task'), 'lane-todo', 0, null);
@@ -1197,6 +1294,8 @@ function runSession(relayUrl, desktopStatic, phoneStaticPublicKey, scale) {
           }
           return ok({ result: { note: `stub answered ${payload.tool}` } });
         }
+        case 'upload-attachment':
+          return answerUploadAttachment(payload, ok, failWithCode, uploadRefusal);
         default:
           return fail(`Stub has no handler for ${verb}`);
       }
