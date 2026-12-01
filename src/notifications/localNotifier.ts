@@ -192,8 +192,9 @@ export function startLocalNotifier(): () => void {
           ...ANDROID_NOTIFICATION_PRESENTATION,
           channelId: channelIdForCategory(category),
           pressAction: { id: 'default', launchActivity: 'default' },
-          // The age Android shows after the title. A local alert is posted the
-          // moment its event lands, so its posting time is when it happened.
+          // The age Android shows after the title: when this alert was posted.
+          // For a turn-complete that is the end of the idle settle, not the
+          // moment the agent went idle.
           timestamp: now,
           showTimestamp: true,
         },
