@@ -1,10 +1,12 @@
 import React from 'react';
 import { StyleSheet } from 'react-native';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { ThemeProvider } from '@/components';
 import { darkTerminalTheme } from '@/components/theme/tokens';
 import { SessionInputBar } from '@/screens/task/SessionInputBar';
 import type { SessionMode } from '@/screens/task/SessionModeToggle';
+import { useAttachmentStore } from '@/state/attachmentStore';
+import { useBoardStore } from '@/state/boardStore';
 import { useChannelStore } from '@/state/channelStore';
 
 // The footer owns the gesture-nav bottom inset.
@@ -102,6 +104,102 @@ describe('SessionInputBar', () => {
 
     await renderBar('chat');
     expect(screen.queryByTestId('session-footer-notice')).toBeNull();
+  });
+
+  /**
+   * Task #172 (design 4): the Terminal lens shows no chip, so a file that did
+   * not reach the agent is said on the footer's notice line, in danger, and
+   * the paperclip tries again. Chat says it on the chip instead.
+   */
+  describe('attachments', () => {
+    function offerAttachments(offered: boolean): void {
+      useBoardStore.setState({
+        boardsByProjectId: {
+          'project-1': {
+            columns: [],
+            tasksById: {},
+            snapshotAt: 0,
+            showTicketNumbers: true,
+            showTaskPriority: true,
+            showTaskLabels: true,
+            view: 'full',
+            taskCountsByColumnId: {},
+            commandTerminals: [],
+            commandTerminalsOffered: false,
+            earlierConversationsOffered: false,
+            resumeOnOpenOffered: false,
+            attachmentsOffered: offered,
+            priorities: null,
+          },
+        },
+      });
+    }
+
+    function failPaste(): void {
+      const [localId] = useAttachmentStore.getState().addPicked('sess-1', 'project-1', 'paste', [
+        { uri: 'file:///cache/a.jpg', name: 'a.jpg', mediaType: 'image/jpeg', sizeBytes: 100, origin: 'photo', thumbUri: null },
+      ]);
+      useAttachmentStore.getState().update(localId, { status: 'failed', failure: 'Not sent', uploadId: 'upload-1', finished: true });
+    }
+
+    async function renderWithProject(mode: SessionMode, extra: { composerSessionId?: string; notice?: string } = {}): Promise<void> {
+      await render(
+        <ThemeProvider>
+          <SessionInputBar sessionId="sess-1" projectId="project-1" mode={mode} onModeChange={jest.fn()} chatAttention={false} {...extra} />
+        </ThemeProvider>,
+      );
+    }
+
+    beforeEach(() => {
+      useBoardStore.getState().reset();
+      useAttachmentStore.getState().reset();
+    });
+
+    afterEach(async () => {
+      await act(() => {
+        useAttachmentStore.getState().reset();
+      });
+    });
+
+    it('says "File not sent" in danger in the Terminal lens, over a muted notice', async () => {
+      offerAttachments(true);
+      failPaste();
+      await renderWithProject('terminal', { notice: 'Session could not be resumed.' });
+
+      const notice = screen.getByTestId('session-footer-notice');
+      expect(notice).toHaveTextContent('File not sent');
+      expect(StyleSheet.flatten(notice.props.style).color).toBe(darkTerminalTheme.colors.danger);
+    });
+
+    it('keeps the failed paste off the Chat lens, whose notice stays its own', async () => {
+      offerAttachments(true);
+      failPaste();
+      await renderWithProject('chat');
+
+      expect(screen.queryByTestId('session-footer-notice')).toBeNull();
+    });
+
+    it.each<[SessionMode, string]>([
+      ['terminal', 'quick-key-attach'],
+      ['chat', 'composer-attach'],
+    ])('makes the %s paperclip live from the board where the desktop takes files', async (mode, testID) => {
+      offerAttachments(true);
+      await renderWithProject(mode);
+      expect(screen.getByTestId(testID).props.accessibilityState?.disabled).not.toBe(true);
+    });
+
+    it('dims the paperclip where the desktop takes no files', async () => {
+      offerAttachments(false);
+      await renderWithProject('terminal');
+      expect(screen.getByTestId('quick-key-attach').props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+    });
+
+    it("dims Chat's paperclip on a paused task's held composer: files go only to a running session", async () => {
+      offerAttachments(true);
+      await renderWithProject('chat', { composerSessionId: 'paused-sess' });
+
+      expect(screen.getByTestId('composer-attach').props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+    });
   });
 
   /**

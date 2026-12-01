@@ -273,6 +273,7 @@ export function CommandTerminalScreen(): React.JSX.Element {
         </View>
         <SessionInputBar
           sessionId={boundSessionId}
+          projectId={projectId}
           mode={mode}
           onModeChange={setMode}
           chatAttention={false}
