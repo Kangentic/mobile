@@ -1,14 +1,32 @@
 import React, { useRef } from 'react';
 import { Pressable, StyleSheet } from 'react-native';
+import { useRouter } from 'expo-router';
 import { Icon, MonoText, Row, Text, useTheme } from '@/components';
 import type { IconName } from '@/components/Icon';
+import { StatusSpinner } from '@/components/StatusSpinner';
 import { quickKeySequence, quickKeyTakesShift, type QuickKeyInput } from '@/terminal/keySequences';
+import { selectTerminalAttachState, useAttachmentStore } from '@/state/attachmentStore';
 import { selectArrowsShown, selectShiftState, useTerminalUiStore, type ShiftState } from '@/state/terminalUiStore';
 import { writeTerminal } from '@/connection/actions';
+import { retryFailedPastes } from '@/connection/attachmentActions';
+import { sessionDraftKey } from '@/attachments/attachmentTargets';
+
+/**
+ * Whether the paperclip can send a file, and to which project's desktop
+ * folder. `available` is false on a desktop that takes no files from this
+ * phone; the key then stays, dimmed and inert, so the row keeps seven slots.
+ */
+export interface QuickKeyAttach {
+  projectId: string | null;
+  available: boolean;
+}
 
 export interface QuickKeyBarProps {
   sessionId: string;
+  attach?: QuickKeyAttach;
 }
+
+const NO_ATTACH: QuickKeyAttach = { projectId: null, available: false };
 
 /** A key that changes the bar itself and sends nothing. */
 type ControlKeyId = 'attach' | 'shift' | 'arrows';
@@ -109,16 +127,23 @@ const DIMMED_OPACITY = 0.4;
  * than extra width - colour makes it findable without stealing size from its
  * neighbours.
  *
- * The paperclip leads the default layer as a dimmed, inert slot until the
- * desktop can take files from the phone (the attachments task wires it).
+ * The paperclip leads the default layer (task #172, design 1 and 4). It opens
+ * the source sheet, and the desktop pastes each picked file's path into the
+ * agent's input as a desktop drop does, with no Enter. No preview: while a
+ * file travels the key shows a spinner and nothing else in the footer moves.
+ * After a file did not reach the agent the footer's notice line says so and
+ * the paperclip tries again. On a desktop that takes no files it stays,
+ * dimmed and inert, so the row keeps its seven slots.
  *
  * Arrows respect the session's DECCKM state (reported by the xterm pane), so
  * full-screen programs in application cursor mode get SS3 instead of CSI; a
  * shifted arrow takes xterm's modifier form in either mode. Failures are
  * dropped silently (the connection banner is the surface for that state).
  */
-export function QuickKeyBar({ sessionId }: QuickKeyBarProps): React.JSX.Element {
+export function QuickKeyBar({ sessionId, attach = NO_ATTACH }: QuickKeyBarProps): React.JSX.Element {
   const theme = useTheme();
+  const router = useRouter();
+  const attachState = useAttachmentStore((state) => selectTerminalAttachState(state, sessionDraftKey(sessionId)));
   const applicationCursorMode = useTerminalUiStore(
     (state) => state.applicationCursorModeBySessionId[sessionId] ?? false,
   );
@@ -167,22 +192,63 @@ export function QuickKeyBar({ sessionId }: QuickKeyBarProps): React.JSX.Element 
       },
     ];
 
+  const renderAttachKey = (): React.JSX.Element => {
+    const projectId = attach.projectId;
+    if (!attach.available || projectId === null) {
+      return (
+        <Pressable
+          key="attach"
+          testID="quick-key-attach"
+          accessibilityRole="button"
+          accessibilityLabel="Attach a file, needs a desktop update"
+          accessibilityState={{ disabled: true }}
+          disabled
+          style={keyStyle({ dimmed: true })}
+        >
+          <Icon name="attach" size={KEY_ICON_SIZE} />
+        </Pressable>
+      );
+    }
+    if (attachState === 'sending') {
+      return (
+        <Pressable
+          key="attach"
+          testID="quick-key-attach"
+          accessibilityRole="button"
+          accessibilityLabel="Sending a file to the agent"
+          accessibilityState={{ disabled: true, busy: true }}
+          disabled
+          style={keyStyle({})}
+        >
+          <StatusSpinner size={KEY_ICON_SIZE} color={theme.colors.textSecondary} testID="attach-key-spinner" />
+        </Pressable>
+      );
+    }
+    const failed = attachState === 'failed';
+    return (
+      <Pressable
+        key="attach"
+        testID="quick-key-attach"
+        accessibilityRole="button"
+        accessibilityLabel={failed ? 'Send the file again' : 'Attach a file'}
+        onPress={() => {
+          if (failed) {
+            retryFailedPastes(sessionId);
+            return;
+          }
+          router.push({ pathname: '/attach-source', params: { draftKey: sessionDraftKey(sessionId), projectId, delivery: 'paste' } });
+        }}
+        style={keyStyle({})}
+      >
+        <Icon name="attach" size={KEY_ICON_SIZE} />
+      </Pressable>
+    );
+  };
+
   const renderControlKey = (id: ControlKeyId): React.JSX.Element => {
     switch (id) {
       case 'attach':
-        return (
-          <Pressable
-            key="attach"
-            testID="quick-key-attach"
-            accessibilityRole="button"
-            accessibilityLabel="Attach a file, needs a desktop update"
-            accessibilityState={{ disabled: true }}
-            disabled
-            style={keyStyle({ dimmed: true })}
-          >
-            <Icon name="attach" size={KEY_ICON_SIZE} />
-          </Pressable>
-        );
+        return renderAttachKey();
       case 'shift':
         return (
           <Pressable

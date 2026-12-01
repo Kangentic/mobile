@@ -480,16 +480,20 @@ export function TerminalPane({
   // settled pane after a transient one, or a rotation.
   //
   // A layout taken while ANOTHER lens shows is PROVISIONAL. All three panes
-  // share one box, and Chat's footer is the same height as Terminal's, so a
-  // switch from Chat to Terminal fires no layout event at all: a pane that
-  // mounted under Chat (a push tap onto a remembered Chat lens) used to never
-  // learn a height, and its page fell back to its own running maximum, which
-  // a visit to the taller Changes pane pollutes. Measured on a release build
-  // 2026-10-03 as fitHeightPx=n/a on the Terminal lens. So an inactive layout
-  // is taken until a Terminal-lens layout exists; any box that really differs
-  // for Terminal (Changes, a grown composer) fires a layout on the switch,
-  // which then overrides it. A Terminal-lens value stays authoritative against
-  // inactive layouts at the same width; a new width is a rotation, so it wins.
+  // share one box, which the footer below it sizes. When Chat's footer was the
+  // same height as Terminal's, a switch from Chat to Terminal fired no layout
+  // event at all: a pane that mounted under Chat (a push tap onto a remembered
+  // Chat lens) never learned a height, and its page fell back to its own
+  // running maximum, which a visit to the taller Changes pane pollutes.
+  // Measured on a release build 2026-10-03 as fitHeightPx=n/a on the Terminal
+  // lens. Since task #172 (G2) Chat's two-row composer, and any chips above it,
+  // make Chat's footer TALLER, so Chat's box is shorter than Terminal's. So an
+  // inactive layout is taken only until a Terminal-lens layout exists: any box
+  // that differs for Terminal (Changes, Chat's composer) fires a layout on the
+  // switch, which then overrides it, and a Terminal-lens value stays
+  // authoritative against inactive layouts at the same width, so Chat's
+  // shorter box never refits the terminal. A new width is a rotation, so it
+  // wins.
   //
   // The gate reads isActive and fitLayoutIsReference from the CLOSURE, not
   // from refs synced in passive effects: the handler attached to the WebView

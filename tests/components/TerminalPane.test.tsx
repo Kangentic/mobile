@@ -1050,10 +1050,11 @@ describe('TerminalPane (faithful mirror)', () => {
 
     /**
      * A pane that mounts under another lens (a push tap onto a remembered Chat
-     * lens) takes that lens's layout PROVISIONALLY. Chat's footer matches
-     * Terminal's, so the switch to Terminal fires no layout event, and this
-     * used to leave the page on its own running maximum (fitHeightPx=n/a on a
-     * release build).
+     * lens) takes that lens's layout PROVISIONALLY. When Chat's footer matched
+     * Terminal's, the switch to Terminal fired no layout event, and this used
+     * to leave the page on its own running maximum (fitHeightPx=n/a on a
+     * release build). Chat's footer is taller since task #172 (G2), but a page
+     * that comes up under Chat still needs a height before its lens shows.
      *
      * Mutation that reddens this: restore the isActive gate on the layout.
      */
@@ -1120,6 +1121,44 @@ describe('TerminalPane (faithful mirror)', () => {
       expect(decodedPosts().filter((message) => message?.type === 'fit-height')).toEqual([
         { type: 'fit-height', fitHeightPx: 300 },
       ]);
+    });
+
+    /**
+     * Task #172 (G2): Chat's composer is two rows (and grows a chip row above
+     * them), so its footer is TALLER than the Terminal lens's and the shared
+     * box shrinks while Chat shows. A Chat-to-Terminal switch must leave the
+     * terminal fitted to its own lens's box: Chat's shorter layout is not
+     * posted, and the switch back re-inits at the Terminal height and posts
+     * nothing new for the layout that restores it.
+     *
+     * Mutation that reddens this: drop the authoritative-value guard (the
+     * `!isActive && hostFitHeightFromActiveRef.current && widthKey === ...`
+     * return), and Chat's 615 is posted and carried into the re-init.
+     */
+    it("keeps the Terminal lens's fit through a visit to Chat's taller two-row footer", async () => {
+      retainTerminal('sess-1');
+      seedScrollback('sess-1', 'hello');
+      const result = await render(
+        <ThemeProvider>
+          <TerminalPane sessionId="sess-1" isActive />
+        </ThemeProvider>,
+      );
+      await waitFor(() => expect(screen.getByTestId('terminal-webview')).toBeTruthy());
+      await layoutWebView(411, 669);
+      await postFromWebView(JSON.stringify({ type: 'ready' }));
+      webViewMock.__postMessageMock.mockClear();
+
+      // To Chat: the two-row composer takes 54 dp more, and a chip row more again.
+      await rerenderPane(result, false);
+      await layoutWebView(411, 615);
+      await layoutWebView(411, 555);
+      // Back to Terminal: its quick-key footer, its box.
+      await rerenderPane(result, true);
+      await layoutWebView(411, 669);
+
+      expect(decodedPosts().filter((message) => message?.type === 'fit-height')).toEqual([]);
+      const reinit = decodedPosts().find((message) => message?.type === 'init');
+      expect(reinit?.type === 'init' ? reinit.fitHeightPx : 'no init').toBe(669);
     });
 
     /**
