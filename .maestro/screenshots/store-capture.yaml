@@ -430,3 +430,40 @@ env:
 - takeScreenshot:
     path: ${OUTPUT_DIR}/07-command-terminal
     label: A Command Terminal answering a question about the project
+# TEMPORARY (task #172): the first sheet opened over a sheet, proved on iOS
+# before the attachments UI builds on it. Reverted before the pull request.
+# After the last listing frame so a failure here costs no listing shot, and it
+# ends inside the sheets, because a backdrop tap does not dismiss an iOS sheet.
+- tapOn:
+    id: "command-terminal-back"
+- extendedWaitUntil:
+    visible:
+      id: "board-create-task"
+    timeout: 30000
+- tapOn:
+    id: "board-create-task"
+- extendedWaitUntil:
+    visible:
+      id: "create-task-attach"
+    timeout: 15000
+- takeScreenshot:
+    path: ${OUTPUT_DIR}/90-create-task-paperclip
+    label: TEMP New task with its paperclip
+- tapOn:
+    id: "create-task-attach"
+- extendedWaitUntil:
+    visible:
+      id: "attach-source-sheet"
+    timeout: 15000
+- waitForAnimationToEnd:
+    timeout: 5000
+- takeScreenshot:
+    path: ${OUTPUT_DIR}/91-attach-source-over-create
+    label: TEMP source sheet over New task
+- tapOn:
+    id: "attach-source-photos"
+- waitForAnimationToEnd:
+    timeout: 8000
+- takeScreenshot:
+    path: ${OUTPUT_DIR}/92-photo-picker-over-sheets
+    label: TEMP system photo picker over both sheets
