@@ -12,6 +12,7 @@ import {
   NOT_SENT_TOO_LARGE,
   NOT_SENT_UPDATE_DESKTOP,
   attachmentCaption,
+  attachmentOriginFor,
   baseAttachmentName,
   failureCopyForCode,
   formatAttachmentSize,
@@ -35,6 +36,16 @@ describe('the caps', () => {
   it('come from the protocol', () => {
     expect(ATTACHMENT_MAX_BYTES).toBe(UPLOAD_ATTACHMENT_MAX_BYTES);
     expect(ATTACHMENTS_PER_DRAFT_MAX).toBe(UPLOAD_IDS_PER_REQUEST_MAX);
+  });
+});
+
+describe('attachmentOriginFor (the one source-to-origin mapping)', () => {
+  it.each([
+    ['photos', 'photo'],
+    ['camera', 'photo'],
+    ['files', 'file'],
+  ] as const)('maps the %s row to the %s origin, which decides the re-encode', (source, origin) => {
+    expect(attachmentOriginFor(source)).toBe(origin);
   });
 });
 

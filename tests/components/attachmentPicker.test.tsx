@@ -104,6 +104,7 @@ describe('pickPhotos', () => {
     expect(outcome.picked[0].name).toMatch(PHOTO_NAME_PATTERN);
     expect(outcome.picked[1].name).toBe('IMG_0001.HEIC');
     expect(outcome.picked.map((item) => item.origin)).toEqual(['photo', 'photo']);
+    expect(outcome.picked.map((item) => item.source)).toEqual(['photos', 'photos']);
     expect(outcome.picked.map((item) => item.thumbUri)).toEqual(['file:///cache/one.jpg', 'file:///cache/two.heic']);
     expect(outcome.picked[1].sizeBytes).toBe(500);
   });
@@ -143,7 +144,7 @@ describe('takePhoto', () => {
     if (outcome.kind !== 'picked') return;
     expect(outcome.picked).toHaveLength(1);
     expect(outcome.picked[0].name).toMatch(PHOTO_NAME_PATTERN);
-    expect(outcome.picked[0]).toEqual(expect.objectContaining({ origin: 'photo', thumbUri: 'file:///cam/1.jpg' }));
+    expect(outcome.picked[0]).toEqual(expect.objectContaining({ origin: 'photo', source: 'camera', thumbUri: 'file:///cam/1.jpg' }));
   });
 
   it('reports a cancel', async () => {
@@ -176,6 +177,7 @@ describe('pickFiles', () => {
     expect(outcome.kind).toBe('picked');
     if (outcome.kind !== 'picked') return;
     expect(outcome.picked.map((item) => item.origin)).toEqual(['file', 'file', 'file']);
+    expect(outcome.picked.map((item) => item.source)).toEqual(['files', 'files', 'files']);
     expect(outcome.picked.map((item) => item.name)).toEqual(['notes.pdf', 'shot.png', expect.stringMatching(/^file-\d{8}-\d{6}$/)]);
     expect(outcome.picked.map((item) => item.thumbUri)).toEqual([null, 'file:///cache/shot.png', null]);
     expect(outcome.picked[2].sizeBytes).toBeNull();

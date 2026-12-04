@@ -122,6 +122,8 @@ describe('a demo trust anchor, in a production-shaped build', () => {
       timeoutMs: 5000,
     });
     expect(useChannelStore.getState().pairedState).toBe('paired');
+    // Usage analytics sends nothing for the demo, and reads this flag to know.
+    expect(useChannelStore.getState().demoPairing).toBe(true);
     // A real Noise KK handshake completed over the loopback: `established` is
     // set by the session manager's onEstablished, which only fires after both
     // sides split.
@@ -168,6 +170,9 @@ describe('a demo trust anchor, in a production-shaped build', () => {
     });
     expect(relayTransportMocks.constructions).toBe(1);
     expect(useChannelStore.getState().established).toBe(false);
+    // Paired, but a real desktop: usage analytics counts this one.
+    expect(useChannelStore.getState().pairedState).toBe('paired');
+    expect(useChannelStore.getState().demoPairing).toBe(false);
   });
 
   it('shows the pairing CTA when there is no anchor at all', async () => {
