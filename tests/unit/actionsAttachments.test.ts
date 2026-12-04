@@ -134,10 +134,10 @@ describe('updateTaskFields upload ids', () => {
 describe('wipeDesktopContent and picked files', () => {
   it('empties the attachment store, drafts of every delivery', () => {
     useAttachmentStore.getState().addPicked('session-1', 'project-1', 'paste', [
-      { uri: 'file:///cache/a.png', name: 'a.png', mediaType: 'image/png', sizeBytes: 10, origin: 'photo', thumbUri: null },
+      { uri: 'file:///cache/a.png', name: 'a.png', mediaType: 'image/png', sizeBytes: 10, origin: 'photo', source: 'photos', thumbUri: null },
     ]);
     useAttachmentStore.getState().addPicked('create:project-1', 'project-1', 'hold', [
-      { uri: 'file:///cache/b.pdf', name: 'b.pdf', mediaType: 'application/pdf', sizeBytes: 20, origin: 'file', thumbUri: null },
+      { uri: 'file:///cache/b.pdf', name: 'b.pdf', mediaType: 'application/pdf', sizeBytes: 20, origin: 'file', source: 'files', thumbUri: null },
     ]);
     expect(useAttachmentStore.getState().order).toHaveLength(2);
 

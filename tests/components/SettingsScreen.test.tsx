@@ -134,6 +134,12 @@ jest.mock('@/devsupport/connectionTrace', () => ({
   subscribeBridgeLatencyProbe: (listener: () => void) => mockSubscribeBridgeLatencyProbe(listener),
 }));
 
+// The Privacy section's policy link (task #173).
+const mockOpenURL = jest.fn<Promise<true>, [string]>().mockResolvedValue(true);
+jest.mock('expo-linking', () => ({
+  openURL: (url: string) => mockOpenURL(url),
+}));
+
 const mockThrowTestError = jest.fn();
 const mockCrashNatively = jest.fn();
 const mockReportHandledTestError = jest.fn();
@@ -180,8 +186,12 @@ describe('SettingsScreen', () => {
       // POST_NOTIFICATIONS at some point. The never-asked case is a distinct
       // branch of the blocked notice and has its own test below.
       hasRequestedNotificationPermission: true,
+      usageAnalyticsEnabled: true,
+      analyticsId: '3f2b8c4e-9a1d-4e7f-b2c5-6d8e0f1a2b3c',
       hydrated: true,
     });
+    mockOpenURL.mockClear();
+    mockOpenURL.mockResolvedValue(true);
     useChannelStore.setState({ pairedState: 'paired', transportState: 'connected', established: true, relayUrl: 'ws://127.0.0.1:8080' });
     setCrashTestFlag(undefined);
     // Reset HERE, not at the end of each probe test: a failing assertion would
@@ -387,6 +397,64 @@ describe('SettingsScreen', () => {
     await renderSettings();
     await fireEvent.press(screen.getByTestId('settings-haptics-toggle'));
     expect(useSettingsStore.getState().hapticsEnabled).toBe(false);
+  });
+
+  /**
+   * Usage analytics (task #173, signed off 2026-12-04): the switch with its
+   * signed-off copy, the ID as selectable text with no button beside it (the
+   * owner chose no Copy and no delete control), and the policy link.
+   */
+  describe('Privacy section', () => {
+    it('shows the switch on by default with its signed-off label and description', async () => {
+      await renderSettings();
+      expect(screen.getByTestId('settings-section-privacy')).toBeTruthy();
+      expect(screen.getByText('Usage analytics')).toBeTruthy();
+      expect(screen.getByText("Which screens you use, never what's on them")).toBeTruthy();
+      expect(screen.getByTestId('settings-usage-analytics-toggle').props.accessibilityState).toEqual(
+        expect.objectContaining({ checked: true }),
+      );
+    });
+
+    it('switches usage analytics off and on through the store', async () => {
+      await renderSettings();
+      await fireEvent.press(screen.getByTestId('settings-usage-analytics-toggle'));
+      expect(useSettingsStore.getState().usageAnalyticsEnabled).toBe(false);
+      await fireEvent.press(screen.getByTestId('settings-usage-analytics-toggle'));
+      expect(useSettingsStore.getState().usageAnalyticsEnabled).toBe(true);
+    });
+
+    it('shows the analytics ID as selectable text under its caption, and nothing to press', async () => {
+      await renderSettings();
+      expect(screen.getByText('Analytics ID')).toBeTruthy();
+      const idText = screen.getByTestId('settings-analytics-id');
+      expect(idText.props.children).toBe('3f2b8c4e-9a1d-4e7f-b2c5-6d8e0f1a2b3c');
+      expect(idText.props.selectable).toBe(true);
+      // Signed off as selectable text alone: no Copy button and no delete row.
+      expect(screen.queryByText(/copy/i)).toBeNull();
+      expect(screen.queryByText(/delete my data/i)).toBeNull();
+    });
+
+    it('hides the ID row while there is no ID', async () => {
+      useSettingsStore.setState({ analyticsId: null });
+      await renderSettings();
+      expect(screen.queryByTestId('settings-analytics-id')).toBeNull();
+      expect(screen.queryByText('Analytics ID')).toBeNull();
+      expect(screen.getByTestId('settings-usage-analytics-toggle')).toBeTruthy();
+    });
+
+    it('opens the privacy policy', async () => {
+      await renderSettings();
+      await fireEvent.press(screen.getByTestId('settings-privacy-policy-row'));
+      expect(mockOpenURL).toHaveBeenCalledWith('https://kangentic.com/privacy');
+      expect(screen.queryByTestId('settings-privacy-policy-error')).toBeNull();
+    });
+
+    it('says so when the policy cannot be opened', async () => {
+      mockOpenURL.mockRejectedValueOnce(new Error('no browser'));
+      await renderSettings();
+      await fireEvent.press(screen.getByTestId('settings-privacy-policy-row'));
+      await waitFor(() => expect(screen.getByTestId('settings-privacy-policy-error')).toBeTruthy());
+    });
   });
 
   /**

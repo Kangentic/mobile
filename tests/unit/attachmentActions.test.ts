@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   uploadAttachmentStatus: vi.fn(),
   uploadAttachmentFinish: vi.fn(),
   uploadAttachmentDiscard: vi.fn(),
+  trackAnalyticsEvent: vi.fn(),
 }));
 
 vi.mock('@/attachments/attachmentPicker', () => ({
@@ -42,6 +43,7 @@ vi.mock('@/connection/connectionManager', () => ({
 }));
 vi.mock('@/connection/actions', () => ({ pasteUploads: mocks.pasteUploads }));
 vi.mock('@/observability/crashReporting', () => ({ reportHandledError: vi.fn() }));
+vi.mock('@/analytics/analytics', () => ({ trackAnalyticsEvent: mocks.trackAnalyticsEvent }));
 
 async function load() {
   vi.resetModules();
@@ -56,7 +58,7 @@ async function load() {
 type Loaded = Awaited<ReturnType<typeof load>>;
 
 function picked(name: string, uri = `file:///cache/${name}`) {
-  return { uri, name, mediaType: 'image/png', sizeBytes: 10, origin: 'photo' as const, thumbUri: null };
+  return { uri, name, mediaType: 'image/png', sizeBytes: 10, origin: 'photo' as const, source: 'photos' as const, thumbUri: null };
 }
 
 /** Adds one item straight to the store (no uploader), in the given state. */
@@ -110,6 +112,35 @@ describe('clearSentAttachments', () => {
     expect(item(loaded, pasted)).toBeDefined();
   });
 
+  it('counts each file it clears once for usage analytics, by its source row and where it went, and nothing else', async () => {
+    const loaded = await load();
+    seed(loaded, 'edit:task-1', 'hold', 'sent.png', { status: 'ready', uploadId: 'upload-sent' });
+    seed(loaded, 'edit:task-1', 'hold', 'kept.png', { status: 'ready', uploadId: 'upload-kept' });
+    const [cameraShot] = loaded.useAttachmentStore
+      .getState()
+      .addPicked('session-1', 'project-1', 'hold', [{ ...picked('shot.jpg'), source: 'camera' }]);
+    loaded.useAttachmentStore.getState().update(cameraShot, { status: 'ready', uploadId: 'upload-shot' });
+
+    loaded.actions.clearSentAttachments('edit:task-1', ['upload-sent']);
+    loaded.actions.clearSentAttachments('session-1', ['upload-shot'], 'hold');
+    // A second clear naming the same upload finds nothing left to count.
+    loaded.actions.clearSentAttachments('edit:task-1', ['upload-sent']);
+
+    expect(mocks.trackAnalyticsEvent.mock.calls).toEqual([
+      ['attachment_sent', { source: 'photos', to: 'task' }],
+      ['attachment_sent', { source: 'camera', to: 'session' }],
+    ]);
+  });
+
+  it('counts a New task sheet draft (create:<projectId>) as sent to a task', async () => {
+    const loaded = await load();
+    seed(loaded, 'create:project-1', 'hold', 'new.png', { status: 'ready', uploadId: 'upload-new' });
+
+    loaded.actions.clearSentAttachments('create:project-1', ['upload-new']);
+
+    expect(mocks.trackAnalyticsEvent.mock.calls).toEqual([['attachment_sent', { source: 'photos', to: 'task' }]]);
+  });
+
   it('leaves another draft alone', async () => {
     const loaded = await load();
     const other = seed(loaded, 'edit:task-2', 'hold', 'other.png', { status: 'ready', uploadId: 'upload-1' });
@@ -117,6 +148,7 @@ describe('clearSentAttachments', () => {
     loaded.actions.clearSentAttachments('edit:task-1', ['upload-1']);
 
     expect(item(loaded, other)).toBeDefined();
+    expect(mocks.trackAnalyticsEvent).not.toHaveBeenCalled();
   });
 });
 

@@ -2,6 +2,7 @@ import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { AppState, Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import Constants from 'expo-constants';
+import * as Linking from 'expo-linking';
 import type { PushCategory } from '@kangentic/protocol';
 import { Brandmark, Button, Card, Icon, MonoText, Row, Screen, SectionHeader, Stack, StatusDot, Text, useTheme } from '@/components';
 import { resyncPushRegistrationCategories } from '@/connection/connectionManager';
@@ -50,6 +51,7 @@ import {
 import { crashNatively, crashTestEnabled, reportHandledTestError, throwTestError } from '@/observability/crashReporting';
 import { useChannelStore } from '@/state/channelStore';
 import {
+  effectiveNotificationsMode,
   useSettingsStore,
   type BackgroundNotificationsMode,
   type DictationMode,
@@ -163,10 +165,8 @@ function visibleNotificationModeOptions(): typeof NOTIFICATION_MODE_OPTIONS {
   return NOTIFICATION_MODE_OPTIONS.filter((option) => option.mode !== 'foreground-service');
 }
 
-function selectedNotificationMode(mode: BackgroundNotificationsMode): BackgroundNotificationsMode {
-  if (Platform.OS === 'android' || mode !== 'foreground-service') return mode;
-  return 'push-only';
-}
+/** The hosted privacy policy, opened by the Privacy section's link. */
+const PRIVACY_POLICY_URL = 'https://kangentic.com/privacy';
 
 const PUSH_CATEGORY_OPTIONS: { category: PushCategory; label: string; description: string; testID: string }[] = [
   {
@@ -346,7 +346,7 @@ export function SettingsScreen(): React.JSX.Element {
                   <RadioRow
                     label={option.label}
                     description={option.description}
-                    selected={option.mode === selectedNotificationMode(backgroundNotificationsMode)}
+                    selected={option.mode === effectiveNotificationsMode(backgroundNotificationsMode, Platform.OS)}
                     testID={option.testID}
                     onPress={() => void setBackgroundNotificationsMode(option.mode)}
                   />
@@ -412,6 +412,8 @@ export function SettingsScreen(): React.JSX.Element {
             </Stack>
           </Card>
         </Stack>
+
+        <PrivacySection />
 
         {crashTestEnabled() ? (
           <Stack gap="xs">
@@ -638,6 +640,85 @@ export function SettingsScreen(): React.JSX.Element {
         </Stack>
       </ScrollView>
     </Screen>
+  );
+}
+
+/**
+ * Usage analytics (task #173, signed off 2026-12-04): the switch, the ID a
+ * deletion request quotes, and the policy.
+ *
+ * The switch stops usage analytics only. Crash reports are a separate path
+ * with no switch, so nothing here mentions them.
+ *
+ * The ID is selectable text and nothing more, the owner's call at sign-off: a long press copies
+ * it, which is all the policy's deletion route needs, and the owner chose not
+ * to make deleting any easier than that. It is shown in every build, including
+ * one that sends nothing, because it is a setting the phone holds either way.
+ * Hidden only while there is none (the Keychain would neither read nor store
+ * one), when nothing is sent and there is nothing to quote.
+ */
+function PrivacySection(): React.JSX.Element {
+  const theme = useTheme();
+  const usageAnalyticsEnabled = useSettingsStore((state) => state.usageAnalyticsEnabled);
+  const setUsageAnalyticsEnabled = useSettingsStore((state) => state.setUsageAnalyticsEnabled);
+  const analyticsId = useSettingsStore((state) => state.analyticsId);
+  const [policyOpenFailed, setPolicyOpenFailed] = useState(false);
+
+  const openPrivacyPolicy = (): void => {
+    setPolicyOpenFailed(false);
+    // Not reported to the handled-error door, although the note shows a
+    // failure: a fixed https URL the OS will not open means the phone has no
+    // browser to hand it to, which the app cannot fix and a report could not
+    // explain. The pull request link on the task actions sheet takes the same
+    // line.
+    void Linking.openURL(PRIVACY_POLICY_URL).catch(() => setPolicyOpenFailed(true));
+  };
+
+  return (
+    <Stack gap="xs">
+      <SectionHeader title="Privacy" testID="settings-section-privacy" />
+      <Card>
+        <Stack gap="xs">
+          <SwitchRow
+            label="Usage analytics"
+            description="Which screens you use, never what's on them"
+            checked={usageAnalyticsEnabled}
+            testID="settings-usage-analytics-toggle"
+            onValueChange={(enabled) => void setUsageAnalyticsEnabled(enabled)}
+          />
+          {analyticsId !== null ? (
+            <>
+              <RowDivider />
+              <View>
+                <Text variant="caption" color="muted">
+                  Analytics ID
+                </Text>
+                <MonoText size="caption" selectable testID="settings-analytics-id">
+                  {analyticsId}
+                </MonoText>
+              </View>
+            </>
+          ) : null}
+          <RowDivider />
+          <Pressable
+            accessibilityRole="link"
+            testID="settings-privacy-policy-row"
+            onPress={openPrivacyPolicy}
+            style={({ pressed }) => [styles.linkRow, { minHeight: theme.minTouchSize, opacity: pressed ? 0.7 : 1 }]}
+          >
+            <Text variant="body" color="primary">
+              Privacy policy
+            </Text>
+            <Icon name="chevron-forward" color="muted" size={16} />
+          </Pressable>
+        </Stack>
+      </Card>
+      {policyOpenFailed ? (
+        <Text variant="caption" color="danger" testID="settings-privacy-policy-error">
+          Could not open the privacy policy
+        </Text>
+      ) : null}
+    </Stack>
   );
 }
 

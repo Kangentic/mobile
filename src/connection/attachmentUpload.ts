@@ -53,6 +53,13 @@ export interface AttachmentUploaderDependencies {
   paste: (sessionId: string, uploadIds: readonly string[]) => Promise<void>;
   /** A failure nothing anticipated: the handled-error door's `attachment-upload` site. */
   reportUnexpected: (error: unknown) => void;
+  /**
+   * A file reached its destination: pasted into the agent's input. Called once
+   * per resolved paste, as the item leaves the store (or after a cancel that
+   * raced the paste already removed it). Injected, like `reportUnexpected`, so
+   * this module imports no reporting of any kind (usage analytics counts it).
+   */
+  onDelivered: (item: AttachmentItem) => void;
 }
 
 export interface AttachmentUploader {
@@ -247,8 +254,13 @@ export function createAttachmentUploader(dependencies: AttachmentUploaderDepende
       }
       throw error;
     }
-    // Pasted: the file is in the agent's input, nothing is left to show.
-    useAttachmentStore.getState().remove(localId);
+    // Pasted: the file is in the agent's input, nothing is left to show. It
+    // counts as delivered even when a cancel raced the paste and already
+    // removed the chip: the paste resolved, so the desktop has the file in the
+    // agent's input whatever the phone shows. Only the remove reads the store
+    // again, so it never removes an item twice.
+    dependencies.onDelivered(item);
+    if (current(localId) !== undefined) useAttachmentStore.getState().remove(localId);
     return 'done';
   }
 

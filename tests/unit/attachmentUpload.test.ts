@@ -26,6 +26,7 @@ import { NOT_SENT, NOT_SENT_TOO_LARGE, NOT_SENT_UPDATE_DESKTOP } from '@/attachm
 import { CommandTerminalInputHeldError, NotConnectedError } from '@/connection/connectionErrors';
 import { createAttachmentUploader, type AttachmentUploaderDependencies, type UploadVerbs } from '@/connection/attachmentUpload';
 import { useAttachmentStore, type AttachmentItem } from '@/state/attachmentStore';
+import { waitUntil } from '../helpers/async';
 
 const PIECE_BYTES = 4;
 
@@ -129,6 +130,7 @@ interface Harness {
   dependencies: AttachmentUploaderDependencies;
   paste: ReturnType<typeof vi.fn>;
   reportUnexpected: ReturnType<typeof vi.fn>;
+  onDelivered: ReturnType<typeof vi.fn>;
   /** Resolves the uploader's current wait for the channel. */
   reconnect: () => void;
   waits: () => number;
@@ -138,6 +140,7 @@ function harness(overrides: Partial<AttachmentUploaderDependencies> = {}): Harne
   const desktop = new FakeDesktop();
   const paste = vi.fn(async (_sessionId: string, _uploadIds: readonly string[]) => undefined);
   const reportUnexpected = vi.fn();
+  const onDelivered = vi.fn((_item: AttachmentItem) => undefined);
   let pendingReconnect: (() => void) | null = null;
   let waitCount = 0;
   const dependencies: AttachmentUploaderDependencies = {
@@ -152,6 +155,7 @@ function harness(overrides: Partial<AttachmentUploaderDependencies> = {}): Harne
     readPiece: async (_uri: string, offset: number, length: number) => FILE_BYTES.slice(offset, offset + length),
     paste,
     reportUnexpected,
+    onDelivered,
     ...overrides,
   };
   return {
@@ -159,6 +163,7 @@ function harness(overrides: Partial<AttachmentUploaderDependencies> = {}): Harne
     dependencies,
     paste,
     reportUnexpected,
+    onDelivered,
     reconnect: () => {
       const resolve = pendingReconnect;
       pendingReconnect = null;
@@ -171,7 +176,7 @@ function harness(overrides: Partial<AttachmentUploaderDependencies> = {}): Harne
 function addFile(draftKey: string, delivery: 'paste' | 'hold' = 'hold', name = 'photo.jpg'): string {
   const [localId] = useAttachmentStore
     .getState()
-    .addPicked(draftKey, 'project-1', delivery, [{ uri: `file:///cache/${name}`, name, mediaType: 'image/jpeg', sizeBytes: null, origin: 'photo', thumbUri: null }]);
+    .addPicked(draftKey, 'project-1', delivery, [{ uri: `file:///cache/${name}`, name, mediaType: 'image/jpeg', sizeBytes: null, origin: 'photo', source: 'photos', thumbUri: null }]);
   return localId;
 }
 
@@ -373,7 +378,7 @@ describe('the attachment uploader', () => {
   });
 
   it('pastes a Terminal lens file once it arrives, then drops it from the draft', async () => {
-    const { desktop, dependencies, paste } = harness();
+    const { desktop, dependencies, paste, onDelivered } = harness();
     const uploader = createAttachmentUploader(dependencies);
     const localId = addFile('session-1', 'paste');
 
@@ -384,10 +389,48 @@ describe('the attachment uploader', () => {
     expect(paste).toHaveBeenCalledTimes(1);
     expect(paste).toHaveBeenCalledWith('session-1', ['upload-1']);
     expect(itemOf(localId)).toBeUndefined();
+    // Delivered once, with the item as it stood (usage analytics reads its source and draft).
+    expect(onDelivered).toHaveBeenCalledTimes(1);
+    expect(onDelivered).toHaveBeenCalledWith(expect.objectContaining({ localId, draftKey: 'session-1', source: 'photos' }));
+  });
+
+  it('counts no delivery for a held file, which a send, Create or Save delivers instead', async () => {
+    const { dependencies, onDelivered } = harness();
+    const uploader = createAttachmentUploader(dependencies);
+    const localId = addFile('session-1');
+
+    uploader.kick();
+    await uploader.whenIdle();
+
+    expect(itemOf(localId)?.status).toBe('ready');
+    expect(onDelivered).not.toHaveBeenCalled();
+  });
+
+  it('counts a delivery once for a file cancelled while its paste was in flight: the paste still reached the agent', async () => {
+    let finishPaste: () => void = () => undefined;
+    const { dependencies, paste, onDelivered } = harness();
+    paste.mockImplementationOnce(
+      () =>
+        new Promise<undefined>((resolve) => {
+          finishPaste = () => resolve(undefined);
+        }),
+    );
+    const uploader = createAttachmentUploader(dependencies);
+    const localId = addFile('session-1', 'paste');
+
+    uploader.kick();
+    await waitUntil(() => paste.mock.calls.length === 1);
+    uploader.cancel(localId);
+    finishPaste();
+    await uploader.whenIdle();
+
+    expect(onDelivered).toHaveBeenCalledTimes(1);
+    expect(onDelivered).toHaveBeenCalledWith(expect.objectContaining({ localId, draftKey: 'session-1', source: 'photos' }));
+    expect(itemOf(localId)).toBeUndefined();
   });
 
   it('never repeats a paste whose answer was lost; the retry pastes the held upload without sending it again', async () => {
-    const { desktop, dependencies, paste } = harness();
+    const { desktop, dependencies, paste, onDelivered } = harness();
     paste.mockRejectedValueOnce(new ChannelDisconnectedError('Channel disconnected'));
     const uploader = createAttachmentUploader(dependencies);
     const localId = addFile('session-1', 'paste');
@@ -397,6 +440,7 @@ describe('the attachment uploader', () => {
 
     expect(paste).toHaveBeenCalledTimes(1);
     expect(itemOf(localId)).toMatchObject({ status: 'failed', uploadId: 'upload-1', finished: true });
+    expect(onDelivered).not.toHaveBeenCalled();
 
     const callsBeforeRetry = desktop.calls.length;
     useAttachmentStore.getState().retry(localId);
@@ -407,6 +451,7 @@ describe('the attachment uploader', () => {
     expect(paste).toHaveBeenCalledTimes(2);
     expect(paste).toHaveBeenLastCalledWith('session-1', ['upload-1']);
     expect(itemOf(localId)).toBeUndefined();
+    expect(onDelivered).toHaveBeenCalledTimes(1);
   });
 
   it('leaves a paste refused while the agent has a prompt open for the paperclip, unreported', async () => {

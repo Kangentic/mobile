@@ -244,8 +244,10 @@ Recorded so the next pass does not re-propose them, each considered for the same
 adopted:
 
 - **Performance tracing and profiling.** Usage telemetry: a transaction per screen visit and per
-  interaction, sent whether or not anything broke, against a privacy policy that says nothing
-  is sent while the app works. (This file and `crashReporting.ts` used to give a second reason,
+  interaction, sent whether or not anything broke. Since task #173 the app does send usage
+  telemetry, but only to Kangentic's own Umami server, under the Usage analytics switch
+  (`usage-analytics-scope.md`); crash reports have no switch, so usage data sent through Sentry
+  would escape it. That keeps this one NOT adopted. (This file and `crashReporting.ts` used to give a second reason,
   that transaction names carry route parameters. Read out of @sentry/react-native 8.34.0, that
   is wrong: under expo-router a transaction is named for the route template, and the resolved
   URL and params are span attributes only under `sendDefaultPii`. The decision does not need

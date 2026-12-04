@@ -58,16 +58,25 @@ import { POSTED_AT_DATA_KEY, routingFromNotificationData, type NotificationRouti
  *   with an empty task id: that is a blank task screen that never connects.
  */
 function resolveTapTarget(routing: NotificationRouting): PendingNavigation | null {
+  // Every target here is a tap. The category rides along so the runner can
+  // count the tap for usage analytics; this module never reports anything.
+  const fromNotification = { category: routing.category };
   if (routing.category === 'workflow-complete') {
     if (routing.projectId.length === 0) return null;
-    return { kind: 'open-project-board', projectId: routing.projectId };
+    return { kind: 'open-project-board', projectId: routing.projectId, fromNotification };
   }
   if (routing.sessionKind === 'command-terminal') {
     if (routing.sessionId.length === 0) return null;
-    return { kind: 'open-command-terminal', projectId: routing.projectId, sessionId: routing.sessionId };
+    return { kind: 'open-command-terminal', projectId: routing.projectId, sessionId: routing.sessionId, fromNotification };
   }
   if (routing.taskId.length === 0) return null;
-  return { kind: 'open-task', taskId: routing.taskId, projectId: routing.projectId, sessionId: routing.sessionId };
+  return {
+    kind: 'open-task',
+    taskId: routing.taskId,
+    projectId: routing.projectId,
+    sessionId: routing.sessionId,
+    fromNotification,
+  };
 }
 
 /**

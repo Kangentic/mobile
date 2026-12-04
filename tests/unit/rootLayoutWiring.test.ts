@@ -206,3 +206,27 @@ describe('app/_layout.tsx defers the settings hydrate through runWhenFirstActive
     expect(hydrateCallsInCallback).toHaveLength(1);
   });
 });
+
+/**
+ * Usage analytics (task #173) starts from the deferred hydrate's `.finally`:
+ * it needs the analytics ID and the switch that hydrate reads, and it inherits
+ * the deferral past an iOS background launch. Started anywhere else, it either
+ * reads a null ID and never sends this launch, or runs before the phone is
+ * unlocked.
+ */
+describe('app/_layout.tsx starts usage analytics after the deferred hydrate', () => {
+  it("imports startAnalytics from '@/analytics/analytics'", () => {
+    expect(rootLayoutCode).toMatch(/import\s*\{[^}]*\bstartAnalytics\b[^}]*\}\s*from\s*'@\/analytics\/analytics'/);
+  });
+
+  it('calls startAnalytics() exactly once, inside the .finally after hydrate()', () => {
+    expect(rootLayoutCode.match(/\bstartAnalytics\(\)/g) ?? []).toHaveLength(1);
+
+    const finallyIndex = rootLayoutCode.search(/\.hydrate\(\)\s*\.finally\(/);
+    expect(finallyIndex).toBeGreaterThan(-1);
+    const openParenthesisIndex = rootLayoutCode.indexOf('(', rootLayoutCode.indexOf('.finally', finallyIndex));
+    const finallyCallback = callArguments(rootLayoutCode, openParenthesisIndex);
+    expect(finallyCallback.closed).toBe(true);
+    expect(finallyCallback.text).toMatch(/\bstartAnalytics\(\)/);
+  });
+});

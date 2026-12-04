@@ -1,20 +1,41 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { useSettingsStore } from '@/state/settingsStore';
+import { effectiveNotificationsMode, useSettingsStore } from '@/state/settingsStore';
+
+// The real generator, except while a test says the CSPRNG is broken.
+const uuidGenerator = vi.hoisted(() => ({ throws: false }));
+vi.mock('@/lib/randomUuid', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/randomUuid')>();
+  return {
+    ...actual,
+    randomUuid: (): string => {
+      if (uuidGenerator.throws) throw new Error('csprng unavailable');
+      return actual.randomUuid();
+    },
+  };
+});
 
 // In-memory secure store so the vitest (node) run has no native module.
 // `onlyKeys` narrows the simulated failure to specific keys; null means every
 // read fails (a whole-Keystore outage).
-const { storedValues, readFailure } = vi.hoisted(() => ({
+// `writeOptions` records the options of each key's last write, so a test can
+// pin a key's Keychain accessibility; `writeFailure` makes writes to its keys
+// reject.
+const { storedValues, readFailure, writeOptions, writeFailure } = vi.hoisted(() => ({
   storedValues: new Map<string, string>(),
   readFailure: { active: false, onlyKeys: null as Set<string> | null },
+  writeOptions: new Map<string, unknown>(),
+  writeFailure: { keys: new Set<string>() },
 }));
 vi.mock('expo-secure-store', () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'test-when-unlocked-this-device-only',
   getItemAsync: (key: string) =>
     readFailure.active && (readFailure.onlyKeys === null || readFailure.onlyKeys.has(key))
       ? Promise.reject(new Error('keystore unavailable'))
       : Promise.resolve(storedValues.get(key) ?? null),
-  setItemAsync: (key: string, value: string) => {
+  setItemAsync: (key: string, value: string, options?: unknown) => {
+    if (writeFailure.keys.has(key)) return Promise.reject(new Error('keystore write refused'));
     storedValues.set(key, value);
+    writeOptions.set(key, options);
     return Promise.resolve();
   },
 }));
@@ -480,6 +501,142 @@ describe('settingsStore - clearDesktopScopedPreferences', () => {
 
     expect(useSettingsStore.getState().preferredSessionLensByTaskId).toEqual({});
     expect(storedValues.get('settings.preferredSessionLensByTaskId')).toBe('{}');
+  });
+
+  // The analytics ID identifies the install, not the pairing, and the switch is
+  // the person's choice: an unpair must leave both alone (task #173).
+  it('leaves the analytics ID and the usage analytics switch alone', async () => {
+    storedValues.set('settings.analyticsId', '3f2b8c4e-9a1d-4e7f-b2c5-6d8e0f1a2b3c');
+    storedValues.set('settings.usageAnalyticsEnabled', 'false');
+    useSettingsStore.setState({ analyticsId: '3f2b8c4e-9a1d-4e7f-b2c5-6d8e0f1a2b3c', usageAnalyticsEnabled: false });
+
+    await useSettingsStore.getState().clearDesktopScopedPreferences();
+
+    expect(useSettingsStore.getState().analyticsId).toBe('3f2b8c4e-9a1d-4e7f-b2c5-6d8e0f1a2b3c');
+    expect(useSettingsStore.getState().usageAnalyticsEnabled).toBe(false);
+    expect(storedValues.get('settings.analyticsId')).toBe('3f2b8c4e-9a1d-4e7f-b2c5-6d8e0f1a2b3c');
+    expect(storedValues.get('settings.usageAnalyticsEnabled')).toBe('false');
+  });
+});
+
+/**
+ * Usage analytics (task #173): the switch defaults on and persists, and the
+ * analytics ID is made once, stored device-bound, and never replaced because a
+ * read failed.
+ */
+describe('settingsStore - usage analytics', () => {
+  const ANALYTICS_ID_KEY = 'settings.analyticsId';
+  const SWITCH_KEY = 'settings.usageAnalyticsEnabled';
+  const STORED_ID = '3f2b8c4e-9a1d-4e7f-b2c5-6d8e0f1a2b3c';
+  const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+  beforeEach(() => {
+    storedValues.clear();
+    writeOptions.clear();
+    writeFailure.keys.clear();
+    readFailure.active = false;
+    readFailure.onlyKeys = null;
+    useSettingsStore.setState({ hydrated: false, usageAnalyticsEnabled: true, analyticsId: null });
+  });
+
+  it('defaults the switch on for a fresh install', async () => {
+    await useSettingsStore.getState().hydrate();
+    expect(useSettingsStore.getState().usageAnalyticsEnabled).toBe(true);
+  });
+
+  it('persists the switch turned off, and hydrate reads it back', async () => {
+    await useSettingsStore.getState().setUsageAnalyticsEnabled(false);
+    expect(storedValues.get(SWITCH_KEY)).toBe('false');
+
+    useSettingsStore.setState({ usageAnalyticsEnabled: true });
+    await useSettingsStore.getState().hydrate();
+    expect(useSettingsStore.getState().usageAnalyticsEnabled).toBe(false);
+  });
+
+  it('makes a version 4 UUID on first hydrate and stores it device-bound', async () => {
+    await useSettingsStore.getState().hydrate();
+
+    const analyticsId = useSettingsStore.getState().analyticsId;
+    expect(analyticsId).toMatch(UUID_V4);
+    expect(storedValues.get(ANALYTICS_ID_KEY)).toBe(analyticsId);
+    // The one settings key written THIS_DEVICE_ONLY, so a restored backup can
+    // never carry the ID to another phone (secure-storage.md).
+    expect(writeOptions.get(ANALYTICS_ID_KEY)).toEqual({ keychainAccessible: 'test-when-unlocked-this-device-only' });
+  });
+
+  it('keeps the stored ID on every later hydrate and writes nothing', async () => {
+    storedValues.set(ANALYTICS_ID_KEY, STORED_ID);
+
+    await useSettingsStore.getState().hydrate();
+    await useSettingsStore.getState().hydrate();
+
+    expect(useSettingsStore.getState().analyticsId).toBe(STORED_ID);
+    expect(writeOptions.has(ANALYTICS_ID_KEY)).toBe(false);
+  });
+
+  it('replaces a stored value that is not a version 4 UUID', async () => {
+    storedValues.set(ANALYTICS_ID_KEY, 'install-of-someone');
+
+    await useSettingsStore.getState().hydrate();
+
+    const analyticsId = useSettingsStore.getState().analyticsId;
+    expect(analyticsId).toMatch(UUID_V4);
+    expect(storedValues.get(ANALYTICS_ID_KEY)).toBe(analyticsId);
+  });
+
+  it('never makes a new ID when the read throws: null, nothing written, still hydrated', async () => {
+    storedValues.set(ANALYTICS_ID_KEY, STORED_ID);
+    readFailure.active = true;
+    readFailure.onlyKeys = new Set([ANALYTICS_ID_KEY]);
+
+    await useSettingsStore.getState().hydrate();
+
+    expect(useSettingsStore.getState().hydrated).toBe(true);
+    expect(useSettingsStore.getState().analyticsId).toBeNull();
+    expect(storedValues.get(ANALYTICS_ID_KEY)).toBe(STORED_ID);
+    expect(writeOptions.has(ANALYTICS_ID_KEY)).toBe(false);
+  });
+
+  it('keeps no ID in memory when the new one cannot be stored, so a launch never counts a made-up visitor', async () => {
+    writeFailure.keys.add(ANALYTICS_ID_KEY);
+
+    await useSettingsStore.getState().hydrate();
+
+    expect(useSettingsStore.getState().hydrated).toBe(true);
+    expect(useSettingsStore.getState().analyticsId).toBeNull();
+  });
+
+  it('a generator that throws fails only the ID: hydrate still resolves, hydrated, every other setting read', async () => {
+    storedValues.set('settings.dictationMode', 'manual-send');
+    storedValues.set('settings.hapticsEnabled', 'false');
+    storedValues.set('settings.backgroundNotificationsMode', 'push-only');
+    uuidGenerator.throws = true;
+    try {
+      await expect(useSettingsStore.getState().hydrate()).resolves.toBeUndefined();
+    } finally {
+      uuidGenerator.throws = false;
+    }
+
+    const state = useSettingsStore.getState();
+    expect(state.hydrated).toBe(true);
+    expect(state.analyticsId).toBeNull();
+    expect(state.dictationMode).toBe('manual-send');
+    expect(state.hapticsEnabled).toBe(false);
+    expect(state.backgroundNotificationsMode).toBe('push-only');
+    expect(writeOptions.has(ANALYTICS_ID_KEY)).toBe(false);
+  });
+});
+
+describe('effectiveNotificationsMode', () => {
+  it.each([
+    ['android', 'foreground-service', 'foreground-service'],
+    ['android', 'push-only', 'push-only'],
+    ['android', 'off', 'off'],
+    ['ios', 'foreground-service', 'push-only'],
+    ['ios', 'push-only', 'push-only'],
+    ['ios', 'off', 'off'],
+  ] as const)('on %s, %s applies as %s', (platformOs, mode, expected) => {
+    expect(effectiveNotificationsMode(mode, platformOs)).toBe(expected);
   });
 });
 

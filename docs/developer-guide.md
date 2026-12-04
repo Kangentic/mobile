@@ -3193,6 +3193,96 @@ their clears, sent quickly to a backgrounded release build) supports the fix but
 because the race depends on timing. A new MOBILE-M event on a build that carries this hunk means the
 fix did not hold.
 
+## Usage analytics (Umami)
+
+Since task #173 the store builds send a page view per screen and eight named events to Kangentic's
+own Umami server (`https://analytics.kangentic.com/api/send`, website
+`e19c12ef-3990-42d6-b835-98ea37a5fdec`, hostname `mobile.kangentic.com`; the server is
+`kangentic-relay` #26 and its `analytics/README.md` runbook). What may leave, and why, is in
+`.claude/rules/usage-analytics-scope.md` and the Usage analytics section of
+[docs/security.md](security.md); the code is `src/analytics/`, and only `analytics.ts` posts.
+
+**Which builds send.** Only a build carrying `EXPO_PUBLIC_KANGENTIC_ANALYTICS=1` and not
+`__DEV__`. `build-android.yml` exports it for the `production` profile when it is not a crash
+test, and `build-ios.yml` for its `device` job; nothing else does (`tests/unit/buildWorkflow.test.ts`
+pins all of it, `eas.json` and `e2e.yml` included). So a build from source, a dev client, the mock
+rig, the store capture, a crash-test or NSE-probe run and every CI emulator and simulator send
+nothing. **The EAS cloud fallback (`eas build --profile production`) sends nothing either**: the
+flag is not in `eas.json`, deliberately, so a release cut that way has no usage analytics.
+
+**Nothing leaves until three things are known:** the analytics ID and the switch (read from the
+settings store once it hydrates, which is when `app/_layout.tsx` calls `startAnalytics()`), the
+pairing (the trust anchor read; nothing at all while it is the reviewer demo), and a first page.
+Up to fifty payloads wait in memory until then. A POST that fails is dropped: no retry, no disk,
+no Sentry. While the server is unreachable (`kangentic-relay` #26 tracks its Cloudflare Tunnel),
+every POST from a store build fails that way: each is one request and one ten second timer, then
+nothing kept (read from `postToUmami` in `src/analytics/analytics.ts`, not measured).
+
+**A Keychain that refuses means nothing is sent, by design.** The ID is kept only once it is
+stored, so a read that throws or a write that fails leaves it null, and `startAnalytics()` then
+never starts the client (a payload with an ID that changes every launch would count a new visitor
+each time). An UNSIGNED iOS simulator build is exactly that case: it has no entitlements, so every
+Keychain call fails with -34018 ("Client has neither application-identifier nor
+keychain-access-groups entitlements"). The first iOS proof run for task #173 built that way and
+its sink received nothing from the app. A simulator build that is meant to send has to be ad-hoc
+signed, which `build-ios.yml` does with `SIGN_AD_HOC` for its screenshot and probe runs.
+
+**Pointing a build at a local sink.** `EXPO_PUBLIC_KANGENTIC_UMAMI_URL` replaces the server
+(trailing slashes trimmed; the app appends `/api/send`), as the desktop's `KANGENTIC_UMAMI_URL`
+does. To watch what a build sends, without touching the repo:
+
+1. A sink that records each request's method, headers and body: a dozen lines of `node:http`
+   listening on `127.0.0.1:8787` and appending one JSON line per request.
+2. A spare AVD that is NOT demo-paired, since the demo sends nothing (a throwaway one is a
+   fresh unpaired install), and `adb -s <serial> reverse tcp:8787 tcp:8787`.
+3. In ONE PowerShell process (environment variables do not survive between tool calls), set
+   `EXPO_PUBLIC_KANGENTIC_ANALYTICS=1`, `EXPO_PUBLIC_KANGENTIC_UMAMI_URL=http://localhost:8787`
+   and `EXPO_PUBLIC_KANGENTIC_E2E=1`, then
+   `npx expo run:android --variant release --no-bundler --device <avd>`. The E2E flag is there
+   only for its `usesCleartextTraffic` carve-out (`app.config.ts`): a release build refuses
+   `http://` without it. It is read at prebuild, so it must be set the first time `android/` is
+   generated; check `android/app/src/main/AndroidManifest.xml` for
+   `android:usesCleartextTraffic="true"` before trusting an empty sink.
+4. Check the flag reached the bundle before reading anything from the sink: the sink's URL
+   should appear in the APK's `assets/index.android.bundle`. A build whose bundle lacks it was
+   inlined without the flags, and an empty sink then proves nothing.
+5. Delete the generated `android/` afterwards. It carries the E2E cleartext carve-out, and the
+   next `expo run:android` in that worktree would reuse it rather than prebuild again.
+
+**Measured on Android (task #173, 2026-12-04).** A release build made as above, on a throwaway
+API 36 `default`-image Pixel 7 AVD (a fresh, unpaired install), driven by scratchpad Maestro
+flows, with the sink on 8787. Twelve requests in all. Every one carried the frozen Android
+User-Agent byte for byte, so React Native's networking sends the header the app sets rather than
+its own. Every body had exactly the signed-off fields, with the ID only as `id`:
+
+- Cold start: one `/` view (title `Agents`, screen `411x914`, language `en-US`, tag `1.7.0`) and
+  one `app_launch` (`build` 25, `osVersion` 16, `paired` none, `notifications`
+  foreground-service). The two POSTs run concurrently, so they can arrive in either order: one
+  launch's view arrived first, the next launch's `app_launch` did.
+- Board, Agents, Settings: one view each. Two haptics toggles: nothing.
+- Home, then back to the app: one re-send of `/settings`.
+- Switch off, then haptics twice and a trip to Board and back: nothing. Switch on: one
+  `/settings`.
+- `/pair` and `/pair-confirm`, then a demo pairing: nothing after the confirm and no `paired`
+  event. A cold start while demo-paired sent nothing at all.
+
+Not shown on a device: a headless push launch sending nothing. That is read from source (an
+Android headless FCM task never mounts React, so `startAnalytics` never runs), because an
+emulator without FCM cannot raise one.
+
+**Measured on iOS (task #173, 2026-12-04).** `build-ios.yml`'s simulator job, dispatched from a
+throwaway branch (deleted afterwards) whose copy of the workflow exported both flags with the
+URL `http://localhost:8787`, ran a node sink on the runner, and forced `SIGN_AD_HOC` on. The
+generated `Info.plist` carries `NSAllowsLocalNetworking = true`, so App Transport Security lets a
+Release build reach `http://localhost`; the simulator shares the runner's loopback. A cold start
+on a fresh, unpaired simulator sent two requests, both carrying the frozen iPhone User-Agent byte
+for byte: one `/` view (title `Agents`, screen `440x956`, language `en-US`, tag `1.7.0`) and one
+`app_launch` (`build` 28, `osVersion` 27.2, `paired` none, `notifications` push-only, which is
+how iOS reads the foreground-service default). URLSession added `Accept-Language` and
+`Accept-Encoding` of its own, which Umami ignores. Only the cold start was measured on iOS: the
+navigation, switch and demo rules are the same JS as on Android, and the AppState foreground
+re-send was measured there.
+
 ## Crash reporting (Sentry)
 
 Like Firebase above, this is optional infrastructure that degrades to inert rather than breaking a
@@ -5476,6 +5566,12 @@ committed to a public repo (see Crash reporting above for why):
   never inlined into the bundle. Read by `app.config.ts` at config-evaluation time to decide
   whether to include the Sentry config plugin, and by the plugin's Gradle/Xcode hooks to upload
   source maps.
+- `EXPO_PUBLIC_KANGENTIC_ANALYTICS=1` - turns usage analytics on (see Usage analytics above).
+  Not a secret: kept out of `eas.json` so that only the two store build paths send, exported by
+  `build-android.yml` for the `production` profile (never a crash test) and by `build-ios.yml`'s
+  `device` job. A `__DEV__` bundle ignores it.
+- `EXPO_PUBLIC_KANGENTIC_UMAMI_URL` - replaces the Umami server, for a local sink. Never set in
+  CI; unset means `https://analytics.kangentic.com`.
 
 Dev-only variables:
 

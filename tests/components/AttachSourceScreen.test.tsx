@@ -50,6 +50,7 @@ const PICKED_PHOTO: PickedAttachment = {
   mediaType: 'image/heic',
   sizeBytes: 3_000_000,
   origin: 'photo',
+  source: 'photos',
   thumbUri: 'file:///cache/IMG_0001.HEIC',
 };
 

@@ -2,6 +2,7 @@ import React, { useCallback, useRef, useState } from 'react';
 import { StyleSheet, View, type TextInputInstance } from 'react-native';
 import { useRouter } from 'expo-router';
 import { UNKNOWN_SESSION_ERROR_CODE } from '@kangentic/protocol';
+import { trackAnalyticsEvent } from '@/analytics/analytics';
 import { CapabilityError } from '@/channel';
 import { IconButton, Row, Text, TextField, useTheme } from '@/components';
 import { NO_SESSION_ATTACH, sessionDraftKey, type SessionAttach } from '@/attachments/attachmentTargets';
@@ -77,11 +78,23 @@ export function ComposerBar({ sessionId, attach = NO_SESSION_ATTACH }: ComposerB
   const textRef = useRef('');
   // What was in the input when dictation began; partials append after this.
   const dictationBaseRef = useRef('');
+  // Whether the draft holds dictated text, for usage analytics' `dictated`.
+  // Set by a final dictation result (auto-sent or left for Send) and cleared by
+  // a send or by emptying the field, so a later typed message is not counted.
+  const dictatedRef = useRef(false);
 
   const updateText = useCallback((nextText: string) => {
     textRef.current = nextText;
     setText(nextText);
   }, []);
+
+  const onChangeText = useCallback(
+    (nextText: string) => {
+      if (nextText.length === 0) dictatedRef.current = false;
+      updateText(nextText);
+    },
+    [updateText],
+  );
 
   const sendText = useCallback(
     (messageText: string) => {
@@ -94,11 +107,16 @@ export function ComposerBar({ sessionId, attach = NO_SESSION_ATTACH }: ComposerB
       if (trimmedText.length === 0 && uploadIds.length === 0) return;
       setSending(true);
       setNote(null);
+      const dictated = dictatedRef.current;
       void sendUserMessage(sessionId, trimmedText, uploadIds)
         .then(() => {
           textRef.current = '';
           dictationBaseRef.current = '';
+          dictatedRef.current = false;
           setText('');
+          // Counted once the desktop accepted it: whether it was spoken and
+          // how many files rode it, never what it said.
+          trackAnalyticsEvent('message_sent', { dictated, attachments: uploadIds.length });
           // The desktop pasted them into the agent's input and keeps them.
           // Only these: a file picked while the send was in flight did not
           // ride it, and waits for the next one.
@@ -148,6 +166,7 @@ export function ComposerBar({ sessionId, attach = NO_SESSION_ATTACH }: ComposerB
       const combinedText = joinDictationText(dictationBaseRef.current, finalText);
       updateText(combinedText);
       dictationBaseRef.current = combinedText;
+      if (finalText.trim().length > 0) dictatedRef.current = true;
       if (useSettingsStore.getState().dictationMode === 'auto-send') {
         sendText(combinedText);
       } else {
@@ -187,7 +206,7 @@ export function ComposerBar({ sessionId, attach = NO_SESSION_ATTACH }: ComposerB
           testID="composer-input"
           multiline
           value={text}
-          onChangeText={updateText}
+          onChangeText={onChangeText}
           placeholder="Message the agent"
           style={[
             styles.input,

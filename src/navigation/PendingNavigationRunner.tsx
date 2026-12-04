@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { router } from 'expo-router';
+import { trackAnalyticsEvent } from '@/analytics/analytics';
 import { useBoardStore } from '@/state/boardStore';
 import {
   consumePendingNavigation,
@@ -93,6 +94,20 @@ function performPendingNavigation(navigation: PendingNavigation): void {
   });
 }
 
+/**
+ * `notification_opened` for usage analytics, once per performed tap and after
+ * the navigation, so it is counted on the screen the tap opened. Counted here
+ * rather than where the tap is resolved because src/notifications/ may not
+ * import the analytics door, and because here a tap superseded in the slot
+ * before it was performed is not counted. The category is sent only when the
+ * alert carried one.
+ */
+function countNotificationTap(navigation: PendingNavigation): void {
+  if (navigation.kind === 'reset-to-root' || navigation.fromNotification === undefined) return;
+  const { category } = navigation.fromNotification;
+  trackAnalyticsEvent('notification_opened', category === null ? {} : { category });
+}
+
 export function usePendingNavigation(): void {
   const pending = useSyncExternalStore(
     subscribePendingNavigation,
@@ -117,6 +132,7 @@ export function usePendingNavigation(): void {
     const consumed = consumePendingNavigation();
     if (!consumed) return;
     performPendingNavigation(consumed);
+    countNotificationTap(consumed);
   }, [pending]);
 }
 

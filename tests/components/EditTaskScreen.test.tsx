@@ -229,7 +229,7 @@ describe('EditTaskScreen', () => {
     it('saves a ready file alone, sending it as uploadIds, then clears the draft', async () => {
       setTask({});
       const [localId] = useAttachmentStore.getState().addPicked(DRAFT_KEY, 'project-1', 'hold', [
-        { uri: 'file:///cache/a.jpg', name: 'a.jpg', mediaType: 'image/jpeg', sizeBytes: 100, origin: 'photo', thumbUri: null },
+        { uri: 'file:///cache/a.jpg', name: 'a.jpg', mediaType: 'image/jpeg', sizeBytes: 100, origin: 'photo', source: 'photos', thumbUri: null },
       ]);
       await renderEditTaskScreen();
       expect(screen.getByTestId('edit-task-save').props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
@@ -248,7 +248,7 @@ describe('EditTaskScreen', () => {
 
     function pickHeld(status: 'ready' | 'sending' | 'failed'): string {
       const [localId] = useAttachmentStore.getState().addPicked(DRAFT_KEY, 'project-1', 'hold', [
-        { uri: 'file:///cache/a.jpg', name: 'a.jpg', mediaType: 'image/jpeg', sizeBytes: 100, origin: 'photo', thumbUri: null },
+        { uri: 'file:///cache/a.jpg', name: 'a.jpg', mediaType: 'image/jpeg', sizeBytes: 100, origin: 'photo', source: 'photos', thumbUri: null },
       ]);
       if (status === 'ready') useAttachmentStore.getState().update(localId, { status: 'ready', uploadId: 'upload-1', finished: true });
       if (status === 'failed') useAttachmentStore.getState().update(localId, { status: 'failed', failure: 'Not sent: over 10 MB' });
@@ -479,7 +479,7 @@ describe('EditTaskScreen description height cap', () => {
       });
       if (picked) {
         useAttachmentStore.getState().addPicked('edit:task-1', 'project-1', 'hold', [
-          { uri: 'file:///cache/a.jpg', name: 'a.jpg', mediaType: 'image/jpeg', sizeBytes: 100, origin: 'photo', thumbUri: null },
+          { uri: 'file:///cache/a.jpg', name: 'a.jpg', mediaType: 'image/jpeg', sizeBytes: 100, origin: 'photo', source: 'photos', thumbUri: null },
         ]);
       }
       mockWindowHeight(852);

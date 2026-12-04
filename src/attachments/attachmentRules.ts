@@ -86,6 +86,22 @@ export function attachmentCaption(item: {
 /** Where a picked file came from: Photos and Camera are `photo`, Files is `file`. */
 export type AttachmentOrigin = 'photo' | 'file';
 
+/**
+ * Which row of the source sheet picked a file. Finer than the origin, which
+ * decides the re-encode and cannot tell Photos from Camera: this one is what
+ * usage analytics counts a delivered file under (`attachment_sent`).
+ */
+export type AttachmentPickSource = 'photos' | 'camera' | 'files';
+
+/**
+ * The origin a source implies, the one place the mapping lives: Photos and
+ * Camera are `photo`, Files is `file`. The pickers set both fields from this,
+ * so a picked file can never carry an origin its source contradicts.
+ */
+export function attachmentOriginFor(source: AttachmentPickSource): AttachmentOrigin {
+  return source === 'files' ? 'file' : 'photo';
+}
+
 const EXTENSION_BY_MEDIA_TYPE: Readonly<Record<string, string>> = {
   'image/jpeg': 'jpg',
   'image/png': 'png',

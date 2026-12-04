@@ -200,7 +200,9 @@ src/
                   #   commits and only enqueues after that, so a call from outside React
                   #   fails or is lost (fatal through SDK 57: the iOS 0.6.3 build 13
                   #   cold-start crash). Also screenTracking: the root layout's ScreenTracker
-                  #   and the lens hook, which tell the crash reporter which screen is showing
+                  #   and the lens hook, which tell the crash reporter and usage analytics
+                  #   which screen is showing. The runner also counts a notification tap
+                  #   (notification_opened) once it has performed it
   state/           # Zustand stores (activity/board/transcript/diff/channel/settings/readingView/
                   #   resume/commandTerminal/workflow) + the non-Zustand terminalFeed PTY ring
                   #   buffers + connectionBreadcrumbs, which watches the channel and board
@@ -211,8 +213,30 @@ src/
                   #   reportContext (the screen and lens tags, the relay_dial_id tag and the
                   #   app's two breadcrumb trails) and reportVocabulary (the closed sets those
                   #   values come from, and the dial id's pinned format)
-  lib/             # Shared pure utilities (crypto polyfills)
+  analytics/       # Usage analytics to Kangentic's own Umami (task #173). analytics.ts is the
+                  #   one door call sites import and the only code that posts; umamiClient
+                  #   (pure: when a payload may leave), umamiPayload (pure: the body and the
+                  #   frozen User-Agents) and analyticsVocabulary (pure: the eight events, their
+                  #   closed data, the format pins and the page for each screen and lens).
+                  #   Banned from the same directories as Sentry (usage-analytics-scope.md)
+  lib/             # Shared pure utilities (crypto polyfills, randomUuid)
 ```
+
+**Usage analytics (task #173).** Store builds send a page view per screen and eight named
+events to `https://analytics.kangentic.com/api/send`, Umami's web payload with a random
+analytics ID as its `id`. The client sends nothing until the ID and the Settings switch are read,
+the pairing is known (nothing at all while it is the reviewer demo) and a first page exists; up
+to fifty payloads wait until then. A page is the route template from `useSegments()` plus the
+lens, so a task ID never reaches a URL, and a lens screen's view waits for its lens so one view
+carries both. Views stop in the background and the current one is re-sent on every return to the
+foreground, because Umami counts a day's users from that day's views. Each event is counted where
+the action succeeded: `message_sent` and `prompt_answered` once the desktop accepted them,
+`attachment_sent` once the file was delivered (pasted into a session, or carried by the task it
+rode), `task_created` and `task_moved` in their sheets' success paths, `paired` on the confirm
+screen, `notification_opened` in the pending-navigation runner, and `app_launch` queued by
+`startAnalytics()` after the settings hydrate. The directories banned from the crash reporter are
+banned from this door too, so they pass plain data out instead. Full detail: the Usage analytics
+section of [docs/security.md](security.md) and `.claude/rules/usage-analytics-scope.md`.
 
 Route files under `app/` are thin wrappers that render the matching `src/screens/` implementation
 (e.g. `app/pair.tsx` renders `PairingScanScreen`); this keeps the documented `src/` layout as the

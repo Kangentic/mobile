@@ -2,6 +2,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { trackAnalyticsEvent } from '@/analytics/analytics';
 import { Badge, Button, Icon, Row, SheetScrollerSlot, Stack, Text, sheetRowSurface, useTheme } from '@/components';
 import { CapabilityError } from '@/channel';
 import { moveTaskOptimistic } from '@/connection/actions';
@@ -97,6 +98,9 @@ export function MoveTaskScreen(): React.JSX.Element {
     })
       .then(() => {
         triggerHaptic('taskMoved');
+        // No data: column names are the person's own. The hub's Archive is
+        // not a move and is not counted (it goes through archiveTask).
+        trackAnalyticsEvent('task_moved', {});
         router.back();
       })
       .catch((error: unknown) => {

@@ -56,6 +56,13 @@ jest.mock('expo-notifications', () => ({
   getLastNotificationResponseAsync: jest.fn(() => Promise.resolve(null)),
 }));
 
+// Usage analytics' door is a no-op under jest (`__DEV__`), so the call is
+// recorded instead (task #173): the runner counts a notification tap.
+const mockTrackAnalyticsEvent = jest.fn();
+jest.mock('@/analytics/analytics', () => ({
+  trackAnalyticsEvent: (name: string, data: unknown) => mockTrackAnalyticsEvent(name, data),
+}));
+
 const mockDecryptPushBlob = jest.fn();
 jest.mock('@/notifications/pushDecrypt', () => ({
   ...jest.requireActual('@/notifications/pushDecrypt'),
@@ -120,6 +127,7 @@ describe('PendingNavigationRunner', () => {
     mockRouterCanDismiss.mockReturnValue(false);
     mockDecryptPushBlob.mockReset();
     mockDecryptPushBlob.mockResolvedValue(DECRYPTED);
+    mockTrackAnalyticsEvent.mockClear();
     // The slot is module state and vitest-style resetModules is not in play
     // here, so drain anything a previous case left behind.
     //
@@ -410,5 +418,65 @@ describe('PendingNavigationRunner', () => {
 
     expect(mockRouterPush).not.toHaveBeenCalled();
     expect(mockRouterNavigate).not.toHaveBeenCalled();
+  });
+
+  /**
+   * `notification_opened` (task #173). Counted HERE, where the tap is
+   * performed, because the tap router lives in a directory that may not import
+   * the analytics door: it passes the category out on the intent instead.
+   */
+  describe('usage analytics', () => {
+    it('counts a notification tap once, with its category, when the tap is performed', async () => {
+      mockDecryptPushBlob.mockResolvedValue({ ...DECRYPTED, data: { ...DECRYPTED.data, category: 'input-required' } });
+      await publishTap('analytics-category-notification');
+
+      await (await render(<PendingNavigationRunner />)).unmount();
+      await render(<PendingNavigationRunner />);
+
+      expect(mockTrackAnalyticsEvent).toHaveBeenCalledTimes(1);
+      expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('notification_opened', { category: 'input-required' });
+    });
+
+    it('counts a tap on an alert that names no category with no data', async () => {
+      await publishTap('analytics-no-category-notification');
+
+      await render(<PendingNavigationRunner />);
+
+      expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('notification_opened', {});
+    });
+
+    it.each([
+      ['open-task', { kind: 'open-task', taskId: 'task-1', projectId: 'project-1', sessionId: 'sess-1' }],
+      ['open-command-terminal', { kind: 'open-command-terminal', projectId: 'project-1', sessionId: 'terminal-sess-1' }],
+      ['open-project-board', { kind: 'open-project-board', projectId: 'project-1' }],
+      ['reset-to-root', { kind: 'reset-to-root' }],
+    ] as const)('counts nothing for a %s intent that is not a tap', async (_kind, intent) => {
+      publishPendingNavigation(intent);
+
+      await render(<PendingNavigationRunner />);
+
+      expect(mockRouterNavigate).toHaveBeenCalledTimes(1);
+      expect(mockTrackAnalyticsEvent).not.toHaveBeenCalled();
+    });
+
+    it('counts nothing for a tap superseded in the slot before it was performed', async () => {
+      publishPendingNavigation({
+        kind: 'open-task',
+        taskId: 'superseded-task',
+        projectId: 'superseded-project',
+        sessionId: 'superseded-session',
+        fromNotification: { category: 'turn-complete' },
+      });
+
+      await render(
+        <>
+          <PendingNavigationRunner />
+          <PublishNewerIntentDuringLayout />
+        </>,
+      );
+
+      expect(mockRouterNavigate).toHaveBeenCalledWith('/');
+      expect(mockTrackAnalyticsEvent).not.toHaveBeenCalled();
+    });
   });
 });

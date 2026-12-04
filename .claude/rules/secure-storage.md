@@ -42,6 +42,13 @@ both platforms; losing that key to a stolen or backed-up device is a full compro
   what keeps a restored backup from reconstituting a working paired client. Any change here
   changes what an attacker with a locked device can reach, so it also updates
   `docs/security.md`'s Key storage section.
+- **Settings take the default, except one.** The settings store writes its preferences with no
+  options (`WHEN_UNLOCKED`, which an encrypted iOS backup carries to a new phone, as a preference
+  should). The ONE settings key written `WHEN_UNLOCKED_THIS_DEVICE_ONLY` is `settings.analyticsId`
+  (task #173): the privacy policy says it identifies an install, and a restored backup carrying it
+  would make two phones one visitor. It is not a secret, but the device binding is what keeps the
+  policy true. A read that throws never replaces it (a Keychain hiccup at launch must not mint a
+  new visitor), and an unpair leaves it alone (`usage-analytics-scope.md`).
 - **A delete can throw, so a wipe attempts every delete.** expo-secure-store 58 made an iOS delete
   reject on any Keychain status other than success or not-found, where 57 ignored them all. A run of
   sequential awaits stops at the first failure and leaves the rest of the keys behind, so an unpair

@@ -54,6 +54,13 @@ jest.mock('@/connection/actions', () => ({
   moveTaskOptimistic: (input: unknown) => mockMoveTaskOptimistic(input),
 }));
 
+// Usage analytics' door is a no-op under jest (`__DEV__`), so the call is
+// recorded instead (task #173): `task_moved`, with no data at all.
+const mockTrackAnalyticsEvent = jest.fn();
+jest.mock('@/analytics/analytics', () => ({
+  trackAnalyticsEvent: (name: string, data: unknown) => mockTrackAnalyticsEvent(name, data),
+}));
+
 /** Two tasks already sitting in Doing, so an append is distinguishable from a hardcoded 0. */
 function seedBoard(): void {
   useBoardStore.setState({
@@ -133,6 +140,9 @@ describe('MoveTaskScreen', () => {
       targetPosition: 2,
     });
     expect(mockBack).toHaveBeenCalled();
+    // Counted once the move went through, with no task or column.
+    expect(mockTrackAnalyticsEvent).toHaveBeenCalledTimes(1);
+    expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('task_moved', {});
   });
 
   /**
@@ -159,6 +169,7 @@ describe('MoveTaskScreen', () => {
     });
     expect(screen.getByText('Move failed - check the connection')).toBeTruthy();
     expect(screen.queryByText('some transport blip')).toBeNull();
+    expect(mockTrackAnalyticsEvent).not.toHaveBeenCalled();
   });
 
   /**

@@ -58,6 +58,19 @@ jest.mock('@/observability/crashReporting', () => ({
   isCrashReportingInitialized: () => true,
 }));
 
+// Usage analytics' door (task #173) is a no-op under jest (`__DEV__`), so it is
+// recorded instead; its own rules are held in tests/unit/umamiClient.test.ts.
+// What this file pins is what the tracker HANDS it: the same template segments
+// the crash reporter gets, and one owner per lens report and clear.
+const mockReportAnalyticsScreen = jest.fn();
+const mockReportAnalyticsLens = jest.fn();
+const mockClearAnalyticsLens = jest.fn();
+jest.mock('@/analytics/analytics', () => ({
+  reportAnalyticsScreen: (segments: readonly string[]) => mockReportAnalyticsScreen(segments),
+  reportAnalyticsLens: (screen: string, lens: string, owner: string) => mockReportAnalyticsLens(screen, lens, owner),
+  clearAnalyticsLens: (screen: string, owner: string) => mockClearAnalyticsLens(screen, owner),
+}));
+
 const TASK_ID = 'a81f0c2e-7d14-4c9b-9f6e-2b5d3c1a0e77';
 
 type NavigationState = NonNullable<Parameters<typeof getRouteInfoFromState>[0]>;
@@ -132,6 +145,44 @@ beforeEach(() => {
   setReportedScreen(['devices']);
   mockSetTag.mockClear();
   mockAddBreadcrumb.mockClear();
+  mockReportAnalyticsScreen.mockClear();
+  mockReportAnalyticsLens.mockClear();
+  mockClearAnalyticsLens.mockClear();
+});
+
+describe('ScreenTracker and usage analytics', () => {
+  it("hands analytics the route template's segments, never the task id", async () => {
+    await render(
+      <RouteInfoContext.Provider value={getRouteInfoFromState(taskRouteState())}>
+        <ScreenTracker />
+        <LensReporter screenName="/task/[taskId]" lens="chat" />
+      </RouteInfoContext.Provider>,
+    );
+
+    expect(mockReportAnalyticsScreen).toHaveBeenLastCalledWith(['task', '[taskId]']);
+    expect(mockReportAnalyticsLens).toHaveBeenLastCalledWith('/task/[taskId]', 'chat', expect.any(String));
+    const everythingHanded = JSON.stringify([mockReportAnalyticsScreen.mock.calls, mockReportAnalyticsLens.mock.calls]);
+    expect(everythingHanded).not.toContain(TASK_ID);
+  });
+
+  it('clears a lens with the same owner that reported it, so only that instance forgets it', async () => {
+    const view = await render(
+      <RouteInfoContext.Provider value={getRouteInfoFromState(taskRouteState())}>
+        <ScreenTracker />
+        <LensReporter screenName="/task/[taskId]" lens="terminal" />
+      </RouteInfoContext.Provider>,
+    );
+    const reportedOwner = mockReportAnalyticsLens.mock.calls.at(-1)?.[2];
+    expect(typeof reportedOwner).toBe('string');
+
+    await view.rerender(
+      <RouteInfoContext.Provider value={getRouteInfoFromState(taskRouteState())}>
+        <ScreenTracker />
+      </RouteInfoContext.Provider>,
+    );
+
+    expect(mockClearAnalyticsLens).toHaveBeenCalledWith('/task/[taskId]', reportedOwner);
+  });
 });
 
 describe('ScreenTracker', () => {

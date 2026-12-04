@@ -137,7 +137,7 @@ describe('SessionInputBar', () => {
 
     function failPaste(): void {
       const [localId] = useAttachmentStore.getState().addPicked('sess-1', 'project-1', 'paste', [
-        { uri: 'file:///cache/a.jpg', name: 'a.jpg', mediaType: 'image/jpeg', sizeBytes: 100, origin: 'photo', thumbUri: null },
+        { uri: 'file:///cache/a.jpg', name: 'a.jpg', mediaType: 'image/jpeg', sizeBytes: 100, origin: 'photo', source: 'photos', thumbUri: null },
       ]);
       useAttachmentStore.getState().update(localId, { status: 'failed', failure: 'Not sent', uploadId: 'upload-1', finished: true });
     }

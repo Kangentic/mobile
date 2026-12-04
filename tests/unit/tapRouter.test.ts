@@ -113,6 +113,8 @@ const DECRYPTED_TARGET = {
   taskId: 'task-1',
   projectId: 'project-1',
   sessionId: 'sess-1',
+  // The fixture's data carries no category, so the tap's category is null.
+  fromNotification: { category: null },
 };
 
 /**
@@ -136,6 +138,7 @@ const COMMAND_TERMINAL_TARGET = {
   kind: 'open-command-terminal',
   projectId: 'project-1',
   sessionId: 'terminal-sess-1',
+  fromNotification: { category: null },
 };
 
 /**
@@ -158,6 +161,7 @@ const WORKFLOW_COMPLETE_PRESS_DATA = DECRYPTED_WORKFLOW_COMPLETE.data;
 const PROJECT_BOARD_TARGET = {
   kind: 'open-project-board',
   projectId: 'home-project',
+  fromNotification: { category: 'workflow-complete' },
 };
 
 describe('tapRouter - iOS push responses', () => {
@@ -187,7 +191,7 @@ describe('tapRouter - iOS push responses', () => {
 
     await tapRouter.routeFromPushResponse(pushResponse({ blob: 'sealed-blob' }));
 
-    expect(published).toEqual([{ kind: 'open-task', taskId: 'task-1', projectId: 'project-1', sessionId: '' }]);
+    expect(published).toEqual([{ kind: 'open-task', taskId: 'task-1', projectId: 'project-1', sessionId: '', fromNotification: { category: 'input-required' } }]);
   });
 
   it('decrypts the tapped blob and publishes the task open, with no lens, so the screen opens the remembered one', async () => {
@@ -555,7 +559,7 @@ describe('tapRouter - Android notifee presses', () => {
     await flushMicrotasks();
 
     expect(published).toEqual([
-      { kind: 'open-task', taskId: 'task-9', projectId: 'project-9', sessionId: 'sess-9' },
+      { kind: 'open-task', taskId: 'task-9', projectId: 'project-9', sessionId: 'sess-9', fromNotification: { category: null } },
     ]);
   });
 
@@ -711,7 +715,7 @@ describe('tapRouter - Android notifee presses', () => {
 
     expect(decryptPushBlobMock).not.toHaveBeenCalled();
     expect(published).toEqual([
-      { kind: 'open-task', taskId: 'task-9', projectId: 'project-9', sessionId: 'sess-9' },
+      { kind: 'open-task', taskId: 'task-9', projectId: 'project-9', sessionId: 'sess-9', fromNotification: { category: null } },
     ]);
   });
 
@@ -733,7 +737,7 @@ describe('tapRouter - Android notifee presses', () => {
       },
     });
 
-    expect(published).toEqual([{ kind: 'open-task', taskId: 'task-9', projectId: 'project-9', sessionId: '' }]);
+    expect(published).toEqual([{ kind: 'open-task', taskId: 'task-9', projectId: 'project-9', sessionId: '', fromNotification: { category: 'input-required' } }]);
   });
 
   /**
@@ -841,7 +845,7 @@ describe('tapRouter - Android notifee presses', () => {
 
     expect(published).toEqual([
       COMMAND_TERMINAL_TARGET,
-      { kind: 'open-task', taskId: 'task-9', projectId: 'project-9', sessionId: 'sess-9' },
+      { kind: 'open-task', taskId: 'task-9', projectId: 'project-9', sessionId: 'sess-9', fromNotification: { category: null } },
       COMMAND_TERMINAL_TARGET,
     ]);
   });
@@ -875,8 +879,8 @@ describe('tapRouter - Android notifee presses', () => {
       },
     });
 
-    expect(published).toEqual([{ kind: 'open-command-terminal', projectId: 'project-1', sessionId: 'sess-term' }]);
-    expect(published[0]).toStrictEqual({ kind: 'open-command-terminal', projectId: 'project-1', sessionId: 'sess-term' });
+    expect(published).toEqual([{ kind: 'open-command-terminal', projectId: 'project-1', sessionId: 'sess-term', fromNotification: { category: null } }]);
+    expect(published[0]).toStrictEqual({ kind: 'open-command-terminal', projectId: 'project-1', sessionId: 'sess-term', fromNotification: { category: null } });
   });
 
   it('publishes nothing for a local Command Terminal press with neither a task id nor a session id', async () => {

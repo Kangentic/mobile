@@ -1,8 +1,9 @@
 import { UNKNOWN_UPLOAD_ERROR_CODE } from '@kangentic/protocol';
+import { trackAnalyticsEvent } from '@/analytics/analytics';
 import { CapabilityError } from '@/channel';
 import { deleteCachedCopy, prepareAttachment, readAttachmentPiece } from '@/attachments/attachmentPicker';
 import { ATTACHMENTS_PER_DRAFT_MAX } from '@/attachments/attachmentRules';
-import type { AttachmentDelivery } from '@/attachments/attachmentTargets';
+import { isTaskSheetDraft, type AttachmentDelivery } from '@/attachments/attachmentTargets';
 import { reportHandledError } from '@/observability/crashReporting';
 import { RESTARTED_UPLOAD, selectDraftItems, useAttachmentStore, type AttachmentItem, type PickedAttachment } from '@/state/attachmentStore';
 import { useChannelStore } from '@/state/channelStore';
@@ -55,6 +56,16 @@ function installWorkingCopyCleanup(): void {
   });
 }
 
+/**
+ * `attachment_sent` for usage analytics: which source sheet row picked the file
+ * and where it went, never its name, type or size. Called once per item, at
+ * delivery (a paste into the agent, or a send, Create or Save that carried it),
+ * just before the item leaves the store, so it cannot be counted twice.
+ */
+function countDelivered(item: AttachmentItem): void {
+  trackAnalyticsEvent('attachment_sent', { source: item.source, to: isTaskSheetDraft(item.draftKey) ? 'task' : 'session' });
+}
+
 let uploader: AttachmentUploader | null = null;
 
 function attachmentUploader(): AttachmentUploader {
@@ -76,6 +87,7 @@ function attachmentUploader(): AttachmentUploader {
       readPiece: readAttachmentPiece,
       paste: pasteUploads,
       reportUnexpected: (error) => reportHandledError('attachment-upload', error),
+      onDelivered: countDelivered,
     });
   }
   return uploader;
@@ -140,7 +152,9 @@ export function clearSentAttachments(draftKey: string, sentUploadIds: readonly s
   const sent = new Set(sentUploadIds);
   const store = useAttachmentStore.getState();
   for (const item of selectDraftItems(store, draftKey, delivery)) {
-    if (item.uploadId !== null && sent.has(item.uploadId)) store.remove(item.localId);
+    if (item.uploadId === null || !sent.has(item.uploadId)) continue;
+    countDelivered(item);
+    store.remove(item.localId);
   }
 }
 

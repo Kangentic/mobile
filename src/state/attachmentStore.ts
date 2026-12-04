@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { AttachmentOrigin, AttachmentStatus } from '@/attachments/attachmentRules';
+import type { AttachmentOrigin, AttachmentPickSource, AttachmentStatus } from '@/attachments/attachmentRules';
 import type { AttachmentDelivery } from '@/attachments/attachmentTargets';
 
 /**
@@ -22,6 +22,8 @@ export interface AttachmentItem {
   /** `paste` (Terminal lens): pasted into the agent as soon as it arrives. `hold`: waits for Send, Create or Save. */
   delivery: AttachmentDelivery;
   origin: AttachmentOrigin;
+  /** The source sheet row that picked it, counted by usage analytics once it is delivered. */
+  source: AttachmentPickSource;
   /** The name it is sent under and shown by: a re-encoded picture's ends `.jpg`. */
   name: string;
   mediaType: string;
@@ -50,6 +52,7 @@ export interface PickedAttachment {
   mediaType: string;
   sizeBytes: number | null;
   origin: AttachmentOrigin;
+  source: AttachmentPickSource;
   thumbUri: string | null;
 }
 
@@ -109,6 +112,7 @@ export const useAttachmentStore = create<AttachmentStoreState>((set) => ({
           projectId,
           delivery,
           origin: file.origin,
+          source: file.source,
           name: file.name,
           mediaType: file.mediaType,
           sizeBytes: file.sizeBytes,

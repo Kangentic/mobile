@@ -302,6 +302,21 @@ jobs:
           echo "EXPO_PUBLIC_KANGENTIC_CRASHTEST=1" >> "$GITHUB_ENV"
           echo "::notice::Crash-test rows are enabled in Settings for this build. Do not submit this artifact to a store track."
 
+      # Usage analytics (task #173) are sent by STORE builds only: the
+      # production profile, never a crash-test build. Without this flag
+      # src/analytics/analytics.ts makes no client and sends nothing, so every
+      # other profile, every local build, the e2e APK and any fork send nothing.
+      # Same pre-prebuild requirement as the exports above (Metro inlines
+      # EXPO_PUBLIC_*); tests/unit/buildWorkflow.test.ts locks the order and
+      # this condition. Never in eas.json: a value there reaches every profile
+      # and the EAS cloud fallback.
+      - name: Export the analytics build flag
+        if: env.BUILD_PROFILE == 'production' && env.CRASH_TEST != 'true'
+        run: |
+          set -euo pipefail
+          echo "EXPO_PUBLIC_KANGENTIC_ANALYTICS=1" >> "$GITHUB_ENV"
+          echo "Usage analytics are compiled into this build (store build)."
+
       - name: Resolve the build plan
         id: plan
         run: |

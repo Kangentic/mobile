@@ -338,6 +338,14 @@ per-device key expiry, so a lost phone is not trusted forever even if revocation
   exception to the sentence above: they pass no options at all, so they take
   expo-secure-store's default `WHEN_UNLOCKED` and ARE backup-portable. That is deliberate -
   they hold no secret - but it means "device-bound" describes the keys, not the whole store.
+  **One settings item is not a preference and is device-bound:** the usage analytics ID under
+  `settings.analyticsId` (task #173, see Usage analytics below) is read and written with
+  `WHEN_UNLOCKED_THIS_DEVICE_ONLY`, so a backup restored onto another phone does not carry it and
+  two phones never report under one ID. It is not a secret either, but the privacy policy
+  promises it identifies one install. An iPhone keeps it across a reinstall, as it keeps every
+  Keychain item; Android's Keystore-backed store does not survive an uninstall, and the
+  expo-secure-store config plugin's default (`configureAndroidBackup`) keeps it out of Android
+  backup, so a reinstall there makes a new one. It survives an unpair, which is a pairing change, not a new install.
 
 - **An unpair attempts every delete.** Since expo-secure-store 58 an iOS delete rejects on any
   Keychain status other than success or not-found, so a run of sequential deletes could stop at
@@ -346,7 +354,7 @@ per-device key expiry, so a lost phone is not trusted forever even if revocation
   finishes them all and rethrows the first error afterwards.
 
 - **Two accessibility classes, and the difference is deliberate.** The identity key, the trust
-  anchor and the last-registered Expo push token use
+  anchor, the last-registered Expo push token and the usage analytics ID (above) use
   `SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY`: nothing outside
   the app reads them, so they can require an unlocked device. The two items the iOS Notification
   Service Extension reads - the push-decrypt key and `push.identity.pk` - use
@@ -446,6 +454,12 @@ webhook (`kangentic-relay`'s `src/admission.ts`, `ADMISSION_WEBHOOK_URL`) posts 
 slot id and raw URL, which now carries `dial`, to that control-plane service, so whatever that
 service keeps is part of the same join.
 
+Usage analytics add a join of the weaker kind, with no shared identifier at all: Kangentic runs
+both the analytics server and the hosted relay, and each sees the phone's IP address and when it
+talks, so the two records can be lined up by address and time (see Usage analytics below). A
+self-hosted relay's records are not Kangentic's to line up, though the `paired` event does tell
+the analytics server whether an install uses the hosted relay or its own.
+
 ## Push privacy
 
 Push notifications are ciphertext plus a generic placeholder only (see
@@ -459,7 +473,10 @@ treatment. On-device decrypt lives in
 `src/notifications/pushDecrypt.ts`: the envelope is sealed with a device-generated push key and
 this phone's static public key as the AAD, opened with a 24h staleness / 5min future-skew
 window, and any failure (missing key, wrong key, wrong recipient, tamper, malformed, stale)
-returns the placeholder. Decrypted content is never logged.
+returns the placeholder. Decrypted content is never logged. One decrypted field does leave the
+phone, off the push path: when the person TAPS an alert, its category (one of the protocol's
+closed `PUSH_CATEGORIES`, never its title or snippet) rides usage analytics' `notification_opened`
+event, under the Usage analytics switch (see Usage analytics below).
 
 Both platforms decrypt before display now. Android does it in a headless `expo-task-manager`
 task that hands the result to Notifee to display, Notifee owning display rather than receipt
@@ -807,7 +824,9 @@ default elsewhere; all four were re-confirmed as keep-off by the 2026-09-11 capt
 per-control consequences are recorded in the crash reporting section of
 `docs/developer-guide.md`. **Session tracking** is disabled: it produces crash-free rate, a
 genuinely useful stability metric, but it is a per-foreground ping and therefore usage
-telemetry, which this app tells users it does not collect. **A user identifier** is stripped
+telemetry, which this app sends only to its own Umami server under the Usage analytics switch
+(see Usage analytics below). Crash reports have no switch, so usage data riding Sentry would
+escape the one control the user has over it. **A user identifier** is stripped
 from every JS-captured event (`scrubEvent`); the native per-install identifier above is
 disclosed, not added to. **Captured failed requests** are off, because the capture carries
 request URLs. **Sampling** is not used; every error is sent, because the volume is low and the
@@ -820,6 +839,66 @@ no code change. Removing the dependency outright is four edits, not one: drop it
 to `getDefaultConfig`, and remove the conditional plugin entry from `app.config.ts`. The last two
 matter, because leaving either behind after uninstalling the package breaks Metro startup and
 prebuild respectively.
+
+## Usage analytics
+
+Since task #173 the store builds send usage analytics to Kangentic's own Umami server
+(`https://analytics.kangentic.com/api/send`, website `e19c12ef-3990-42d6-b835-98ea37a5fdec`,
+hostname `mobile.kangentic.com`): a page view per screen and eight named events. The rules live
+in `.claude/rules/usage-analytics-scope.md`; this is what they mean for the threat model.
+
+- **What leaves.** The route TEMPLATE plus the lens (`/task/[taskId]/chat`, never a task ID), an
+  event name from a closed set of eight, and event data whose every value is a closed-set string,
+  a boolean or a small count, checked at runtime by `src/analytics/umamiClient.ts` against
+  `src/analytics/analyticsVocabulary.ts` whatever the caller's types said. The only values outside
+  a closed set are format-pinned: app version, build, OS version, language, screen size and the
+  analytics ID. No typed text, no names, no task, project, session or upload ID, no file name, no
+  relay address (only `hosted` for exactly `relay.kangentic.com`, else `self-hosted`), no error
+  text. No content and no key from the session channel ever reaches the door: it is not a channel
+  peer and holds no key. Three events do follow from the channel, as counts: `prompt_answered`
+  and `message_sent` once the desktop accepted the answer or the message, and
+  `notification_opened`, which carries the tapped alert's CATEGORY when it had one. The category
+  comes from the decrypted push envelope (or the local alert's data) and is one of the protocol's
+  `PUSH_CATEGORIES` (for example `input-required`), checked against that closed set at the door,
+  so the analytics server learns which kind of alert was opened, never its text.
+- **The identifier.** A random version 4 UUID made on the phone (`src/lib/randomUuid.ts`, from
+  the polyfilled CSPRNG), sent only as Umami's `id` and never inside event data, stored as
+  described under Key storage. It is unrelated to the crash reporter's per-install ID, the device
+  identity key, the push token and the pairing: no code path sends two of them to one place. No
+  identifier joins them, but timing and an IP address can: the analytics server and a
+  Kangentic-hosted relay are both Kangentic's, and each sees the phone's IP address and when it
+  talks, so the two records could be lined up by address and time (a self-hosted relay's are not
+  ours to line up). The
+  Settings screen shows it as selectable text so a person can quote it to have their events
+  deleted; the server's runbook swaps it for a random ID on every event older than 13 months.
+- **The User-Agent is frozen and browser-shaped**, one string each for Android, iPhone and iPad
+  (`src/analytics/umamiPayload.ts`). Umami reads the OS from it and drops a request it takes for a
+  bot, and a string that moved with every app or OS update would count a new visitor each time.
+  So it carries no real version: the real OS version rides `app_launch`.
+- **The server sees the IP address**, as any request reveals it. Umami keeps the country, region
+  and city it points to and stores no address; the visitor hash it computes includes the IP, the
+  User-Agent and a fixed salt, plus the ID. Cloudflare sits in front of it. Both are processors,
+  named in the privacy policy without naming the hosting provider (the maintainer's call).
+- **Transport.** HTTPS, one POST per payload, a ten second ceiling, fire and forget: a failure is
+  dropped, never retried, never written to disk and never reported to Sentry. At most fifty
+  payloads wait in memory for the ID, the switch and the pairing to be known.
+- **When nothing is sent.** Any build without `EXPO_PUBLIC_KANGENTIC_ANALYTICS=1`, which only
+  `build-android.yml`'s production profile (never a crash test) and `build-ios.yml`'s device job
+  export, so a dev client, a build from source, every CI emulator and simulator run and the EAS
+  cloud fallback send nothing; any `__DEV__` bundle; while the Usage analytics switch is off
+  (turning it off drops what was waiting); while paired with the reviewer demo
+  (`channelStore.demoPairing`, written beside `pairedState`); in a headless push launch,
+  which never starts React; and for the whole launch when the Keychain would not read or store
+  the analytics ID, because an ID that is not kept would count a new visitor on every launch.
+- **Confinement.** The pairing, channel, notification, demo and devsupport directories and
+  `app/+native-intent.ts` cannot import the door (`eslint.config.mjs`,
+  `tests/unit/analyticsConfinement.test.ts`). They pass plain data out: the pairing returns its
+  relay address and the confirm screen classifies it; a notification tap's category rides the
+  pending-navigation slot and the runner counts it.
+- **Separate from crash reporting, in both directions.** The door imports neither Sentry nor the
+  observability door, and the switch stops analytics only: crash reports have no switch (the
+  2026-10-06 decision that a report always carries what is needed to fix it). The desktop differs:
+  its `KANGENTIC_TELEMETRY=0` stops both.
 
 ## Reporting a vulnerability
 

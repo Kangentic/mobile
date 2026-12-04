@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'expo-router';
+import { trackAnalyticsEvent } from '@/analytics/analytics';
+import { relayKindFor } from '@/analytics/analyticsVocabulary';
 import { Screen, Stack, Text, Button, Overseer, overseerOneShotDurationMs, useTheme } from '@/components';
+import { isDemoAnchor } from '@/demo/demoIdentity';
 import { triggerHaptic } from '@/lib/haptics';
 import { usePairingStore } from '@/state/pairingStore';
 import { confirmActivePairing, rejectActivePairing } from '@/pairing/activePairing';
@@ -49,13 +52,18 @@ export function PairingConfirmScreen(): React.JSX.Element {
     setIsConfirming(true);
     setConfirmError(null);
     try {
-      await confirmActivePairing();
+      const pinned = await confirmActivePairing();
       triggerHaptic('pairingSucceeded');
       // A new pairing replaces the trust context: clear the previous
       // desktop's content before the fresh bootstrap repopulates.
       wipeDesktopContent();
       // Pick the freshly saved trust anchor up without an app restart.
       reconnectNow();
+      // Counted after the pairing's own work, on success only, as signed off
+      // for task #173: no failure is counted, and the relay leaves only as hosted or
+      // self-hosted. The demo code is App Review, not a user, so it is not
+      // counted at all.
+      if (!isDemoAnchor(pinned)) trackAnalyticsEvent('paired', { relay: relayKindFor(pinned.relayAddress) });
       // Let the success state's Overseer wave land before leaving; the store
       // is already 'paired', so the success branch below is what shows.
       const successHoldMs = overseerOneShotDurationMs['wave-once'] + theme.motion.durations.slow;

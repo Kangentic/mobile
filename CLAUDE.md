@@ -319,6 +319,17 @@ src/
                   #   nothing; each state once per connection cycle, so a retry loop or a busy
                   #   board cannot spend the trail)
   voice/          # Dictation hook over the OS speech engines (expo-speech-recognition)
+  analytics/      # Usage analytics to Kangentic's own Umami (task #173): a page view per screen
+                  #   and eight named events, store builds only (EXPO_PUBLIC_KANGENTIC_ANALYTICS,
+                  #   exported by build-android.yml's production profile and build-ios.yml's
+                  #   device job alone), under the Settings Usage analytics switch, nothing while
+                  #   the demo is paired. analytics.ts is the ONE DOOR call sites import and the
+                  #   only code that posts; umamiClient (pure: when a payload may leave),
+                  #   umamiPayload (pure: the body, the frozen User-Agents) and
+                  #   analyticsVocabulary (pure: the closed event data, the format pins, the page
+                  #   per screen and lens). Banned from the same directories as Sentry, and
+                  #   separate from it: the switch never stops crash reports. See
+                  #   usage-analytics-scope.md
   observability/  # Sentry crash reporting - the only module allowed to import the SDK, plus the
                   #   pure event/breadcrumb scrubber (see crash-reporting-scope.md). Two capture
                   #   calls live behind it: reportCaughtError (the error boundaries: the root
@@ -763,6 +774,12 @@ names its enforcement (live now, or planned where mechanical coverage does not e
   things the app itself adds to a report (`src/observability/`, `src/pairing/`,
   `src/channel/`, `src/demo/`, `src/devsupport/`, `src/notifications/`, `app/+native-intent.ts`,
   `src/navigation/screenTracking.tsx`, `src/state/connectionBreadcrumbs.ts`).
+- `usage-analytics-scope.md` - one door to Umami; closed event names and data checked at runtime,
+  the format-pinned values listed exhaustively, never content; the analytics ID only as Umami's
+  `id`; separate from crash reporting; store builds only; nothing from the demo; any change also
+  updates the privacy policy, the store answers and the manifest (`src/analytics/`, the screen
+  tracker, the pending-navigation runner, the event call sites, the two build workflows,
+  `app.config.ts`, `docs/privacy-policy.md`).
 - `expo-cng.md` - no hand-edited `ios/`/`android/`; native config via config plugins; SDK-resolved
   dependency installs via `expo install` (`app.json`, `app.config.*`, `eas.json`, `plugins/`,
   `ios/`, `android/`, `package.json`, `package-lock.json`).

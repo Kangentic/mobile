@@ -5,6 +5,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
+import { startAnalytics } from '@/analytics/analytics';
 import { ThemeProvider, useTheme } from '@/components';
 import { startConnectionLifecycle } from '@/connection/connectionManager';
 import { traceConnection } from '@/devsupport/connectionTrace';
@@ -70,6 +71,10 @@ export default function RootLayout(): React.JSX.Element {
         .finally(() => {
           traceConnection('settings-hydrated');
           void SplashScreen.hideAsync().catch(() => undefined);
+          // Usage analytics needs the analytics ID and the switch, both read
+          // by hydrate, and inherits its deferral past an iOS background
+          // launch. A no-op outside store builds. See src/analytics/analytics.ts.
+          startAnalytics();
         });
     });
   }, []);

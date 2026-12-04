@@ -54,8 +54,20 @@ export async function beginPairing(payload: PairingQrPayload, deviceName: string
   await machine.start();
 }
 
+/**
+ * What `confirmActivePairing` pinned: the two non-secret halves of the trust
+ * anchor, both from the QR. Returned so the confirm screen can count the
+ * pairing for usage analytics (whether it is the demo, and whether the relay
+ * is ours) without this module importing either analytics or the demo, and
+ * without the relay address itself going anywhere.
+ */
+export interface ConfirmedPairing {
+  desktopStaticPublicKey: Uint8Array;
+  relayAddress: string;
+}
+
 /** Pins the desktop's static key (already known from the QR) as the trust anchor, then completes the ceremony. */
-export async function confirmActivePairing(): Promise<void> {
+export async function confirmActivePairing(): Promise<ConfirmedPairing> {
   if (!activeMachine || !activePayload) throw new Error('No active pairing to confirm');
   // Only pin the anchor once we know the machine can actually confirm: a
   // timeout/error/reject may have raced the user's tap, and persisting the
@@ -64,11 +76,11 @@ export async function confirmActivePairing(): Promise<void> {
   if (machine.getState().status !== 'awaiting-sas') {
     throw new Error(`Cannot confirm pairing while state is "${machine.getState().status}"`);
   }
-  await trustAnchorStore.save({
+  const pinned: ConfirmedPairing = {
     desktopStaticPublicKey: activePayload.desktopStaticPublicKey,
     relayAddress: activePayload.relayAddress,
-    pairedAt: new Date().toISOString(),
-  });
+  };
+  await trustAnchorStore.save({ ...pinned, pairedAt: new Date().toISOString() });
   try {
     machine.confirm();
   } catch (error) {
@@ -82,6 +94,7 @@ export async function confirmActivePairing(): Promise<void> {
     }
     throw error;
   }
+  return pinned;
 }
 
 export function rejectActivePairing(): void {

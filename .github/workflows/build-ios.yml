@@ -1381,6 +1381,20 @@ jobs:
         if: env.HAS_SENTRY != 'true'
         run: echo "::notice::SENTRY_AUTH_TOKEN/SENTRY_DSN are not both set. This build ships with crash reporting inert and uploads no symbols."
 
+      # Usage analytics (task #173) are sent by STORE builds only, and this job
+      # is the one that builds for the store: the signed .ipa that TestFlight
+      # and the App Store get. Unconditional, because this job honours neither
+      # probe flag (see the refusal step at its top). The simulator job never
+      # gets the flag, so the store capture, the crash-test and NSE-probe runs
+      # and every compile check send nothing. Same pre-prebuild requirement as
+      # build-android.yml's step of the same name; tests/unit/buildWorkflow.test.ts
+      # locks both.
+      - name: Export the analytics build flag
+        run: |
+          set -euo pipefail
+          echo "EXPO_PUBLIC_KANGENTIC_ANALYTICS=1" >> "$GITHUB_ENV"
+          echo "Usage analytics are compiled into this build (store build)."
+
       - name: Generate the native iOS project
         run: npx expo prebuild --platform ios --no-install
 
