@@ -117,6 +117,10 @@ let currentScreen: ScreenName = 'none';
  *    TAGS at once and HOLDS the breadcrumb until the lens arrives (see
  *    `crumbHeld`), so the trail gets one entry per arrival carrying the real
  *    pair, whichever reporter spoke first.
+ *
+ * Usage analytics' `UmamiClient` (src/analytics/umamiClient.ts) applies these
+ * same three rules to its page views (its `viewHeld` is this `crumbHeld`), fed
+ * by the same two reporters. A change to one rule here changes it there too.
  */
 const lensByScreen = new Map<LensScreenName, { lens: ScreenLens; owner: string }>();
 

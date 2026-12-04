@@ -40,6 +40,12 @@ so it is E2E-encrypted or it is nothing.
 - The plaintext `{ taskTitle, snippet, state }` shape exists only inside the
   encrypt-on-desktop / decrypt-on-device boundary; it must never be serialized or transmitted
   as-is.
+- **One decrypted field leaves, and only as a count.** When the person taps an alert, its
+  category (one of the protocol's closed `PUSH_CATEGORIES`) rides the pending-navigation slot to
+  usage analytics' `notification_opened` event, checked against that closed set at the door and
+  under the Usage analytics switch (`usage-analytics-scope.md`). Never the title, the snippet or
+  any other field. A new decrypted field on that path is a privacy-policy change, and
+  `docs/security.md`'s Push privacy section says so.
 
 ## Enforcement (self-maintaining)
 

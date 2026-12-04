@@ -118,6 +118,44 @@ describe('channelStore', () => {
     });
   });
 
+  describe('demoPairing', () => {
+    it('is only ever true while paired: an unpaired write drops the flag', () => {
+      useChannelStore.setState({ demoPairing: true });
+
+      useChannelStore.getState().setPairedState('unpaired', true);
+
+      expect(useChannelStore.getState().pairedState).toBe('unpaired');
+      expect(useChannelStore.getState().demoPairing).toBe(false);
+    });
+
+    it('is true for a paired write that says so, written in the same update as pairedState', () => {
+      const observed: [string, boolean][] = [];
+      const unsubscribe = useChannelStore.subscribe((state) => observed.push([state.pairedState, state.demoPairing]));
+
+      useChannelStore.getState().setPairedState('paired', true);
+      unsubscribe();
+
+      expect(observed).toEqual([['paired', true]]);
+    });
+
+    it('survives reset, like pairedState', () => {
+      useChannelStore.getState().setPairedState('paired', true);
+
+      useChannelStore.getState().reset();
+
+      expect(useChannelStore.getState().pairedState).toBe('paired');
+      expect(useChannelStore.getState().demoPairing).toBe(true);
+    });
+
+    it('a later paired write without the flag is a real pairing again', () => {
+      useChannelStore.getState().setPairedState('paired', true);
+
+      useChannelStore.getState().setPairedState('paired');
+
+      expect(useChannelStore.getState().demoPairing).toBe(false);
+    });
+  });
+
   describe('reset', () => {
     it('zeroes rekeyCount (a fresh connection starts its own count) while relayUrl and pairedState survive', () => {
       useChannelStore.getState().setRelayUrl('wss://relay.example.test');
