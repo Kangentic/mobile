@@ -370,7 +370,13 @@ async function performOpenConnection(): Promise<void> {
   // __DEV__-gated, so Metro keeps mockDesktop and its fixtures in the release
   // graph. That is deliberate and approved (see the demo module's header and
   // .github/scripts/capture-ios-screenshots.sh).
-  if (!mockDesktop && !devPairing && isDemoAnchor(anchor)) {
+  //
+  // Also published on the channel store with 'paired' below, in the same
+  // update, so usage analytics can tell the demo from a real pairing before it
+  // sends anything (src/analytics/analytics.ts). The mock and dev-pairing rigs
+  // are never the demo.
+  const demoPairing = !mockDesktop && !devPairing && isDemoAnchor(anchor);
+  if (demoPairing) {
     const { createMockDesktop } = await import('./mockDesktop');
     mockDesktop = createMockDesktop({
       identity: await deviceIdentityManager.getIdentity(),
@@ -394,7 +400,7 @@ async function performOpenConnection(): Promise<void> {
   }
   pushRegistrationDesktopKeyHex = anchorDesktopKeyHex;
 
-  useChannelStore.getState().setPairedState('paired');
+  useChannelStore.getState().setPairedState('paired', demoPairing);
   // Read BEFORE calling getIdentity(): the call itself populates the cache,
   // so checking after would always read true.
   const identityWasCached = deviceIdentityManager.hasCachedIdentity();

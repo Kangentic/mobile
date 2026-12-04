@@ -1,6 +1,6 @@
 # Kangentic Privacy Policy
 
-Last updated: 2026-12-01
+Last updated: 2026-12-04
 
 Kangentic Mobile is a remote-control companion for agent sessions running in the desktop
 Kangentic app. This policy explains what the app accesses and why.
@@ -36,7 +36,7 @@ Kangentic app. This policy explains what the app accesses and why.
 When the app crashes or hits an unexpected error, official builds send a crash report to
 [Sentry](https://sentry.io), a third-party error-monitoring service, so the fault can be found
 and fixed. This is diagnostics, not analytics: a report is sent only when the app breaks, and
-nothing is sent while it is working.
+nothing is sent to Sentry while it is working.
 
 A crash report contains the technical details of the failure and the state the app itself was
 in. It says which screen was open, by the fixed name the app gives that screen, and never which
@@ -110,15 +110,34 @@ report of the app failing, and we would rather declare it than argue it is somet
 Builds you compile yourself from the open-source repository have crash reporting switched off
 entirely and send nothing.
 
+## Usage analytics
+
+Official builds send usage analytics to Kangentic's own server, which runs Umami, an open-source
+analytics platform. They say which screens you open and when you answer a prompt, send a message,
+send a photo or file, create or move a task, pair with a desktop (and whether through our relay or
+your own), or open a notification (and which kind of alert it was, such as input required), with
+the app version, your phone's OS version and screen size, and your language. Never what you type,
+what your agents do, or which task, project or desktop.
+
+No cookies. Your IP address gives the country, region and city it points to, and is never stored.
+A random analytics ID, made on your phone and not linked to your name, email or any account, is
+sent with each event. After 13 months it is replaced, so older events cannot be traced to an
+install. On Android a reinstall makes a new ID; an iPhone keeps it, as it keeps the app's other
+settings.
+
+You can turn this off in Settings, under Privacy. That stops usage analytics only; crash reports,
+described above, are not affected. To have your data deleted, email the analytics ID shown there to
+support@kangentic.com (please not a public GitHub issue, which would tie the ID to your account);
+we delete every event carrying it within 30 days. Events older than 13 months no longer carry the
+ID and cannot be found. We rely on our legitimate interest in improving the app. Builds you compile
+yourself send nothing.
+
 ## What the app does not do
 
 - **No account.** Pairing, transport, and notification code have no dependency on any Kangentic
   account or entitlement system. There is nothing to sign up for and no account data to collect.
-- **No usage analytics or tracking.** The app has no analytics SDK and reports no usage events.
-  While it is working it sends nothing about what you do in it: not which features you open, not
-  how long or how often you use it. The only thing it ever reports about itself is a failure, as
-  described above, and that one report names the screens that were open in the lead-up to it.
-  Nothing in it is used to build a behavioural profile.
+- **No tracking.** Nothing is shared with advertisers or data brokers, and nothing links the
+  app's data to you.
 - **No sharing of your content with third parties.** The relay that carries traffic between your
   phone and desktop forwards encrypted ciphertext only, is self-hostable, and cannot read message
   content. Crash reports carry no session content either.
@@ -141,6 +160,10 @@ metadata. We would rather say so than imply otherwise.
 - **Crash reporting** goes to Sentry, and only when the app actually fails. Sending a crash
   report necessarily reveals your device's IP address to Sentry, as any network request does,
   and Sentry uses it to attach the approximate city-level location described above.
+- **Usage analytics** go to Kangentic's analytics server at analytics.kangentic.com, in Ashburn,
+  Virginia, in the United States, behind Cloudflare. Our hosting provider and Cloudflare process
+  them as our processors, and we share them with no one else. The server sees your IP address, as any
+  request reveals it, and keeps only the country, region and city it points to.
 
 ## Data storage
 
@@ -149,8 +172,9 @@ Pairing keys and trust anchors are stored using your device's secure hardware-ba
 device while the app is running: it is never written to a Kangentic-operated server, nor to any
 third-party service. A photo or file you choose to send is stored by your own paired desktop, in
 your project's folder, and nowhere else. Apart from that, the only data that leaves your device
-and is stored elsewhere is a crash report, which is retained by Sentry for 30 days and contains no
-session content.
+and is stored elsewhere is a crash report, which is retained by Sentry for 30 days, and usage
+analytics, which are stored on Kangentic's analytics server described above, with nightly
+backups in Falkenstein, Germany, deleted after 28 days. Neither contains session content.
 
 ## Changes to this policy
 

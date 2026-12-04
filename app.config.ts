@@ -419,7 +419,10 @@ const config: ExpoConfig = {
         {
           // The per-install identifier confirmed above (contexts.device.id,
           // promoted into user.id on an OS-caught crash). Not your device's
-          // hardware ID or an advertising ID - resets on reinstall.
+          // hardware ID or an advertising ID - resets on reinstall. Since task
+          // #173 it also covers the usage-analytics ID (settings.analyticsId,
+          // a random UUID sent as Umami's `id`), which a reinstall on the same
+          // iPhone keeps: the Keychain outlives an uninstall.
           NSPrivacyCollectedDataType: 'NSPrivacyCollectedDataTypeDeviceID',
           NSPrivacyCollectedDataTypeLinked: false,
           NSPrivacyCollectedDataTypeTracking: false,
@@ -432,16 +435,33 @@ const config: ExpoConfig = {
           // Added 2026-11-18 (task #152). A crash report now names the screen
           // that was open and the screens opened before it, each by its fixed
           // route name and never by task (src/observability/reportContext.ts).
-          // The app sends nothing while it is working, so this is not
-          // analytics; but Apple defines this type by the KIND of data ("...or
-          // other information about how the user interacts with the app") and
-          // gives no exemption for data that only rides a crash report, so a
-          // screen trail is declared. The maintainer's decision, on the
-          // standing rule that over-declaring is allowed and under-declaring
-          // is the violation. App Store Connect's App Privacy answers must
-          // carry the same entry (docs/store-listing.md), since Apple
-          // cross-checks the questionnaire against this manifest.
+          // Apple defines this type by the KIND of data ("...or other
+          // information about how the user interacts with the app") and gives
+          // no exemption for data that only rides a crash report, so a screen
+          // trail is declared. The maintainer's decision, on the standing rule
+          // that over-declaring is allowed and under-declaring is the
+          // violation. Since task #173 the app also sends usage analytics (a
+          // page view per screen and eight named events, to Kangentic's own
+          // Umami server), which this type covers squarely. App Store
+          // Connect's App Privacy answers must carry the same entry
+          // (docs/store-listing.md), since Apple cross-checks the
+          // questionnaire against this manifest.
           NSPrivacyCollectedDataType: 'NSPrivacyCollectedDataTypeProductInteraction',
+          NSPrivacyCollectedDataTypeLinked: false,
+          NSPrivacyCollectedDataTypeTracking: false,
+          NSPrivacyCollectedDataTypePurposes: [
+            'NSPrivacyCollectedDataTypePurposeAppFunctionality',
+            'NSPrivacyCollectedDataTypePurposeAnalytics',
+          ],
+        },
+        {
+          // Added with task #173 (signed off 2026-12-04). Umami
+          // looks up an approximate location (country, region, city) from the
+          // IP address of each usage-analytics request, server-side, and keeps
+          // it beside the page view; Sentry already did the same for a crash
+          // report. The app holds no location permission and reads no GPS.
+          // Declared because the data is collected, wherever it is derived.
+          NSPrivacyCollectedDataType: 'NSPrivacyCollectedDataTypeCoarseLocation',
           NSPrivacyCollectedDataTypeLinked: false,
           NSPrivacyCollectedDataTypeTracking: false,
           NSPrivacyCollectedDataTypePurposes: [

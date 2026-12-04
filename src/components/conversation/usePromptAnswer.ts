@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { trackAnalyticsEvent } from '@/analytics/analytics';
+import type { AnalyticsPromptKind } from '@/analytics/analyticsVocabulary';
 import { answerPermissionPrompt } from '@/connection/actions';
 
 /**
@@ -23,8 +25,14 @@ export interface PromptAnswerLifecycle {
  * success the card stays disabled and waits for the desktop's permission
  * event to remove it; a stale-prompt rejection pins an "already answered"
  * note; any other error surfaces inline and re-enables the buttons.
+ *
+ * `kind` is which prompt the TRANSCRIPT cell is, passed in by the card that
+ * owns the cell rather than inferred here: an AskUserQuestion whose input
+ * does not parse falls back to the permission card, and is still a question.
+ * It is counted for usage analytics (`prompt_answered`) only once the desktop
+ * has accepted the answer, never on a failure or an already-answered prompt.
  */
-export function usePromptAnswer(sessionId: string, promptId: string): PromptAnswerLifecycle {
+export function usePromptAnswer(sessionId: string, promptId: string, kind: AnalyticsPromptKind): PromptAnswerLifecycle {
   const [answering, setAnswering] = useState(false);
   const [answeredNote, setAnsweredNote] = useState<string | null>(null);
   const [errorNote, setErrorNote] = useState<string | null>(null);
@@ -50,19 +58,22 @@ export function usePromptAnswer(sessionId: string, promptId: string): PromptAnsw
     (keystrokes: string) => {
       setAnswering(true);
       setErrorNote(null);
-      void answerPermissionPrompt(sessionId, promptId, keystrokes).catch((error: unknown) => {
-        if (!mountedRef.current) return;
-        const message = error instanceof Error ? error.message : String(error);
-        if (STALE_PROMPT_MESSAGE_PATTERN.test(message)) {
-          setAnswering(false);
-          setAnsweredNote('Already answered on the desktop');
-        } else {
-          setAnswering(false);
-          setErrorNote(message);
-        }
-      });
+      void answerPermissionPrompt(sessionId, promptId, keystrokes).then(
+        () => trackAnalyticsEvent('prompt_answered', { kind }),
+        (error: unknown) => {
+          if (!mountedRef.current) return;
+          const message = error instanceof Error ? error.message : String(error);
+          if (STALE_PROMPT_MESSAGE_PATTERN.test(message)) {
+            setAnswering(false);
+            setAnsweredNote('Already answered on the desktop');
+          } else {
+            setAnswering(false);
+            setErrorNote(message);
+          }
+        },
+      );
     },
-    [sessionId, promptId],
+    [sessionId, promptId, kind],
   );
 
   return { answering, answeredNote, errorNote, submit };

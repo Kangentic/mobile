@@ -2,6 +2,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { trackAnalyticsEvent } from '@/analytics/analytics';
 import { Button, SheetScrollerSlot, Stack, Text, TextField, useTheme } from '@/components';
 import { ColumnChip } from '@/components/board/ColumnChip';
 import { AttachmentChipRow } from '@/components/composer/AttachmentChipRow';
@@ -140,6 +141,8 @@ export function CreateTaskScreen(): React.JSX.Element {
       .then(() => {
         submitSucceeded(uploadIds);
         triggerHaptic('taskCreated');
+        // No data: nothing about the task, its column or its project leaves.
+        trackAnalyticsEvent('task_created', {});
         if (isMounted()) router.back();
       })
       .catch((error: unknown) => {

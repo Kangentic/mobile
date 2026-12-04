@@ -28,6 +28,19 @@
  * One slot, not a list: every intent here is "where the app should be now", so
  * a newer one supersedes an older one rather than replaying behind it.
  */
+import type { PushCategory } from '@kangentic/protocol';
+
+/**
+ * That a navigation is a notification tap, and the alert's category (null for
+ * a local alert posted before the category rode along). Present only on a
+ * tap's target: the runner counts a `notification_opened` for usage analytics
+ * from it when it performs the navigation, so the tap router, which may not
+ * import analytics (src/notifications/ is banned from that door), only passes
+ * the category out.
+ */
+export interface NotificationTapOrigin {
+  readonly category: PushCategory | null;
+}
 
 export type PendingNavigation =
   | {
@@ -35,6 +48,7 @@ export type PendingNavigation =
       readonly taskId: string;
       readonly projectId: string;
       readonly sessionId: string;
+      readonly fromNotification?: NotificationTapOrigin;
     }
   /**
    * A Command Terminal's notification (protocol 0.20.0, `sessionKind:
@@ -47,6 +61,7 @@ export type PendingNavigation =
       readonly kind: 'open-command-terminal';
       readonly projectId: string;
       readonly sessionId: string;
+      readonly fromNotification?: NotificationTapOrigin;
     }
   /**
    * A workflow-complete notification (protocol 0.21.0): every task of a
@@ -57,6 +72,7 @@ export type PendingNavigation =
   | {
       readonly kind: 'open-project-board';
       readonly projectId: string;
+      readonly fromNotification?: NotificationTapOrigin;
     }
   | { readonly kind: 'reset-to-root' };
 

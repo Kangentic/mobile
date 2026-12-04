@@ -60,6 +60,14 @@ jest.mock('@/voice/useDictation', () => ({
   useDictation: (options: UseDictationOptions) => mockUseDictation(options),
 }));
 
+// Usage analytics' door is a no-op under jest (`__DEV__`), so the call is
+// recorded instead (task #173): `message_sent` with whether it was spoken and
+// how many files rode it.
+const mockTrackAnalyticsEvent = jest.fn();
+jest.mock('@/analytics/analytics', () => ({
+  trackAnalyticsEvent: (name: string, data: unknown) => mockTrackAnalyticsEvent(name, data),
+}));
+
 let mockRetentionProbeVariant: RetentionProbeVariant = 'off';
 jest.mock('@/devsupport/retentionProbe', () => ({
   getRetentionProbeVariant: () => mockRetentionProbeVariant,
@@ -86,6 +94,7 @@ describe('ComposerBar', () => {
     mockSendUserMessage.mockReset();
     mockSendUserMessage.mockResolvedValue(undefined);
     mockReportHandledError.mockClear();
+    mockTrackAnalyticsEvent.mockClear();
     mockDictationControls.available = true;
     mockDictationControls.listening = false;
     mockDictationControls.start.mockClear();
@@ -262,6 +271,77 @@ describe('ComposerBar', () => {
       expect(screen.getByTestId('composer-input').props.value).toBe('hello world');
       expect(mockSendUserMessage).not.toHaveBeenCalled();
     });
+
+    /**
+     * `message_sent` (task #173): counted once the desktop accepted the
+     * message, with `dictated` true when the draft holds dictated text, whether
+     * dictation sent it or the person did.
+     */
+    describe('usage analytics', () => {
+      it('counts a typed message as not dictated, with no text', async () => {
+        await renderComposer();
+        await fireEvent.changeText(screen.getByTestId('composer-input'), 'hello agent');
+        await fireEvent.press(screen.getByTestId('composer-send'));
+
+        await waitFor(() => expect(mockTrackAnalyticsEvent).toHaveBeenCalledTimes(1));
+        expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('message_sent', { dictated: false, attachments: 0 });
+        expect(JSON.stringify(mockTrackAnalyticsEvent.mock.calls)).not.toContain('hello');
+      });
+
+      it('counts an auto-sent dictation as dictated', async () => {
+        await renderComposer();
+        await fireEvent.press(screen.getByTestId('composer-mic'));
+        await act(() => {
+          latestDictationOptions().onFinalResult('fix the build');
+        });
+
+        await waitFor(() => expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('message_sent', { dictated: true, attachments: 0 }));
+      });
+
+      it('counts a dictated draft sent by hand as dictated, and the next typed one as not', async () => {
+        useSettingsStore.setState({ dictationMode: 'manual-send' });
+        await renderComposer();
+        await fireEvent.press(screen.getByTestId('composer-mic'));
+        await act(() => {
+          latestDictationOptions().onFinalResult('fix the build');
+        });
+        await fireEvent.press(screen.getByTestId('composer-send'));
+        await waitFor(() => expect(screen.getByTestId('composer-input').props.value).toBe(''));
+
+        await fireEvent.changeText(screen.getByTestId('composer-input'), 'and run the tests');
+        await fireEvent.press(screen.getByTestId('composer-send'));
+        await waitFor(() => expect(mockTrackAnalyticsEvent).toHaveBeenCalledTimes(2));
+
+        expect(mockTrackAnalyticsEvent.mock.calls).toEqual([
+          ['message_sent', { dictated: true, attachments: 0 }],
+          ['message_sent', { dictated: false, attachments: 0 }],
+        ]);
+      });
+
+      it('forgets a dictation the person erased before typing a message of their own', async () => {
+        useSettingsStore.setState({ dictationMode: 'manual-send' });
+        await renderComposer();
+        await fireEvent.press(screen.getByTestId('composer-mic'));
+        await act(() => {
+          latestDictationOptions().onFinalResult('fix the build');
+        });
+        await fireEvent.changeText(screen.getByTestId('composer-input'), '');
+        await fireEvent.changeText(screen.getByTestId('composer-input'), 'typed instead');
+        await fireEvent.press(screen.getByTestId('composer-send'));
+
+        await waitFor(() => expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('message_sent', { dictated: false, attachments: 0 }));
+      });
+
+      it('counts nothing when the send fails', async () => {
+        mockSendUserMessage.mockRejectedValue(new Error('Not connected'));
+        await renderComposer();
+        await fireEvent.changeText(screen.getByTestId('composer-input'), 'hello agent');
+        await fireEvent.press(screen.getByTestId('composer-send'));
+
+        await waitFor(() => expect(screen.getByTestId('composer-note')).toBeTruthy());
+        expect(mockTrackAnalyticsEvent).not.toHaveBeenCalled();
+      });
+    });
   });
 
   it("registers no dictation listeners under the retention probe's composer-no-dictation arm", async () => {
@@ -287,6 +367,7 @@ describe('ComposerBar', () => {
       mediaType: 'image/jpeg',
       sizeBytes: 421_888,
       origin: 'photo',
+      source: 'photos',
       thumbUri: 'file:///cache/screenshot.png',
     };
 
@@ -373,6 +454,8 @@ describe('ComposerBar', () => {
 
       expect(mockSendUserMessage).toHaveBeenCalledWith('sess-1', '', ['upload-1']);
       expect(mockClearSentAttachments).toHaveBeenCalledWith('sess-1', ['upload-1'], 'hold');
+      // Counted with the number of files that rode it, never their names.
+      expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('message_sent', { dictated: false, attachments: 1 });
     });
 
     it('shows a file that did not arrive as Not sent with Retry, and holds Send on it', async () => {

@@ -35,6 +35,15 @@ interface ChannelState {
   relayDialId: string | null;
   /** 'unknown' until the trust anchor has been checked at least once this launch. */
   pairedState: 'unknown' | 'unpaired' | 'paired';
+  /**
+   * Whether the pairing is the reviewer demo (src/demo/, `isDemoAnchor`),
+   * which otherwise reads as 'paired' everywhere. Always false unless
+   * `pairedState` is 'paired', and written in the SAME `set` as it, so a
+   * subscriber never sees a demo pairing as a real one for even one update.
+   * Read by usage analytics (src/analytics/analytics.ts), which sends nothing
+   * for the demo: App Review is not a user.
+   */
+  demoPairing: boolean;
 }
 
 interface ChannelActions {
@@ -43,7 +52,8 @@ interface ChannelActions {
   noteRekey: () => void;
   setRelayUrl: (relayUrl: string) => void;
   setRelayDialId: (relayDialId: string) => void;
-  setPairedState: (pairedState: ChannelState['pairedState']) => void;
+  /** `demoPairing` applies only to 'paired', and defaults to false. */
+  setPairedState: (pairedState: ChannelState['pairedState'], demoPairing?: boolean) => void;
   reset: () => void;
 }
 
@@ -56,6 +66,7 @@ const initialState: ChannelState = {
   relayUrl: null,
   relayDialId: null,
   pairedState: 'unknown',
+  demoPairing: false,
 };
 
 /** Mirrors the active ChannelController's state for UI reads. Never persisted - a fresh connect always rebuilds this from scratch. */
@@ -83,7 +94,14 @@ export const useChannelStore = create<ChannelState & ChannelActions>((set, get) 
   noteRekey: () => set((state) => ({ rekeyCount: state.rekeyCount + 1 })),
   setRelayUrl: (relayUrl) => set({ relayUrl }),
   setRelayDialId: (relayDialId) => set({ relayDialId }),
-  setPairedState: (pairedState) => set({ pairedState }),
+  setPairedState: (pairedState, demoPairing = false) =>
+    set({ pairedState, demoPairing: pairedState === 'paired' && demoPairing }),
   reset: () =>
-    set({ ...initialState, relayUrl: get().relayUrl, relayDialId: get().relayDialId, pairedState: get().pairedState }),
+    set({
+      ...initialState,
+      relayUrl: get().relayUrl,
+      relayDialId: get().relayDialId,
+      pairedState: get().pairedState,
+      demoPairing: get().demoPairing,
+    }),
 }));

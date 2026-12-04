@@ -6,12 +6,14 @@ import type { PickedAttachment } from '@/state/attachmentStore';
 import {
   PHOTO_JPEG_QUALITY,
   PHOTO_LONG_EDGE_MAX_PIXELS,
+  attachmentOriginFor,
   baseAttachmentName,
   photoAttachmentName,
   reencodedName,
   resolveMediaType,
   shouldReencode,
   type AttachmentOrigin,
+  type AttachmentPickSource,
 } from './attachmentRules';
 
 /**
@@ -32,7 +34,11 @@ export type PickOutcome =
   /** The camera permission was refused; the row says so instead of opening anything. */
   | { kind: 'camera-denied' };
 
-function fromImagePickerAssets(assets: readonly ImagePicker.ImagePickerAsset[], now: Date): PickedAttachment[] {
+function fromImagePickerAssets(
+  assets: readonly ImagePicker.ImagePickerAsset[],
+  now: Date,
+  source: Extract<AttachmentPickSource, 'photos' | 'camera'>,
+): PickedAttachment[] {
   return assets.map((asset) => {
     const mediaType = resolveMediaType(asset.mimeType ?? null, asset.fileName ?? null);
     return {
@@ -40,7 +46,8 @@ function fromImagePickerAssets(assets: readonly ImagePicker.ImagePickerAsset[], 
       name: photoAttachmentName(asset.fileName ?? null, mediaType, now),
       mediaType,
       sizeBytes: asset.fileSize ?? null,
-      origin: 'photo',
+      origin: attachmentOriginFor(source),
+      source,
       thumbUri: asset.uri,
     };
   });
@@ -57,7 +64,7 @@ export async function pickPhotos(selectionLimit: number): Promise<PickOutcome> {
     quality: 1,
   });
   if (result.canceled || result.assets.length === 0) return { kind: 'canceled' };
-  return { kind: 'picked', picked: fromImagePickerAssets(result.assets.slice(0, selectionLimit), new Date()) };
+  return { kind: 'picked', picked: fromImagePickerAssets(result.assets.slice(0, selectionLimit), new Date(), 'photos') };
 }
 
 /** Camera: the system camera, after the camera permission pairing already uses. */
@@ -66,7 +73,7 @@ export async function takePhoto(): Promise<PickOutcome> {
   if (!permission.granted) return { kind: 'camera-denied' };
   const result = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], exif: false, quality: 1 });
   if (result.canceled || result.assets.length === 0) return { kind: 'canceled' };
-  return { kind: 'picked', picked: fromImagePickerAssets(result.assets.slice(0, 1), new Date()) };
+  return { kind: 'picked', picked: fromImagePickerAssets(result.assets.slice(0, 1), new Date(), 'camera') };
 }
 
 /** Files: the system file picker, any type, copied into the app's cache so it can be read in pieces. */
@@ -81,7 +88,8 @@ export async function pickFiles(selectionLimit: number): Promise<PickOutcome> {
       name: baseAttachmentName(asset.name, mediaType, now),
       mediaType,
       sizeBytes: asset.size ?? null,
-      origin: 'file',
+      origin: attachmentOriginFor('files'),
+      source: 'files',
       thumbUri: mediaType.startsWith('image/') ? asset.uri : null,
     };
   });

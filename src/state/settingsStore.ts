@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import * as SecureStore from 'expo-secure-store';
 import { PUSH_CATEGORIES, type PushCategory } from '@kangentic/protocol';
+import { isRandomUuid, randomUuid } from '@/lib/randomUuid';
 
 export type DictationMode = 'auto-send' | 'manual-send' | 'off';
 /**
@@ -40,6 +41,76 @@ const COLLAPSED_TRIAGE_SECTIONS_STORAGE_KEY = 'settings.collapsedTriageSections'
 const COLLAPSED_TRIAGE_SECTION_LEGACY_STORAGE_KEY = 'settings.collapsedTriageSection';
 const HIDDEN_TRIAGE_SECTIONS_STORAGE_KEY = 'settings.hiddenTriageSections';
 const NOTIFICATION_PERMISSION_REQUESTED_STORAGE_KEY = 'settings.hasRequestedNotificationPermission';
+const USAGE_ANALYTICS_ENABLED_STORAGE_KEY = 'settings.usageAnalyticsEnabled';
+const ANALYTICS_ID_STORAGE_KEY = 'settings.analyticsId';
+
+/**
+ * The analytics ID is the ONE settings key written device-bound. Every other
+ * setting takes expo-secure-store's default, `WHEN_UNLOCKED`, which an
+ * encrypted iOS backup carries to a new phone, and that is what a preference
+ * should do. The ID must not: the privacy policy says it identifies an install,
+ * and a restored backup carrying it would make two phones one visitor. On
+ * Android an uninstall clears the Keystore either way, so a reinstall makes a
+ * new ID; on iOS the Keychain outlives an uninstall, so a reinstall on the
+ * same iPhone keeps it, which the owner accepted for task #173 and the policy
+ * says. See secure-storage.md.
+ *
+ * Built when the ID is written, not at import: this store is imported by most
+ * of the app, and reading a native constant at module load would tie every
+ * importer to it.
+ */
+function analyticsIdStorageOptions(): SecureStore.SecureStoreOptions {
+  return { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
+}
+
+/**
+ * Reads the analytics ID, makes one if there is none, and returns null when
+ * neither can be done.
+ *
+ * A read that THROWS is not "no ID": it returns null and writes nothing, so a
+ * Keychain hiccup at launch can never replace an install's ID with a new one
+ * (which would count it as a new visitor). A new ID is kept only once it is
+ * stored: an ID that lived in memory alone would be a new visitor every launch,
+ * so a failed write sends nothing this launch instead. Null means the client
+ * never starts (src/analytics/analytics.ts).
+ */
+async function readOrCreateAnalyticsId(): Promise<string | null> {
+  let stored: string | null;
+  try {
+    // Read with no options, as TrustAnchorStore.load reads its device-bound
+    // items: the accessibility is an attribute of the stored item, set on write.
+    stored = await SecureStore.getItemAsync(ANALYTICS_ID_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+  if (isRandomUuid(stored)) return stored;
+  // The generator sits inside the try too: a CSPRNG that throws must fail this
+  // one setting, not reject hydrate's Promise.all and leave every setting
+  // unhydrated.
+  try {
+    const created = randomUuid();
+    await SecureStore.setItemAsync(ANALYTICS_ID_STORAGE_KEY, created, analyticsIdStorageOptions());
+    return created;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The notifications mode that actually applies on this platform.
+ * 'foreground-service' is Android-only in fact (the keepalive gate in
+ * connectionManager requires Android), so on iOS a stored
+ * 'foreground-service' behaves as, and reads as, 'push-only'. Shared by the
+ * Settings screen (which shows it) and usage analytics' `app_launch` (which
+ * reports it), so the two cannot disagree.
+ */
+export function effectiveNotificationsMode(
+  mode: BackgroundNotificationsMode,
+  platformOs: string,
+): BackgroundNotificationsMode {
+  if (platformOs === 'android' || mode !== 'foreground-service') return mode;
+  return 'push-only';
+}
 
 /** The remembered per-task lens is capped so the map cannot grow unboundedly. */
 const PREFERRED_SESSION_LENS_CAP = 50;
@@ -238,10 +309,24 @@ interface SettingsStoreState {
    * Settings "blocked" notice need to tell those apart.
    */
   hasRequestedNotificationPermission: boolean;
+  /**
+   * The Usage analytics switch in Settings > Privacy (task #173). On by
+   * default. Off stops usage analytics at once; crash reports are a separate
+   * path with no switch and are not affected.
+   */
+  usageAnalyticsEnabled: boolean;
+  /**
+   * The random analytics ID sent as Umami's `id`, shown in Settings so a
+   * deletion request can quote it. Null until hydrate, and null after it when
+   * the Keychain could neither read nor store one (nothing is sent then).
+   * Kept across an unpair: it identifies the install, not the pairing.
+   */
+  analyticsId: string | null;
   hydrated: boolean;
   hydrate: () => Promise<void>;
   setDictationMode: (mode: DictationMode) => Promise<void>;
   setHapticsEnabled: (enabled: boolean) => Promise<void>;
+  setUsageAnalyticsEnabled: (enabled: boolean) => Promise<void>;
   setBackgroundNotificationsMode: (mode: BackgroundNotificationsMode) => Promise<void>;
   setPreferredSessionLens: (taskId: string, lens: PreferredSessionLens) => Promise<void>;
   setPushCategoryEnabled: (category: PushCategory, enabled: boolean) => Promise<void>;
@@ -269,6 +354,8 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
   collapsedTriageSections: [],
   hiddenTriageSections: [],
   hasRequestedNotificationPermission: false,
+  usageAnalyticsEnabled: true,
+  analyticsId: null,
   hydrated: false,
 
   /**
@@ -299,6 +386,8 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
       storedLegacyCollapsedTriageSection,
       storedHiddenTriageSections,
       storedNotificationPermissionRequested,
+      storedUsageAnalyticsEnabled,
+      analyticsId,
     ] = await Promise.all([
       readSetting(DICTATION_MODE_STORAGE_KEY),
       readSetting(HAPTICS_ENABLED_STORAGE_KEY),
@@ -310,6 +399,9 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
       readSetting(COLLAPSED_TRIAGE_SECTION_LEGACY_STORAGE_KEY),
       readSetting(HIDDEN_TRIAGE_SECTIONS_STORAGE_KEY),
       readSetting(NOTIFICATION_PERMISSION_REQUESTED_STORAGE_KEY),
+      readSetting(USAGE_ANALYTICS_ENABLED_STORAGE_KEY),
+      // Fails alone, like readSetting: see its own comment.
+      readOrCreateAnalyticsId(),
     ]);
     set({
       dictationMode: isDictationMode(storedDictationMode) ? storedDictationMode : 'auto-send',
@@ -337,6 +429,8 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
           : parseLegacyCollapsedTriageSection(storedLegacyCollapsedTriageSection),
       hiddenTriageSections: parseHiddenTriageSections(storedHiddenTriageSections),
       hasRequestedNotificationPermission: storedNotificationPermissionRequested === 'true',
+      usageAnalyticsEnabled: storedUsageAnalyticsEnabled !== 'false',
+      analyticsId,
       hydrated: true,
     });
   },
@@ -354,6 +448,11 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
   setHapticsEnabled: async (enabled) => {
     set({ hapticsEnabled: enabled });
     await SecureStore.setItemAsync(HAPTICS_ENABLED_STORAGE_KEY, enabled ? 'true' : 'false');
+  },
+
+  setUsageAnalyticsEnabled: async (enabled) => {
+    set({ usageAnalyticsEnabled: enabled });
+    await SecureStore.setItemAsync(USAGE_ANALYTICS_ENABLED_STORAGE_KEY, enabled ? 'true' : 'false');
   },
 
   setBackgroundNotificationsMode: async (mode) => {
@@ -405,6 +504,8 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     await SecureStore.setItemAsync(HIDDEN_TRIAGE_SECTIONS_STORAGE_KEY, JSON.stringify([]));
   },
 
+  // The lens map only. The analytics ID and the Usage analytics switch belong
+  // to the install, not the desktop, so an unpair or a new pairing keeps both.
   clearDesktopScopedPreferences: async () => {
     set({ preferredSessionLensByTaskId: {} });
     await SecureStore.setItemAsync(PREFERRED_SESSION_LENS_STORAGE_KEY, JSON.stringify({}));

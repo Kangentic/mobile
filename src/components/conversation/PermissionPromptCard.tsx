@@ -1,6 +1,7 @@
 import React from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { isRecord, type JsonValue } from '@kangentic/protocol';
+import type { AnalyticsPromptKind } from '@/analytics/analyticsVocabulary';
 import { Badge, Button, Card, Icon, MarkdownBlock, MonoText, Row, Stack, Text, useTheme } from '@/components';
 import { triggerHaptic } from '@/lib/haptics';
 import { buildUnifiedDiffLines } from '@/diff/diffLines';
@@ -15,6 +16,12 @@ import { usePromptAnswer } from './usePromptAnswer';
 export interface PermissionPromptCardProps {
   sessionId: string;
   prompt: PendingPromptDescriptor;
+  /**
+   * Which prompt the transcript cell is, for usage analytics. 'question' only
+   * when an AskUserQuestion falls back to this card because its input did not
+   * parse: it is still a question, whatever card shows it.
+   */
+  answerKind?: AnalyticsPromptKind;
 }
 
 const BODY_MAX_HEIGHT = 300;
@@ -132,9 +139,13 @@ function framingLineForTool(toolName: string): string {
  * verb (NOT `interactive-terminal`: the desktop binds the answer to a
  * specific live promptId and rejects a stale one) and disable once in flight.
  */
-export function PermissionPromptCard({ sessionId, prompt }: PermissionPromptCardProps): React.JSX.Element {
+export function PermissionPromptCard({
+  sessionId,
+  prompt,
+  answerKind = 'permission',
+}: PermissionPromptCardProps): React.JSX.Element {
   const theme = useTheme();
-  const { answering, answeredNote, errorNote, submit } = usePromptAnswer(sessionId, prompt.promptId);
+  const { answering, answeredNote, errorNote, submit } = usePromptAnswer(sessionId, prompt.promptId, answerKind);
   const buttonsDisabled = answering || answeredNote !== null;
   /**
    * Which button was pressed, so the in-flight label lands on THAT button.

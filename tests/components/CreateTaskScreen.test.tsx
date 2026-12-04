@@ -78,6 +78,13 @@ jest.mock('@/observability/crashReporting', () => ({
   reportHandledError: (site: string, error: unknown) => mockReportHandledError(site, error),
 }));
 
+// Usage analytics' door is a no-op under jest (`__DEV__`), so the call is
+// recorded instead (task #173): `task_created`, with no data at all.
+const mockTrackAnalyticsEvent = jest.fn();
+jest.mock('@/analytics/analytics', () => ({
+  trackAnalyticsEvent: (name: string, data: unknown) => mockTrackAnalyticsEvent(name, data),
+}));
+
 function seedBoard(): void {
   useBoardStore.setState({
     projects: [{ id: 'project-1', name: 'Alpha' }],
@@ -145,6 +152,9 @@ describe('CreateTaskScreen', () => {
     // visible prop for anything to leave stuck open.
     expect(mockBack).toHaveBeenCalled();
     expect(mockReportHandledError).not.toHaveBeenCalled();
+    // Counted once the desktop made it, with no title, column or project.
+    expect(mockTrackAnalyticsEvent).toHaveBeenCalledTimes(1);
+    expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('task_created', {});
   });
 
   it('sends the tapped column, and offers Backlog alongside the real ones', async () => {
@@ -247,6 +257,7 @@ describe('CreateTaskScreen', () => {
     expect(mockBack).not.toHaveBeenCalled();
     expect(screen.getByTestId('create-task-title').props.value).toBe('New feature');
     expect(mockReportHandledError).toHaveBeenCalledWith('create-task', failure);
+    expect(mockTrackAnalyticsEvent).not.toHaveBeenCalled();
   });
 });
 
@@ -264,6 +275,7 @@ describe('CreateTaskScreen attachments', () => {
     mediaType: 'image/jpeg',
     sizeBytes: 421_888,
     origin: 'photo',
+    source: 'photos',
     thumbUri: 'file:///cache/screenshot.png',
   };
 

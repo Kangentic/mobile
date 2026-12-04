@@ -326,15 +326,30 @@ sent for review as the only change in Publishing overview. `/release` Step 1 sto
 console step marked in this file, so a later change that collects something new marks its own
 here, and the release that confirms it removes the mark.
 
-The app collects three kinds of thing - crash
-diagnostics, a per-install device identifier the crash SDK attaches on its own, and (from task
-#152) the names of the screens opened before a failure, which ride the crash report - so the
-declarations stay short. The two stores slice those into a different number of boxes: Play takes
-three entries, App Store Connect takes five, because Apple splits Diagnostics into three types and
-`app.config.ts`'s iOS privacy manifest declares all three. Source of truth for the wording is
+> **PENDING (task #173, usage analytics, 2026-12-04): two console steps for the maintainer.**
+> The code, the policy and the iOS privacy manifest entry
+> (`NSPrivacyCollectedDataTypeCoarseLocation`) land with the task; the console answers do not.
+> 1. **Play Console, Data safety:** add **Approximate location** (collected, not shared, App
+>    functionality + Analytics, required), and change the data deletion answer to **yes**, by
+>    emailed request quoting the analytics ID. Device or other IDs and App interactions keep
+>    their existing answers, which already cover the analytics ID and the events.
+> 2. **App Store Connect, App Privacy:** add **Location -> Coarse Location**, Data Not Linked to
+>    You, App Functionality + Analytics, not used for tracking, and publish the answers.
+>
+> `/release` stops here until both are confirmed done; the release that confirms them removes
+> this block.
+
+The app collects four kinds of thing - crash diagnostics, a per-install device identifier the
+crash SDK attaches on its own, (from task #152) the names of the screens opened before a failure,
+which ride the crash report, and (from task #173) usage analytics sent to Kangentic's own Umami
+server: a page view per screen and eight named events, under a random analytics ID, with the
+approximate location the server reads from the IP address - so the declarations stay short. The
+two stores slice those into a different number of boxes: Play takes four entries, App Store
+Connect takes six, because Apple splits Diagnostics into three types and `app.config.ts`'s iOS
+privacy manifest declares all three. Source of truth for the wording is
 [privacy-policy.md](privacy-policy.md).
 
-**Play Console - Data safety.** Declare three collected types:
+**Play Console - Data safety.** Declare four collected types:
 
 - **Crash logs** (under *App info and performance*). Collected: **yes**.
   Purpose: **App functionality** and **Analytics**. Not advertising, not personalisation, not
@@ -367,9 +382,14 @@ three entries, App Store Connect takes five, because Apple splits Diagnostics in
   Sentry MCP; `sendDefaultPii: false` and this app's own
   `beforeSend` scrubber (`src/observability/scrubEvent.ts`) do not reach it, because neither runs
   on a native-captured event. Purpose: **App functionality** and **Analytics**, the same pair as
-  Crash logs and for the same reason. Not linked to any other collected data, because there is
-  none to link it to: no account, and no analytics or product-usage telemetry beyond the crash
-  payload itself. Same transit/retention/required answers as Crash logs above.
+  Crash logs and for the same reason. Same transit/retention/required answers as Crash logs above.
+
+  Since task #173 this entry also covers the **analytics ID**: a random version 4 UUID the app
+  makes on first launch, keeps in the Keychain / Keystore, and sends as Umami's `id` with every
+  usage event. It is a second, separate identifier, never sent to Sentry, and the crash ID is
+  never sent to Umami, so neither store learns the other's. Still **required**: the Usage
+  analytics switch stops the analytics ID, but the crash ID has no switch. Neither is linked to an
+  identity: there is no account, no email and nothing else to tie them to.
 - **App interactions** (under *App activity*). Added by task #152, and applied in the Console
   on 2026-11-18. Collected: **yes**, shared: **no**. Purpose: **App functionality** and
   **Analytics**, the same pair as Crash logs. Same transit, retention and required answers as
@@ -378,7 +398,15 @@ three entries, App Store Connect takes five, because Apple splits Diagnostics in
   What it covers: a crash report now carries the fixed name of the screen that was open and the
   names of the screens opened before it (`screen` and `lens` tags and `app.navigation`
   breadcrumbs, `src/observability/reportContext.ts`). Never which task, and nothing on a screen.
-  Nothing is sent while the app works, and there is still no analytics product.
+
+  Since task #173 it also covers **usage analytics**, which are sent while the app works: a page
+  view per screen (the route template plus the lens, never a task ID) and eight named events
+  (`app_launch`, `paired`, `notification_opened`, `prompt_answered`, `message_sent`,
+  `attachment_sent`, `task_created`, `task_moved`), each with a few closed-set values and never
+  any content (`src/analytics/analyticsVocabulary.ts`, `.claude/rules/usage-analytics-scope.md`).
+  They go to Kangentic's own Umami server, not to a third party. Same Analytics and App
+  functionality purposes. Still **required**: the screen trail rides every crash report with no
+  switch, even though the Usage analytics switch stops the analytics events.
 
   Why it is declared and not folded into Crash logs. Both stores' definitions were read on
   2026-11-18 rather than assumed. Play defines this type as "Information about how a user
@@ -418,17 +446,18 @@ three entries, App Store Connect takes five, because Apple splits Diagnostics in
   service-provider wording when filling the form rather than trusting this note: answering
   **yes** would be a conservative overstatement, and answering **no** incorrectly is a policy
   violation, so this is the one entry worth reading the guidance for.
-- **Approximate location: an OPEN question, raised 2026-10-06.** Sentry attaches a city-level
-  location it derives server-side from each report's IP address, and the maintainer decided to
-  keep it (diagnosability; see `.claude/rules/crash-reporting-scope.md`), so
-  `docs/privacy-policy.md` now discloses it. The app itself reads no location and holds no
-  location permission. Whether that server-side lookup makes "Approximate location" a collected
-  type on Play (and "Coarse Location" on Apple, which would also have to be added to
-  `app.config.ts`'s `ios.privacyManifests` with `tests/unit/appConfigBrand.test.ts`, since Apple
-  cross-checks the two) has not been settled against either store's current guidance. Over-
-  declaring is allowed and under-declaring is the violation, so read both stores' definitions
-  before the next submission rather than relying on this note. The alternative is Sentry's
-  project setting that stops storing IP addresses, which removes the location at the source.
+- **Approximate location: declared since task #173 (2026-12-04), PENDING in the Console (see
+  the block above).** Collected: **yes**, shared: **no**. Purpose: **App functionality** and
+  **Analytics**. Required: **yes**. Two server-side lookups put it there, and the app itself
+  reads no location and holds no location permission: Sentry attaches a city-level location it
+  derives from each crash report's IP address (kept for diagnosability, the 2026-10-06 decision in
+  `.claude/rules/crash-reporting-scope.md`), and Kangentic's Umami server records the country,
+  region and city a usage event's IP address points to and never stores the address. The
+  2026-10-06 note left this as an open question for Sentry alone; the analytics server settles it,
+  since a deliberate location lookup by our own server is collection on any reading. The Apple
+  half is Coarse Location below, and the manifest half is
+  `NSPrivacyCollectedDataTypeCoarseLocation` in `app.config.ts`, pinned by
+  `tests/unit/appConfigBrand.test.ts`, because Apple cross-checks the two.
 - **Photos and files sent from the phone need no entry** (attachments, task #172, protocol
   0.32.0; decided by the maintainer on 2026-12-01, before v1.7.0). The app receives only the
   photos or files the person picks and sends each one to their own paired desktop, end-to-end
@@ -438,14 +467,16 @@ three entries, App Store Connect takes five, because Apple splits Diagnostics in
   files. Re-read this if attachments ever reach anything other than the paired desktop.
 - Declare **no** other type. In particular: no personal info, no precise location, no photos,
   no audio, no contacts, no in-app search history or other user actions beyond the screen names
-  in the App interactions entry above, and no "Diagnostics" beyond the crash types above
-  (performance tracing and session tracking are disabled). Note this is a statement
-  about collected TYPES and does not contradict the Analytics PURPOSE above: the app ships no
-  analytics product and gathers no usage telemetry, but Play models "why crash data is
-  collected" with its Analytics purpose, which is the box the crash payload falls in.
-- Data deletion: the app has no account, so there is no per-user deletion mechanism to declare.
-  The device identifier is per-install and resets on reinstall; it is not tied to any user
-  identity the app or Kangentic can look up.
+  and events in the App interactions entry above, and no "Diagnostics" beyond the crash types
+  above (Sentry's performance tracing and session tracking stay disabled, and usage analytics
+  never go to Sentry).
+- Data deletion: **yes, by request** (task #173). The app has no account, so there is no in-app
+  deletion. A person emails the analytics ID shown in Settings > Privacy to
+  support@kangentic.com, and every event carrying it is deleted within 30 days; events older than
+  13 months have already moved to a random ID and cannot be found. Deliberately not a button in
+  the app (the maintainer's call, 2026-12-04): the policy carries the route. The crash ID is
+  per-install, resets on reinstall and is not tied to any identity the app or Kangentic can look
+  up; Sentry keeps a report 30 days.
 
 **App Store Connect - App Privacy.** Under "Data Not Linked to You", declare:
 
@@ -467,7 +498,10 @@ three entries, App Store Connect takes five, because Apple splits Diagnostics in
 - **Identifiers -> Device ID**, used for **App Functionality** and **Analytics**, and **not** used
   for tracking. Same finding as the Play entry above: an OS-caught crash carries a per-install
   identifier sentry-android/sentry-cocoa attach independently of `sendDefaultPii`. Declared as
-  Data Not Linked to You because there is no account or other data to link it to.
+  Data Not Linked to You because there is no account or other data to link it to. Since task #173
+  it also covers the analytics ID (see the Play entry), which survives an iPhone reinstall as a
+  Keychain item does but is written `WHEN_UNLOCKED_THIS_DEVICE_ONLY`, so it never moves to
+  another device. Still not linked to you: nothing ties it to a name, email or account.
 - **Usage Data -> Product Interaction**, used for **App Functionality** and **Analytics**, and
   **not** used for tracking. Added by task #152, and published in App Store Connect on
   2026-11-18, before the first submission built from it (v1.5.1). The manifest half
@@ -483,6 +517,14 @@ three entries, App Store Connect takes five, because Apple splits Diagnostics in
   does not meet. Sentry's own privacy-manifest guidance lists only the three Diagnostics types,
   but that page covers the SDK's own data and says the app's manifest "covers all data usages
   ... for the whole application"; the screen names are supplied by this app, not by the SDK.
+  Since task #173 it also covers the usage analytics page views and events (see Play's App
+  interactions entry); no new answer is needed for them.
+- **Location -> Coarse Location**, used for **App Functionality** and **Analytics**, and **not**
+  used for tracking, Data Not Linked to You. Added by task #173, **PENDING in App Store Connect**
+  (see the block above). The manifest half (`NSPrivacyCollectedDataTypeCoarseLocation` in
+  `app.config.ts`, pinned by `tests/unit/appConfigBrand.test.ts`) lands with the task, so a build
+  from it must not be submitted until the questionnaire carries it too. Same reasoning as Play's
+  Approximate location entry: the Umami server's country, region and city, and Sentry's city.
 - Answer **No** to the tracking question for all of them (the app runs no ATT-relevant tracking
   and should not prompt for ATT).
 - Declare nothing under "Data Linked to You" and nothing under "Data Used to Track You".
@@ -498,9 +540,11 @@ documented device-context behavior, so the ASC declaration above assumes parity 
 absence. If a future iOS verification finds otherwise, narrow the declaration then, cited to
 that finding.
 
-Neither store's answer changes as long as the `Sentry.init()` options stay as configured AND the
-app-added list in `.claude/rules/crash-reporting-scope.md` stays at its four items. Turning
-on session tracking, tracing, or Session Replay would each widen the Play answer beyond crash logs
-and the Apple answer beyond Crash Data, and so would a fifth thing the app chose to record: the
+Neither store's answer changes as long as the `Sentry.init()` options stay as configured, the
+app-added list in `.claude/rules/crash-reporting-scope.md` stays at its five items, AND the usage
+analytics vocabulary in `.claude/rules/usage-analytics-scope.md` (eight events, their closed data,
+and its list of format-pinned values) stays as it is. Turning on session tracking, tracing, or
+Session Replay would each widen the Play answer beyond crash logs and the Apple answer beyond
+Crash Data, and so would a sixth thing the app chose to record or a new analytics field: the
 screen trail above is the worked example of an addition that needed a new entry, and the memory
 breadcrumb is the example of one that did not.

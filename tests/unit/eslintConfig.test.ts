@@ -270,6 +270,62 @@ describe('eslint.config.mjs: handled-error door reachability (crash-reporting-sc
   );
 });
 
+/**
+ * The usage analytics door (`src/analytics/analytics.ts`, task #173) follows
+ * the crash reporter's: the directories that render or drive the UI may count
+ * an event, and the six whose values can carry key material or peer bytes may
+ * not. Both halves, for the reason the block above gives.
+ */
+describe('eslint.config.mjs: usage analytics door reachability (usage-analytics-scope.md)', () => {
+  const analyticsImport = "import { trackAnalyticsEvent } from '@/analytics/analytics';\n";
+  const relativeAnalyticsImport = "import { trackAnalyticsEvent } from '../analytics/analytics';\n";
+  const TS_NO_RESTRICTED_IMPORTS = '@typescript-eslint/no-restricted-imports';
+
+  it.each([
+    'src/screens/probe.tsx',
+    'src/components/probe.tsx',
+    'src/connection/probe.ts',
+    'src/state/probe.ts',
+    'src/navigation/probe.tsx',
+  ])(
+    'lets %s import the analytics door',
+    async (filePath) => {
+      expect(await ruleFired(filePath, analyticsImport, NO_RESTRICTED_IMPORTS)).toBe(false);
+      expect(await ruleFired(filePath, analyticsImport, TS_NO_RESTRICTED_IMPORTS)).toBe(false);
+    },
+    15000,
+  );
+
+  it.each([
+    'src/pairing/probe.ts',
+    'src/channel/probe.ts',
+    'src/demo/probe.ts',
+    'src/devsupport/probe.ts',
+    'src/notifications/probe.ts',
+    'app/+native-intent.ts',
+  ])(
+    'bans the analytics door from %s, by alias and by relative path',
+    async (filePath) => {
+      expect(await ruleFired(filePath, analyticsImport, NO_RESTRICTED_IMPORTS)).toBe(true);
+      expect(await ruleFired(filePath, relativeAnalyticsImport, NO_RESTRICTED_IMPORTS)).toBe(true);
+    },
+    15000,
+  );
+
+  it(
+    'still bans the Sentry door from src/notifications beside it - the new pattern must not replace the old one',
+    async () => {
+      const fired = await ruleFired(
+        'src/notifications/probe.ts',
+        "import { reportHandledError } from '@/observability/crashReporting';\n",
+        NO_RESTRICTED_IMPORTS,
+      );
+      expect(fired).toBe(true);
+    },
+    15000,
+  );
+});
+
 describe('eslint.config.mjs: no-restricted-syntax useAnimatedProps selectors (defect B)', () => {
   it(
     'bans an unqualified useAnimatedProps() call',

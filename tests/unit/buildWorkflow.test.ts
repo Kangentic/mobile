@@ -2675,3 +2675,78 @@ describe('easProfile.mjs profile resolution', () => {
     expect(readFileSync(githubEnvPath, 'utf8')).toBe('');
   });
 });
+
+/**
+ * Usage analytics (task #173) are compiled into STORE builds only:
+ * `EXPO_PUBLIC_KANGENTIC_ANALYTICS=1` is exported by Android's production
+ * profile (never a crash-test build) and by the iOS device job, and by nothing
+ * else. Without it src/analytics/analytics.ts makes no client, so a dev build,
+ * the e2e APK, a store capture, a probe run and every fork send nothing.
+ */
+describe('usage analytics build gate', () => {
+  const ANALYTICS_FLAG = 'EXPO_PUBLIC_KANGENTIC_ANALYTICS';
+  interface WorkflowStep {
+    name?: string;
+    if?: string;
+    run?: string;
+  }
+  interface WorkflowShape {
+    jobs: Record<string, { steps?: WorkflowStep[] }>;
+  }
+
+  function analyticsSteps(source: string): { jobName: string; step: WorkflowStep }[] {
+    const workflow = parseYaml(source) as WorkflowShape;
+    const found: { jobName: string; step: WorkflowStep }[] = [];
+    for (const [jobName, job] of Object.entries(workflow.jobs)) {
+      for (const step of job.steps ?? []) {
+        if ((step.run ?? '').includes(ANALYTICS_FLAG)) found.push({ jobName, step });
+      }
+    }
+    return found;
+  }
+
+  it('exports the flag on Android for the production profile alone, never a crash-test build, before prebuild', () => {
+    const steps = analyticsSteps(workflowSource);
+    expect(steps.map(({ jobName, step }) => `${jobName}: ${step.name}`)).toEqual(['build-android: Export the analytics build flag']);
+    expect(steps[0].step.if).toBe("env.BUILD_PROFILE == 'production' && env.CRASH_TEST != 'true'");
+    expect(steps[0].step.run).toContain(`echo "${ANALYTICS_FLAG}=1" >> "$GITHUB_ENV"`);
+    const exportIndex = workflowSource.indexOf('Export the analytics build flag');
+    const prebuildIndex = workflowSource.indexOf('expo prebuild --platform android');
+    expect(exportIndex).toBeGreaterThan(-1);
+    expect(exportIndex).toBeLessThan(prebuildIndex);
+  });
+
+  it('exports the flag on iOS in the device job alone, unconditionally, before prebuild', () => {
+    const steps = analyticsSteps(iosWorkflowSource);
+    expect(steps.map(({ jobName, step }) => `${jobName}: ${step.name}`)).toEqual(['device: Export the analytics build flag']);
+    expect(steps[0].step.if).toBeUndefined();
+    const deviceJob = readIosJob('device');
+    const exportIndex = deviceJob.indexOf('Export the analytics build flag');
+    const prebuildIndex = deviceJob.indexOf('expo prebuild --platform ios');
+    expect(exportIndex).toBeGreaterThan(-1);
+    expect(exportIndex).toBeLessThan(prebuildIndex);
+  });
+
+  it('keeps the flag out of the simulator job, e2e.yml and eas.json', () => {
+    expect(withoutComments(readIosJob('simulator'))).not.toContain(ANALYTICS_FLAG);
+    const e2eSource = readFileSync(`${repositoryRoot}.github/workflows/e2e.yml`, 'utf8');
+    expect(e2eSource).not.toContain(ANALYTICS_FLAG);
+    const easSource = readFileSync(`${repositoryRoot}eas.json`, 'utf8');
+    expect(easSource).not.toContain(ANALYTICS_FLAG);
+  });
+
+  /**
+   * `EXPO_PUBLIC_KANGENTIC_UMAMI_URL` points a verification build at a local
+   * sink. Set by a workflow or eas.json, it would send a STORE build's payloads
+   * to that host with nothing else flagging it, so no build config may carry it.
+   */
+  it('never sets the server override in a build workflow or eas.json', () => {
+    const overrideVariable = 'EXPO_PUBLIC_KANGENTIC_UMAMI_URL';
+    expect(withoutComments(workflowSource)).not.toContain(overrideVariable);
+    expect(withoutComments(iosWorkflowSource)).not.toContain(overrideVariable);
+    const e2eSource = readFileSync(`${repositoryRoot}.github/workflows/e2e.yml`, 'utf8');
+    expect(e2eSource).not.toContain(overrideVariable);
+    const easSource = readFileSync(`${repositoryRoot}eas.json`, 'utf8');
+    expect(easSource).not.toContain(overrideVariable);
+  });
+});

@@ -26,11 +26,11 @@ const MAX_SELECTABLE_OPTION_INDEX = 8;
  */
 export function AskUserQuestionCard({ sessionId, prompt }: AskUserQuestionCardProps): React.JSX.Element {
   const theme = useTheme();
-  const { answering, answeredNote, errorNote, submit } = usePromptAnswer(sessionId, prompt.promptId);
+  const { answering, answeredNote, errorNote, submit } = usePromptAnswer(sessionId, prompt.promptId, 'question');
 
   const parsedInput = prompt.input === null ? null : parseAskUserQuestionInput(prompt.input);
   if (parsedInput === null) {
-    return <PermissionPromptCard sessionId={sessionId} prompt={prompt} />;
+    return <PermissionPromptCard sessionId={sessionId} prompt={prompt} answerKind="question" />;
   }
 
   const firstQuestion = parsedInput.questions[0];

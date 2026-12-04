@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId } from 'react';
 import { useFocusEffect, useSegments } from 'expo-router';
+import { clearAnalyticsLens, reportAnalyticsLens, reportAnalyticsScreen } from '@/analytics/analytics';
 import { clearReportedLens, setReportedLens, setReportedScreen } from '@/observability/reportContext';
 import type { LensScreenName, ScreenLens } from '@/observability/reportVocabulary';
 
@@ -9,6 +10,13 @@ import type { LensScreenName, ScreenLens } from '@/observability/reportVocabular
  * The values, and why they can never name a task, are in
  * `src/observability/reportVocabulary.ts`; this file is only the React half
  * that reads the router.
+ *
+ * It tells usage analytics the same two things (task #173), through its own
+ * door (`src/analytics/analytics.ts`), which turns them into page views. Two
+ * doors rather than one forwarding to the other: crash reporting has no
+ * switch and analytics does, and neither may decide what the other sends. Both
+ * take the same segments and the same instance `owner`, and both follow the
+ * either-order rules below.
  *
  * `useSegments()`, NEVER `usePathname()`. The two look interchangeable and are
  * opposites where it matters: segments are the route FILE's path, so a task's
@@ -49,6 +57,7 @@ export function ScreenTracker(): null {
     // door returns before writing anything when the screen's name is unchanged
     // (`setReportedScreen`).
     setReportedScreen(segments);
+    reportAnalyticsScreen(segments);
   }, [segments]);
 
   return null;
@@ -78,7 +87,11 @@ export function useReportedLens(screen: LensScreenName, lens: Exclude<ScreenLens
   useFocusEffect(
     useCallback(() => {
       setReportedLens(screen, lens, owner);
-      return () => clearReportedLens(screen, owner);
+      reportAnalyticsLens(screen, lens, owner);
+      return () => {
+        clearReportedLens(screen, owner);
+        clearAnalyticsLens(screen, owner);
+      };
     }, [screen, lens, owner]),
   );
 }

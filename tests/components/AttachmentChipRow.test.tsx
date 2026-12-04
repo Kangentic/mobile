@@ -15,7 +15,7 @@ jest.mock('@/connection/attachmentActions', () => ({
 const DRAFT_KEY = 'sess-1';
 
 function picked(name: string): PickedAttachment {
-  return { uri: `file:///cache/${name}`, name, mediaType: 'image/jpeg', sizeBytes: 1000, origin: 'photo', thumbUri: null };
+  return { uri: `file:///cache/${name}`, name, mediaType: 'image/jpeg', sizeBytes: 1000, origin: 'photo', source: 'photos', thumbUri: null };
 }
 
 function pick(name: string): string {

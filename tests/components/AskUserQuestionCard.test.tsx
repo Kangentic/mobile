@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { StyleSheet, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { ThemeProvider } from '@/components';
@@ -19,6 +19,13 @@ jest.mock('expo-haptics', () => ({
   selectionAsync: jest.fn().mockResolvedValue(undefined),
   ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
   NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' },
+}));
+
+// Usage analytics' door is a no-op under jest (`__DEV__`), so the call is
+// recorded instead (task #173).
+const mockTrackAnalyticsEvent = jest.fn();
+jest.mock('@/analytics/analytics', () => ({
+  trackAnalyticsEvent: (name: string, data: unknown) => mockTrackAnalyticsEvent(name, data),
 }));
 
 const mockAnswerPermissionPrompt = jest.mocked(answerPermissionPrompt);
@@ -77,7 +84,27 @@ describe('AskUserQuestionCard', () => {
     mockAnswerPermissionPrompt.mockReset();
     mockAnswerPermissionPrompt.mockResolvedValue(undefined);
     mockImpactAsync.mockClear();
+    mockTrackAnalyticsEvent.mockClear();
     useTerminalUiStore.setState({ requestedModeBySessionId: {}, focusKeyboardRequestBySessionId: {} });
+  });
+
+  /**
+   * `prompt_answered` (task #173): counted as a question once the desktop
+   * accepted the answer, and still as a question when the card falls back to
+   * the permission card's buttons, because the kind is the transcript cell's.
+   */
+  it('counts an answered question as a question, with no answer text', async () => {
+    await renderCard();
+    await fireEvent.press(screen.getByTestId('ask-option-0-1'));
+    await waitFor(() => expect(mockTrackAnalyticsEvent).toHaveBeenCalledTimes(1));
+    expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('prompt_answered', { kind: 'question' });
+    expect(JSON.stringify(mockTrackAnalyticsEvent.mock.calls)).not.toContain('Rewrite');
+  });
+
+  it('counts a question answered through the fallback card as a question', async () => {
+    await renderCard({ ...questionPrompt, input: { unexpected: 'shape' } });
+    await fireEvent.press(screen.getByTestId('permission-approve'));
+    await waitFor(() => expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('prompt_answered', { kind: 'question' }));
   });
 
   it('renders the first question with its header and options', async () => {

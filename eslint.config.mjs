@@ -206,6 +206,14 @@ export default defineConfig([
               message:
                 'src/pairing, src/channel, src/demo, src/devsupport, src/notifications and app/+native-intent.ts must not report to Sentry: their error messages can carry ciphertext, key material, or attacker-controlled bytes. See .claude/rules/crash-reporting-scope.md.',
             },
+            // Usage analytics (task #173) take the same line for the same
+            // reason: these directories pass plain data OUT to a screen, which
+            // decides what to count. See .claude/rules/usage-analytics-scope.md.
+            {
+              group: ['**/analytics/*', '@/analytics/*'],
+              message:
+                'src/pairing, src/channel, src/demo, src/devsupport, src/notifications and app/+native-intent.ts must not send usage analytics: pass plain data out and let a screen count it. See .claude/rules/usage-analytics-scope.md.',
+            },
           ],
         },
       ],

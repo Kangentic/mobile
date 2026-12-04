@@ -13,7 +13,7 @@ import {
 } from '@/state/attachmentStore';
 
 function picked(name: string): PickedAttachment {
-  return { uri: `file:///cache/${name}`, name, mediaType: 'image/jpeg', sizeBytes: 100, origin: 'photo', thumbUri: `file:///cache/${name}` };
+  return { uri: `file:///cache/${name}`, name, mediaType: 'image/jpeg', sizeBytes: 100, origin: 'photo', source: 'photos', thumbUri: `file:///cache/${name}` };
 }
 
 describe('attachmentStore', () => {

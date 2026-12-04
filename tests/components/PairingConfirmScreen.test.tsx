@@ -6,11 +6,29 @@ import { usePairingStore } from '@/state/pairingStore';
 import { PairingConfirmScreen } from '@/screens/PairingConfirmScreen';
 import { overseerOneShotDurationMs } from '@/brand/overseerFrames.generated';
 import { motionTokens } from '@/components/theme/tokens';
+import { DEMO_DESKTOP_STATIC, DEMO_RELAY_ADDRESS } from '@/demo/demoIdentity';
+
+/**
+ * What a confirmed real pairing returns (the anchor it pinned): a desktop key
+ * that is not the demo's, and a relay. `mockReturnValue` on the mock overrides
+ * it per case.
+ */
+const REAL_DESKTOP_PAIRING = {
+  desktopStaticPublicKey: new Uint8Array(32).fill(7),
+  relayAddress: 'wss://relay.kangentic.com',
+};
 
 jest.mock('@/pairing/activePairing', () => ({
-  confirmActivePairing: jest.fn().mockResolvedValue(undefined),
+  confirmActivePairing: jest.fn(),
   rejectActivePairing: jest.fn(),
   resetActivePairing: jest.fn(),
+}));
+
+// Usage analytics' door is a no-op under jest (`__DEV__`), so the call is
+// recorded instead (task #173).
+const mockTrackAnalyticsEvent = jest.fn();
+jest.mock('@/analytics/analytics', () => ({
+  trackAnalyticsEvent: (name: string, data: unknown) => mockTrackAnalyticsEvent(name, data),
 }));
 
 jest.mock('@/connection/connectionManager', () => ({
@@ -59,6 +77,8 @@ describe('PairingConfirmScreen', () => {
     // each prior test's cleanup; clear call counts right before each test so
     // its assertions see only its own interactions.
     jest.clearAllMocks();
+    const { confirmActivePairing } = jest.requireMock<{ confirmActivePairing: jest.Mock }>('@/pairing/activePairing');
+    confirmActivePairing.mockResolvedValue(REAL_DESKTOP_PAIRING);
   });
 
   afterEach(async () => {
@@ -116,6 +136,54 @@ describe('PairingConfirmScreen', () => {
     // on an explicit reconnectNow('stay-silent') that means the same thing.
     expect(reconnectNow).toHaveBeenCalled();
     expect(reconnectNow).not.toHaveBeenCalledWith('announce-departure');
+  });
+
+  /**
+   * The `paired` event (task #173): counted once the pairing is confirmed, with
+   * the relay only as hosted or self-hosted, and never for the demo code, which
+   * is App Review and not a user.
+   */
+  describe('usage analytics', () => {
+    async function acceptPairing(): Promise<void> {
+      usePairingStore.getState().setMachineState({ status: 'awaiting-sas', sas: sasFixture('042917') });
+      await render(<PairingConfirmScreen />);
+      await fireEvent.press(screen.getByTestId('sas-accept'));
+      await waitFor(() => expect(mockNotificationAsync).toHaveBeenCalled());
+    }
+
+    it('counts a pairing through our relay as hosted, and sends no address', async () => {
+      await acceptPairing();
+      expect(mockTrackAnalyticsEvent).toHaveBeenCalledTimes(1);
+      expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('paired', { relay: 'hosted' });
+    });
+
+    it('counts a pairing through any other relay as self-hosted', async () => {
+      const { confirmActivePairing } = jest.requireMock<{ confirmActivePairing: jest.Mock }>('@/pairing/activePairing');
+      confirmActivePairing.mockResolvedValue({ ...REAL_DESKTOP_PAIRING, relayAddress: 'ws://192.168.1.20:8787' });
+      await acceptPairing();
+      expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('paired', { relay: 'self-hosted' });
+      expect(JSON.stringify(mockTrackAnalyticsEvent.mock.calls)).not.toContain('192.168');
+    });
+
+    it('counts nothing for the demo pairing', async () => {
+      const { confirmActivePairing } = jest.requireMock<{ confirmActivePairing: jest.Mock }>('@/pairing/activePairing');
+      confirmActivePairing.mockResolvedValue({
+        desktopStaticPublicKey: DEMO_DESKTOP_STATIC.publicKey,
+        relayAddress: DEMO_RELAY_ADDRESS,
+      });
+      await acceptPairing();
+      expect(mockTrackAnalyticsEvent).not.toHaveBeenCalled();
+    });
+
+    it('counts nothing when the confirm fails', async () => {
+      const { confirmActivePairing } = jest.requireMock<{ confirmActivePairing: jest.Mock }>('@/pairing/activePairing');
+      confirmActivePairing.mockRejectedValue(new Error('Pairing is no longer awaiting confirmation'));
+      usePairingStore.getState().setMachineState({ status: 'awaiting-sas', sas: sasFixture('042917') });
+      await render(<PairingConfirmScreen />);
+      await fireEvent.press(screen.getByTestId('sas-accept'));
+      await waitFor(() => expect(confirmActivePairing).toHaveBeenCalled());
+      expect(mockTrackAnalyticsEvent).not.toHaveBeenCalled();
+    });
   });
 
   it('calls rejectActivePairing when the user leaves without confirming', async () => {

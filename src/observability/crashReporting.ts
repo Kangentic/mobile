@@ -452,13 +452,17 @@ export function initializeCrashReporting(): void {
     // Would capture failed HTTP requests, including the relay URL.
     enableCaptureFailedRequests: false,
     // A session is a per-foreground ping. It powers crash-free rate, which
-    // is genuinely useful, but it is usage telemetry and this app tells
-    // users it collects none. Flip deliberately, with a privacy-policy
-    // edit, not as a side effect (docs/privacy-policy.md).
+    // is genuinely useful, but it is usage telemetry, and this app's usage
+    // telemetry goes only to Kangentic's own Umami server, under the Usage
+    // analytics switch, never to Sentry (task #173, src/analytics/). Crash
+    // reports have no switch, so usage data here would escape it. Flip
+    // deliberately, with a privacy-policy edit, not as a side effect
+    // (docs/privacy-policy.md).
     enableAutoSessionTracking: false,
     // Tracing is usage telemetry: a transaction per screen visit and per
-    // interaction, sent whether or not anything broke, and this app tells
-    // users it collects none (docs/privacy-policy.md).
+    // interaction, sent whether or not anything broke, and this app sends
+    // usage telemetry only to its own Umami, under its switch, never here
+    // (docs/privacy-policy.md).
     //
     // CORRECTION (2026-11-18, task #152). This comment used to give a
     // different reason: "transaction names carry route parameters, which here

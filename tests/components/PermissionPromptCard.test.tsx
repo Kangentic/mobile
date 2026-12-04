@@ -19,6 +19,13 @@ jest.mock('expo-haptics', () => ({
   NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' },
 }));
 
+// Usage analytics' door is a no-op under jest (`__DEV__`), so the call is
+// recorded instead (task #173).
+const mockTrackAnalyticsEvent = jest.fn();
+jest.mock('@/analytics/analytics', () => ({
+  trackAnalyticsEvent: (name: string, data: unknown) => mockTrackAnalyticsEvent(name, data),
+}));
+
 const mockAnswerPermissionPrompt = jest.mocked(answerPermissionPrompt);
 const mockImpactAsync = jest.mocked(Haptics.impactAsync);
 
@@ -44,7 +51,38 @@ describe('PermissionPromptCard', () => {
     mockAnswerPermissionPrompt.mockReset();
     mockAnswerPermissionPrompt.mockResolvedValue(undefined);
     mockImpactAsync.mockClear();
+    mockTrackAnalyticsEvent.mockClear();
     useTerminalUiStore.setState({ requestedModeBySessionId: {}, focusKeyboardRequestBySessionId: {} });
+  });
+
+  /**
+   * `prompt_answered` (task #173): counted only once the desktop accepted the
+   * answer, as a permission, and never with the tool, command or keystrokes.
+   */
+  describe('usage analytics', () => {
+    it('counts an accepted answer as a permission, with nothing else', async () => {
+      await renderCard();
+      await fireEvent.press(screen.getByTestId('permission-approve'));
+      await waitFor(() => expect(mockTrackAnalyticsEvent).toHaveBeenCalledTimes(1));
+      expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('prompt_answered', { kind: 'permission' });
+      expect(JSON.stringify(mockTrackAnalyticsEvent.mock.calls)).not.toMatch(/Bash|npm/);
+    });
+
+    it('counts nothing when the answer fails', async () => {
+      mockAnswerPermissionPrompt.mockRejectedValue(new Error('Relay unreachable'));
+      await renderCard();
+      await fireEvent.press(screen.getByTestId('permission-approve'));
+      await waitFor(() => expect(screen.getByText('Relay unreachable')).toBeTruthy());
+      expect(mockTrackAnalyticsEvent).not.toHaveBeenCalled();
+    });
+
+    it('counts nothing when the prompt was already answered on the desktop', async () => {
+      mockAnswerPermissionPrompt.mockRejectedValue(new Error('No permission prompt is pending'));
+      await renderCard();
+      await fireEvent.press(screen.getByTestId('permission-deny'));
+      await waitFor(() => expect(screen.getByText('Already answered on the desktop')).toBeTruthy());
+      expect(mockTrackAnalyticsEvent).not.toHaveBeenCalled();
+    });
   });
 
   it('renders the full Bash command being approved', async () => {

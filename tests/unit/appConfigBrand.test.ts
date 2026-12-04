@@ -225,12 +225,15 @@ describe('app.config.ts iOS privacy manifest', () => {
   // Apple's definition of that type ("...or other information about how the
   // user interacts with the app") covers a screen trail whatever it rides on.
   // Declared rather than argued away, on the maintainer's decision: over-
-  // declaring is allowed, under-declaring is the violation.
-  it('declares crash, performance, other-diagnostic, product-interaction and device-ID data, none linked or used for tracking', () => {
+  // declaring is allowed, under-declaring is the violation. Coarse Location
+  // joined with task #173, signed off: the Umami server derives an approximate
+  // location from each usage-analytics request's IP address.
+  it('declares crash, performance, other-diagnostic, product-interaction, device-ID and coarse-location data, none linked or used for tracking', () => {
     const collectedTypes = appConfig.ios?.privacyManifests?.NSPrivacyCollectedDataTypes;
     expect(collectedTypes).toBeDefined();
     expect(collectedTypes?.map((entry) => entry.NSPrivacyCollectedDataType).sort()).toEqual(
       [
+        'NSPrivacyCollectedDataTypeCoarseLocation',
         'NSPrivacyCollectedDataTypeCrashData',
         'NSPrivacyCollectedDataTypeDeviceID',
         'NSPrivacyCollectedDataTypeOtherDiagnosticData',

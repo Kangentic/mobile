@@ -498,7 +498,7 @@ describe('QuickKeyBar attach slot', () => {
 
     function pickPaste(): string {
       const [localId] = useAttachmentStore.getState().addPicked(SESSION_ID, 'project-1', 'paste', [
-        { uri: 'file:///cache/a.jpg', name: 'a.jpg', mediaType: 'image/jpeg', sizeBytes: 100, origin: 'photo', thumbUri: null },
+        { uri: 'file:///cache/a.jpg', name: 'a.jpg', mediaType: 'image/jpeg', sizeBytes: 100, origin: 'photo', source: 'photos', thumbUri: null },
       ]);
       return localId;
     }
