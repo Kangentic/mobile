@@ -3124,18 +3124,21 @@ Finished task` line is the genuine no-delivery case.
 `expo.modules.adapters.react.apploader.RNHeadlessAppLoader`. Nothing references it statically:
 `AppLoaderProvider` resolves it by name from a manifest meta-data string through `Class.forName`, so
 minification sees an unused class. `expo-task-manager` then dereferenced the resulting null at
-the `loadApp` call in `TaskService.executeTask`, the one call site of three in that file that is
-unguarded. The fix is the `-keep` rule in `app.config.ts` plus
-`patches/expo-task-manager+58.0.14.patch` (57.0.17 until the SDK drift bump of 2026-09-18, then
+the `loadApp` call in `TaskService.executeTask`, the one call site of three in that file that was
+unguarded. The fix was the `-keep` rule in `app.config.ts` plus a null guard in
+`patches/expo-task-manager+<version>.patch` (57.0.17 until the SDK drift bump of 2026-09-18, then
 57.0.19 until the one of 2026-10-03, then 57.0.21 until the one of 2026-11-05, then 57.0.22 until
-SDK 58; the call site was still unguarded at all of them. The hunk applied unchanged each time until
-58.0.13, where upstream renamed the Java package to lowercase `expo.modules.taskmanager`, so the
-patch's paths and index line were regenerated. It was still unguarded at 58.0.14, where only the
-filename moved), and the patch is inert without the `expo.autolinking.buildFromSource` entries in `package.json`. `tests/unit/appConfigPushDelivery.test.ts`
-pins all three, because removing any one of them breaks push with a green pipeline and no other
-signal. Upstream merged the same null guard as expo/expo#54355 on 2026-11-27 (in the 59 canary, in
-no 58.x release yet), so this hunk can go once the installed version carries it. The patch file
-cannot: it also carries the fix below, which upstream does not have.
+SDK 58, then 58.0.13 until 2026-11-11 and 58.0.14 until 2026-12-04; the call site was still
+unguarded at all of them. The hunk applied unchanged each time except at 58.0.13, where upstream
+renamed the Java package to lowercase `expo.modules.taskmanager`, so the patch's paths and index line
+were regenerated). Upstream shipped the same guard as expo/expo#54355 in 58.0.15, so the
+drift bump of 2026-12-04 dropped that hunk, and `tests/unit/expoTaskManagerPatch.test.ts` now pins
+that the lockfile installs 58.0.15 or later. **The `-keep` rule is still load-bearing**: with
+upstream's guard a stripped loader no longer crashes the process, but the push stays queued and
+never renders. `tests/unit/appConfigPushDelivery.test.ts` pins it, along with the
+`expo.autolinking.buildFromSource` entries in `package.json` that the patch is inert without, because
+removing either breaks push with a green pipeline and no other signal. The patch file stays: it
+carries the fix below, which upstream does not have.
 
 **Why no tier caught it, which is the part worth remembering.** It needs a release build (there is
 no R8 in a dev client) AND a killed app (a connected phone is presence-suppressed by the desktop,
@@ -3182,7 +3185,9 @@ keepalive's finish runnable leaves a batch that went live after the finish was p
 keepalive running. The proof that no interleaving can throw, add to an unmapped list, or end the
 keepalive under live events is the hunk's own comment at the `sEvents` declaration.
 `tests/unit/expoTaskManagerPatch.test.ts` pins it, including that the patch file still exists:
-deleting it once #54355 ships would quietly bring this crash back.
+deleting it because #54355 shipped in 58.0.15 would quietly bring this crash back. That re-pin
+regenerated the lock hunks against 58.0.15's file and kept the lock on the `loadApp` failure path's
+`sEvents.remove`, which had shared a hunk with the dropped guard.
 
 **A null guard at the `add` is NOT this fix.** It stops the exception and keeps the race: the event
 lands in a list that is already out of the map, or in a fresh list while `isFirstEvent` stays false,

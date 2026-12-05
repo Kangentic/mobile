@@ -1,5 +1,5 @@
 diff --git a/node_modules/expo-task-manager/android/src/main/java/expo/modules/taskmanager/TaskService.java b/node_modules/expo-task-manager/android/src/main/java/expo/modules/taskmanager/TaskService.java
-index d5b9721..e58d1bf 100644
+index 21b5e82..3ee4337 100644
 --- a/node_modules/expo-task-manager/android/src/main/java/expo/modules/taskmanager/TaskService.java
 +++ b/node_modules/expo-task-manager/android/src/main/java/expo/modules/taskmanager/TaskService.java
 @@ -72,11 +72,38 @@ public class TaskService implements SingletonModule, TaskServiceInterface {
@@ -66,13 +66,13 @@ index d5b9721..e58d1bf 100644
  
 -    if (appEvents != null) {
 -      appEvents.remove(eventId);
-+    if (batchFinished) {
-+      maybeFinishHeadlessTask(appScopeKey);
- 
+-
 -      if (appEvents.isEmpty()) {
 -        sEvents.remove(appScopeKey);
 -        maybeFinishHeadlessTask(appScopeKey);
--
++    if (batchFinished) {
++      maybeFinishHeadlessTask(appScopeKey);
+ 
 -        // Invalidate app record but after 2 seconds delay so we can still take batched events.
 -        Handler handler = new Handler();
 -        handler.postDelayed(() -> {
@@ -133,30 +133,7 @@ index d5b9721..e58d1bf 100644
        appEvents.add(eventId);
      }
  
-@@ -427,13 +468,31 @@ public class TaskService implements SingletonModule, TaskServiceInterface {
-     }
-     mTasksAndEventsRepository.putEventForAppScopeKey(appScopeKey, body);
- 
--    getAppLoader().loadApp(mContextRef.get(),
-+    // getAppLoader() is nullable and the other two call sites in this file
-+    // (isAppLoaded / invalidateAppRecord) both guard it; this one did not.
-+    // It returns null silently when the WeakReference<Context> has been
-+    // cleared, which is the normal state of a freshly started headless
-+    // broadcast process - exactly the path an FCM data message takes when the
-+    // app has been killed. The resulting NullPointerException killed the
-+    // broadcast process, and two of them in a row got the whole app marked
-+    // bad by ActivityManager (am_process_crashed_too_much / am_proc_bad).
-+    // The event has already been queued above, so returning leaves it to be
-+    // delivered on the next launch instead of taking the process down.
-+    HeadlessAppLoader appLoader = getAppLoader();
-+    if (appLoader == null) {
-+      Log.w(TAG, "No headless app loader available; leaving event queued for app with scoping identifier '" + appScopeKey + "'.");
-+      return;
-+    }
-+
-+    appLoader.loadApp(mContextRef.get(),
-       new HeadlessAppLoader.Params(appScopeKey, task.getAppUrl()),
-       () -> {
+@@ -442,7 +483,9 @@ public class TaskService implements SingletonModule, TaskServiceInterface {
        },
        success -> {
          if (!success) {
@@ -167,7 +144,7 @@ index d5b9721..e58d1bf 100644
            maybeFinishHeadlessTask(appScopeKey);
            mTasksAndEventsRepository.removeEvents(appScopeKey);
  
-@@ -661,7 +720,11 @@ public class TaskService implements SingletonModule, TaskServiceInterface {
+@@ -670,7 +713,11 @@ public class TaskService implements SingletonModule, TaskServiceInterface {
  
      UiThreadUtil.runOnUiThread(() -> {
        // The events may be done already, e.g. when the cold-start listener fires late.
@@ -180,7 +157,7 @@ index d5b9721..e58d1bf 100644
          return;
        }
        // Don't replace a keepalive that is still running, its ID would never be finished.
-@@ -701,6 +764,17 @@ public class TaskService implements SingletonModule, TaskServiceInterface {
+@@ -710,6 +757,17 @@ public class TaskService implements SingletonModule, TaskServiceInterface {
      // Run on UI thread to match startTask and ensure sHeadlessTaskIds
      // is only accessed from the UI thread.
      UiThreadUtil.runOnUiThread(() -> {

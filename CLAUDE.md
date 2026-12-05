@@ -127,19 +127,21 @@ patches/                      # patch-package patches, applied by the `postinsta
                               #   .github/actions/setup-node-deps/action.yml now hashes
                               #   `patches/**` too, so a patch change misses the cache on its own
                               #   and no lockfile bump is needed. Keep those two in step.
-                              #   expo-task-manager+58.0.14.patch carries TWO fixes to
-                              #   TaskService.java, and upstream status is per fix:
-                              #   (1) It guards a null HeadlessAppLoader at the loadApp call
-                              #   in TaskService.executeTask, the one call site of three in
-                              #   that file that did not. It returns null silently when the
+                              #   expo-task-manager+58.0.15.patch carries ONE fix to
+                              #   TaskService.java now; it carried two until 58.0.15, and
+                              #   upstream status is checked per fix:
+                              #   (1) DROPPED 2026-12-04, upstream since 58.0.15: a guard for a
+                              #   null HeadlessAppLoader at the loadApp call in
+                              #   TaskService.executeTask, the one call site of three in that
+                              #   file that had none. It returns null silently when the
                               #   WeakReference<Context> is empty, which is the normal state of a
                               #   headless FCM broadcast process, so a push to a KILLED app threw
                               #   NPE, killed the process, and after two of them got the app marked
                               #   am_proc_bad. Nothing rendered, and Sentry never saw it (init runs
-                              #   from JS, which never starts on that path). Upstream merged the
-                              #   same guard as expo/expo#54355 on 2026-11-27 (in the 59 canary,
-                              #   in no 58.x release yet); drop THIS hunk alone once the
-                              #   installed version carries it.
+                              #   from JS, which never starts on that path). Upstream shipped the
+                              #   same guard as expo/expo#54355 in 58.0.15, so the hunk went;
+                              #   tests/unit/expoTaskManagerPatch.test.ts now pins that the
+                              #   lockfile installs 58.0.15 or later.
                               #   (2) It puts every sEvents / sTaskCallbacks access under
                               #   synchronized (sEvents) (Sentry MOBILE-M, added 2026-11-30): a
                               #   push to a backgrounded but WARM app raced executeTask (Firebase
@@ -148,7 +150,7 @@ patches/                      # patch-package patches, applied by the `postinsta
                               #   reads), and appEvents.add() threw NPE. The finish runnable also
                               #   leaves the keepalive to a batch that went live after it was
                               #   posted. The proof is in the hunk's comment at sEvents. NO
-                              #   upstream fix exists, so the patch file stays until both are
+                              #   upstream fix exists, so the patch file stays until it is
                               #   upstream; tests/unit/expoTaskManagerPatch.test.ts fails if it
                               #   goes. A null guard at the add is not a substitute (it keeps the
                               #   race). Generate the patch as one `git diff` from the pristine
@@ -166,14 +168,20 @@ patches/                      # patch-package patches, applied by the `postinsta
                               #   case-only path difference, so only Linux `npm ci` in CI proves
                               #   it. The call site was still unguarded. Re-pinned from 58.0.13
                               #   to 58.0.14 on 2026-11-11 (the SDK 58.0.24 drift bump): the
-                              #   hunk applied unchanged and only the filename moved. Do the
+                              #   hunk applied unchanged and only the filename moved. Re-pinned
+                              #   from 58.0.14 to 58.0.15 on 2026-12-04 (the SDK 58.1.1 drift
+                              #   bump): upstream now guards the loadApp call, so the guard hunk
+                              #   no longer applied and fix (1) was dropped. The same hunk also
+                              #   locked the loadApp failure path's sEvents.remove, so that lock
+                              #   site was kept, and the lock hunks were regenerated as one
+                              #   `git diff` against the 58.0.15 tarball's file. Do the
                               #   same on every bump:
-                              #   check both call sites, re-apply, rename in the SAME commit as the
+                              #   check every call site, re-apply, rename in the SAME commit as the
                               #   lockfile, because CI's cache key hashes patches/** and a stale
                               #   name is a mismatch warning today and a silent drop when the
                               #   hunk stops applying. scripts/fixExpoDrift.mjs does the rename
                               #   and the re-apply for an Expo realignment, and stops with a
-                              #   message naming both call sites when a hunk no longer applies.
+                              #   message naming the lock sites when a hunk no longer applies.
                               #   THE PATCH IS INERT WITHOUT `expo.autolinking.buildFromSource` in
                               #   package.json naming BOTH expo-task-manager and
                               #   unimodules-app-loader: the module ships a prebuilt AAR and is not
