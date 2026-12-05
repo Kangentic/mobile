@@ -113,8 +113,9 @@ only warns when the installed version differs, then drops the patch the day a hu
 It carries one fix to `TaskService.java`, the `sEvents` lock (Sentry MOBILE-M), which upstream does
 not have. It carried a second, the null `HeadlessAppLoader` guard, until 58.0.15 shipped it as
 expo/expo#54355. Upstream status is checked per fix: upstream fixing one call site removes that
-hunk, never the whole patch; see `CLAUDE.md`'s `patches/` note and the developer guide's push
-troubleshooting.
+fix's lines, never the whole patch, and its hunk only when the hunk carries nothing else (the
+guard's hunk also locked the `loadApp` failure path, and that lock stayed); see `CLAUDE.md`'s
+`patches/` note and the developer guide's push troubleshooting.
 CI's `node_modules` cache key hashes `patches/**`, so a rename belongs in the same commit as the
 lockfile. The inventory reports `stalePatches` whenever the lockfile and a patch name disagree, a
 member that carries a patch is flagged `patched`, and `lockdiff` exits 1 on a stale patch after every

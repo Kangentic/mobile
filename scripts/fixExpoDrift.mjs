@@ -58,9 +58,10 @@ const PATCH_HINT =
   'A patch no longer applies to the version Expo now expects. Check every call site it guards before anything ships. ' +
   'For expo-task-manager that is the synchronized (sEvents) lock in TaskService.java: executeTask, notifyTaskFinished, ' +
   'the loadApp failure path and the keepalive runnables (Sentry MOBILE-M). Upstream has no fix for it, so keep every ' +
-  'site; drop only a hunk upstream fixed, as the null HeadlessAppLoader guard was dropped once 58.0.15 shipped ' +
-  'expo/expo#54355 (see the patches/ note in CLAUDE.md). Regenerate the rest against the new version, name the file ' +
-  'after that version, and commit both with the lockfile.';
+  'site; drop only the lines of a fix upstream shipped, never a whole hunk that also carries a lock site, as the null ' +
+  'HeadlessAppLoader guard was dropped once 58.0.15 shipped expo/expo#54355 while its hunk\'s loadApp failure lock ' +
+  'stayed (see the patches/ note in CLAUDE.md). Regenerate the rest against the new version, name the file after ' +
+  'that version, and commit both with the lockfile.';
 
 /**
  * @typedef {{ name: string, file: string, patchedVersion: string, resolved: string | null }} StalePatch

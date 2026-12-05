@@ -845,7 +845,9 @@ const config: ExpoConfig = {
           // `loadApp` call in TaskService.executeTask) and killed the
           // broadcast process.
           // Two of those in a row get the whole app marked am_proc_bad.
-          // Upstream has known this shape since expo/expo#7398.
+          // Upstream has known this shape since expo/expo#7398. Since
+          // 58.0.15 (expo/expo#54355) it guards that null instead, so
+          // without this rule the push stays queued and never renders.
           //
           // Keyed on the INTERFACE rather than the concrete class so a rename
           // upstream cannot silently reintroduce it. `-keep` (not

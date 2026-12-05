@@ -367,15 +367,18 @@ function lockedTaskManagerVersion(): string {
   return version;
 }
 
-/** Compares major.minor.patch only, so a canary of a later major counts as that major. */
+/**
+ * Compares major.minor.patch, so a canary of a later version counts as that version. A prerelease
+ * of the minimum itself sorts below it, as semver orders it: it was cut before the release.
+ */
 function isAtLeast(version: string, minimum: readonly [number, number, number]): boolean {
-  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version);
+  const match = /^(\d+)\.(\d+)\.(\d+)(-.+)?/.exec(version);
   if (match === null) throw new Error(`not a semver version: ${version}`);
   const parts = [Number(match[1]), Number(match[2]), Number(match[3])];
   for (let index = 0; index < minimum.length; index += 1) {
     if (parts[index] !== minimum[index]) return parts[index] > minimum[index];
   }
-  return true;
+  return match[4] === undefined;
 }
 
 describe('expo-task-manager: the null HeadlessAppLoader guard comes from upstream', () => {
@@ -389,6 +392,12 @@ describe('expo-task-manager: the null HeadlessAppLoader guard comes from upstrea
     expect(isAtLeast('58.0.15', FIRST_VERSION_WITH_UPSTREAM_GUARD)).toBe(true);
     expect(isAtLeast('58.1.0', FIRST_VERSION_WITH_UPSTREAM_GUARD)).toBe(true);
     expect(isAtLeast('59.0.0-canary-20261202212253-0a54c1b', FIRST_VERSION_WITH_UPSTREAM_GUARD)).toBe(true);
+  });
+
+  it('orders a prerelease of the minimum itself below it, as semver does', () => {
+    // A 58.0.15 canary was cut before 58.0.15 shipped, so it need not carry #54355.
+    expect(isAtLeast('58.0.15-canary-20261120000000-0000000', FIRST_VERSION_WITH_UPSTREAM_GUARD)).toBe(false);
+    expect(isAtLeast('58.0.16-canary-20261202212253-0a54c1b', FIRST_VERSION_WITH_UPSTREAM_GUARD)).toBe(true);
   });
 
   it('locks a version that carries the guard, so the patch need not', () => {
