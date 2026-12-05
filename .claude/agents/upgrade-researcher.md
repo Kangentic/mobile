@@ -126,7 +126,9 @@ anything the notes make you doubt.
    several fixes: expo-task-manager's carries the `sEvents` lock (Sentry MOBILE-M, no upstream
    fix), and carried the null-loader guard until 58.0.15 shipped it as expo/expo#54355. For each,
    say whether it is still unguarded, so its hunk still applies and is still needed, or whether
-   upstream fixed it, so that hunk comes out. Only when upstream fixed every one do the patch and anything kept only for it
+   upstream fixed it, so that fix's lines come out (its whole hunk only when the hunk carries
+   nothing else: the guard's hunk also locked the `loadApp` failure path's `sEvents.remove`).
+   Only when upstream fixed every one do the patch and anything kept only for it
    (`expo.autolinking.buildFromSource` in `package.json`) come out. Whether the hunks apply
    cleanly is for the task to prove: put it in `unverified`.
 5. **List what the release gives us. We want all of it.**
