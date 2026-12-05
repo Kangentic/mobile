@@ -1,17 +1,19 @@
 /**
- * Pins the two fixes `patches/expo-task-manager+<version>.patch` carries in TaskService.java.
+ * Pins the fix `patches/expo-task-manager+<version>.patch` carries in TaskService.java, and the
+ * upstream release that made its other fix unnecessary.
  *
- * 1. The null `HeadlessAppLoader` guard in `executeTask` (a push to a KILLED app). Upstream has it
- *    as expo/expo#54355; drop that assertion, and that hunk, once the installed version carries it.
+ * 1. The null `HeadlessAppLoader` guard in `executeTask` (a push to a KILLED app). Upstream ships
+ *    it as expo/expo#54355 since 58.0.15, so its hunk was dropped on 2026-12-04. What is pinned now
+ *    is that the lockfile installs 58.0.15 or later (the last block below).
  * 2. The `synchronized (sEvents)` lock (Sentry MOBILE-M: a push to a backgrounded but WARM app).
  *    `executeTask` ran on a Firebase worker and read `sEvents` twice, `notifyTaskFinished` ran on
  *    the expo-modules AsyncFunction queue and could empty and unmap the list between those reads,
  *    and `appEvents.add()` then threw a NullPointerException that killed the process. This fix
- *    has NO upstream equivalent, so the patch file must outlive hunk 1.
+ *    has NO upstream equivalent, so the patch file outlived hunk 1.
  *
  * Nothing else would notice either fix going missing. Prebuild and every JS tier pass without
  * them, the APK builds, and the crash only comes back on a real device under real pushes. The
- * likeliest way to lose fix 2 is a well-meant cleanup: a release carrying #54355 makes the patch
+ * likeliest way to lose fix 2 is a well-meant cleanup: 58.0.15 carrying #54355 makes the patch
  * LOOK obsolete, and deleting the file takes the lock with it.
  *
  * So this reads the committed patch, not node_modules (which a worktree may share with a checkout
@@ -68,7 +70,7 @@ function readTaskManagerPatch(): string {
     throw new Error(
       `expected exactly one patches/expo-task-manager+<version>.patch, found ${patchFiles.length}. ` +
         'Its sEvents lock (Sentry MOBILE-M) has no upstream fix, so the patch must not be deleted ' +
-        'even when the null-loader hunk is upstream.'
+        'even though the null-loader guard is upstream since 58.0.15.'
     );
   }
   return fs.readFileSync(path.join(PATCHES_DIRECTORY, patchFiles[0]), 'utf8');
@@ -353,16 +355,47 @@ describe('expo-task-manager patch: the sEvents lock (Sentry MOBILE-M)', () => {
   });
 });
 
-describe('expo-task-manager patch: the null HeadlessAppLoader guard', () => {
-  // Upstream as expo/expo#54355. Delete this block with the hunk once the installed version has it;
-  // the sEvents lock above stays.
-  it('returns instead of dereferencing a null app loader in executeTask', () => {
-    const hunk = findHunk(loadHunks(), 'guards getAppLoader() in executeTask', (candidate) =>
-      candidate.oldSide.some((line) => line.includes('getAppLoader().loadApp('))
-    );
-    const patched = hunk.newSide.map(javaCode).join(' ');
-    expect(patched).toMatch(/HeadlessAppLoader appLoader = getAppLoader\(\);\s*if \(appLoader == null\) \{[^}]*return;\s*\}/);
-    expect(patched).toContain('appLoader.loadApp(');
-    expect(patched).not.toContain('getAppLoader().loadApp(');
+/** The first expo-task-manager release that guards a null app loader itself (expo/expo#54355). */
+const FIRST_VERSION_WITH_UPSTREAM_GUARD: readonly [number, number, number] = [58, 0, 15];
+
+function lockedTaskManagerVersion(): string {
+  const lockfile = JSON.parse(fs.readFileSync(path.join(REPOSITORY_ROOT, 'package-lock.json'), 'utf8')) as {
+    packages?: Record<string, { version?: string }>;
+  };
+  const version = lockfile.packages?.['node_modules/expo-task-manager']?.version;
+  if (version === undefined) throw new Error('package-lock.json installs no expo-task-manager');
+  return version;
+}
+
+/** Compares major.minor.patch only, so a canary of a later major counts as that major. */
+function isAtLeast(version: string, minimum: readonly [number, number, number]): boolean {
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version);
+  if (match === null) throw new Error(`not a semver version: ${version}`);
+  const parts = [Number(match[1]), Number(match[2]), Number(match[3])];
+  for (let index = 0; index < minimum.length; index += 1) {
+    if (parts[index] !== minimum[index]) return parts[index] > minimum[index];
+  }
+  return true;
+}
+
+describe('expo-task-manager: the null HeadlessAppLoader guard comes from upstream', () => {
+  // The patch carried this guard (a push to a KILLED app) until 58.0.15, which ships it as
+  // expo/expo#54355, so the hunk was dropped on 2026-12-04. That is safe only while the lockfile
+  // installs 58.0.15 or later. On an older version the lock hunks could still apply cleanly, and
+  // the killed-app crash would come back with every check green.
+  it('compares versions by major, minor and patch', () => {
+    expect(isAtLeast('58.0.14', FIRST_VERSION_WITH_UPSTREAM_GUARD)).toBe(false);
+    expect(isAtLeast('57.9.99', FIRST_VERSION_WITH_UPSTREAM_GUARD)).toBe(false);
+    expect(isAtLeast('58.0.15', FIRST_VERSION_WITH_UPSTREAM_GUARD)).toBe(true);
+    expect(isAtLeast('58.1.0', FIRST_VERSION_WITH_UPSTREAM_GUARD)).toBe(true);
+    expect(isAtLeast('59.0.0-canary-20261202212253-0a54c1b', FIRST_VERSION_WITH_UPSTREAM_GUARD)).toBe(true);
+  });
+
+  it('locks a version that carries the guard, so the patch need not', () => {
+    const version = lockedTaskManagerVersion();
+    expect(
+      isAtLeast(version, FIRST_VERSION_WITH_UPSTREAM_GUARD),
+      `package-lock.json installs expo-task-manager ${version}, older than the first release with expo/expo#54355`
+    ).toBe(true);
   });
 });

@@ -123,10 +123,10 @@ anything the notes make you doubt.
 
    **A member with a `patch`:** read the patch file and find EACH call site its hunks guard in the
    target's source (`gh api` on the repo at that tag, or WebFetch on unpkg). A patch can carry
-   several fixes: expo-task-manager's carries the null-loader guard (upstream as expo/expo#54355)
-   and the `sEvents` lock (Sentry MOBILE-M, no upstream fix). For each, say whether it is still
-   unguarded, so its hunk still applies and is still needed, or whether upstream fixed it, so that
-   hunk comes out. Only when upstream fixed every one do the patch and anything kept only for it
+   several fixes: expo-task-manager's carries the `sEvents` lock (Sentry MOBILE-M, no upstream
+   fix), and carried the null-loader guard until 58.0.15 shipped it as expo/expo#54355. For each,
+   say whether it is still unguarded, so its hunk still applies and is still needed, or whether
+   upstream fixed it, so that hunk comes out. Only when upstream fixed every one do the patch and anything kept only for it
    (`expo.autolinking.buildFromSource` in `package.json`) come out. Whether the hunks apply
    cleanly is for the task to prove: put it in `unverified`.
 5. **List what the release gives us. We want all of it.**

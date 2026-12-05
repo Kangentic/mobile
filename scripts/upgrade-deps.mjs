@@ -208,7 +208,7 @@ export function nextSdkMapping(nativeModules, sdkVersion, newestExpo) {
 
 /**
  * patch-package's file names, read back into the package each one patches and the version it was
- * cut against: `expo-task-manager+58.0.14.patch`, `@scope+name+1.0.0.patch`, and a nested
+ * cut against: `expo-task-manager+58.0.15.patch`, `@scope+name+1.0.0.patch`, and a nested
  * `parent++child+1.0.0.patch`, which patches `child`.
  *
  * @returns {Record<string, { file: string, version: string }>}

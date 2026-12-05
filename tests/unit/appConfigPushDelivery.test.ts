@@ -7,14 +7,16 @@
  *
  * The two ProGuard rules stop R8 stripping `RNHeadlessAppLoader`: nothing
  * references that class statically, only a manifest meta-data string
- * resolved through `Class.forName`, so without the `-keep` rule a push to a
- * killed app throws `ClassNotFoundException` and `expo-task-manager` then
- * dereferences the resulting null. `SourceFile,LineNumberTable` is what makes
- * a stripped frame elsewhere still readable in a mapping file. See the
- * `extraProguardRules` comment in app.config.ts for the full incident.
+ * resolved through `Class.forName`, so without the `-keep` rule the loader
+ * cannot be created (`ClassNotFoundException`) and a push to a killed app gets
+ * none. Since 58.0.15 `expo-task-manager` guards that null and leaves the
+ * event queued, so the push never renders; before it, it dereferenced the null
+ * and killed the process. `SourceFile,LineNumberTable` is what makes a stripped frame
+ * elsewhere still readable in a mapping file. See the `extraProguardRules`
+ * comment in app.config.ts for the full incident.
  *
  * `buildFromSource` is the other half: it is what makes
- * `patches/expo-task-manager+58.0.14.patch` actually reach the APK. Both
+ * `patches/expo-task-manager+58.0.15.patch` actually reach the APK. Both
  * `expo-task-manager` and `unimodules-app-loader` have to be named, because
  * expo-task-manager's build.gradle references
  * `project(':unimodules-app-loader')`, which only exists as a source project
