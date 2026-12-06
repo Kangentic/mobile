@@ -23,10 +23,15 @@ export interface TaskSheetAttachments {
   /** The Create or Save landed: the files it carried leave the draft, stored on the task. */
   submitSucceeded: (uploadIds: readonly string[]) => void;
   /**
-   * The Create or Save failed. Returns true for an expired-upload refusal: an
-   * expected condition, never reported, whose files are already going up
-   * again for the person to tap once more. If the sheet closed while the
-   * request was out, its files are discarded now instead.
+   * The Create or Save failed, or got no answer. Returns true for an
+   * expired-upload refusal: an expected condition, never reported, whose files
+   * are already going up again for the person to tap once more. If the sheet
+   * closed while the request was out, its files are discarded now instead.
+   *
+   * A request with no answer may have landed. Its files stay in the draft
+   * while the sheet is open; the sheet settles them from the board
+   * (`submitSucceeded` once the task shows), and closing discards them, which
+   * finds nothing on the desktop when the request did land.
    */
   submitFailed: (error: unknown) => boolean;
   /**
@@ -84,7 +89,8 @@ export function useTaskSheetAttachments(draftKey: string | null): TaskSheetAttac
       if (draftKey === null) return expired;
       if (!mountedRef.current) {
         // The sheet closed while the request was out, and the desktop stored
-        // nothing: the files it spared go the way of the rest.
+        // nothing (or, with no answer, may have consumed them, and then the
+        // discard finds nothing): the files it spared go the way of the rest.
         discardDraftAttachments(draftKey);
         return expired;
       }

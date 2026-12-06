@@ -560,10 +560,25 @@ export async function moveTaskOptimistic(input: {
 }
 
 /**
+ * Re-reads one project's board (the debounced re-subscribe), for a write that
+ * timed out: the desktop may have done it with only the answer lost, and the
+ * board is the one place the outcome can still show. A nudge, never awaited:
+ * it sends nothing unless the session is established and the board is wanted.
+ */
+export function refreshProjectBoard(projectId: string): void {
+  getActiveConnection()?.subscriptions.refreshBoard(projectId);
+}
+
+/**
  * `uploadIds` (protocol 0.32.0) are New task's ready chips: the desktop stores
  * each as one of the task's attachments, which reach its agent in its first
  * message, and deletes the upload once stored. Sent only when there are some,
  * so a plain create reads as it did before 0.32.0.
+ *
+ * A `CapabilityTimeoutError` means UNCONFIRMED, not failed (Sentry MOBILE-P):
+ * the desktop answers once the row is written, so the task may exist with only
+ * the answer lost, and a late answer is dropped. The caller re-reads the board
+ * (`refreshProjectBoard`) and settles from it, never by sending the create again.
  */
 export async function createTask(input: {
   projectId: string;

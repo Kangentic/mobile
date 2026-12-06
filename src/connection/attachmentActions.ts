@@ -132,7 +132,10 @@ export function removeAttachment(localId: string): void {
  * riding a Create or Save still in flight, which the desktop may be storing on
  * the task right now: they leave the draft with no discard, since nothing will
  * show them again, and the request's outcome decides the rest
- * (`clearSentAttachments` on success, a second discard on failure).
+ * (`clearSentAttachments` on success, a second discard on failure or on no
+ * answer). A discard of a file the desktop did store, on a Create that landed
+ * with its answer lost, finds the upload already consumed: the desktop refuses
+ * it and the refusal is dropped.
  */
 export function discardDraftAttachments(draftKey: string, keepUploadIds: readonly string[] = []): void {
   const keep = new Set(keepUploadIds);

@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -8,12 +8,13 @@ import { ColumnChip } from '@/components/board/ColumnChip';
 import { AttachmentChipRow } from '@/components/composer/AttachmentChipRow';
 import { TaskSheetConfirmRow } from '@/components/composer/TaskSheetAttachButton';
 import { useTaskSheetAttachments } from '@/components/composer/useTaskSheetAttachments';
-import { CapabilityError } from '@/channel';
+import { CapabilityError, CapabilityTimeoutError } from '@/channel';
 import { createTaskDraftKey } from '@/attachments/attachmentTargets';
-import { createTask } from '@/connection/actions';
+import { createTask, refreshProjectBoard } from '@/connection/actions';
 import { reportHandledError } from '@/observability/crashReporting';
-import { selectAttachmentsOffered, selectColumnsOrdered, useBoardStore } from '@/state/boardStore';
+import { selectAttachmentsOffered, selectColumnsOrdered, useBoardStore, type ProjectBoard } from '@/state/boardStore';
 import { triggerHaptic } from '@/lib/haptics';
+import { DESKTOP_TASK_TITLE_MAX_LENGTH } from '@/lib/taskTitle';
 import {
   alignHeightToTextLineGrid,
   ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT,
@@ -28,6 +29,47 @@ const BACKLOG_COLUMN_NAME = 'Backlog';
 
 /** The empty box's resting height, when the window's cap leaves it room. */
 const DESCRIPTION_PREFERRED_MIN_HEIGHT = 120;
+
+/** A Create that got no answer may have landed, so the person looks before creating again (Sentry MOBILE-P). */
+const UNCONFIRMED_CREATE_LINE = "The desktop didn't answer. Check the board first.";
+/** The phone shows no backlog, so a Backlog create cannot be confirmed here: the person looks on the desktop. */
+const UNCONFIRMED_BACKLOG_CREATE_LINE = "The desktop didn't answer. Check its backlog first.";
+
+/**
+ * What a Create looks for on the board if it gets no answer, taken when it is
+ * SENT: the desktop's board event can bring the new card before the request
+ * times out, so a baseline taken at the timeout could already hold it.
+ */
+interface CreateBaseline {
+  /** The title as the desktop stores it. */
+  title: string;
+  /** The target column's id; null for Backlog, which the board does not carry. */
+  swimlaneId: string | null;
+  /** The board's task ids when the Create went out; null when that board was not the full one, so nothing can be compared. */
+  knownTaskIds: ReadonlySet<string> | null;
+  /** The files the Create carried, which the desktop consumed if it landed. */
+  uploadIds: string[];
+}
+
+/**
+ * The task a Create with no answer made, once the board shows it: one the
+ * baseline did not hold, in the target column, with the title the desktop
+ * stored. Only a FULL board can say: the feed projection leaves out every card
+ * with no agent on it, which a new task usually is.
+ */
+function findCreatedTaskId(board: ProjectBoard | null, baseline: CreateBaseline): string | null {
+  const { swimlaneId, knownTaskIds } = baseline;
+  if (board === null || board.view !== 'full' || swimlaneId === null || knownTaskIds === null) return null;
+  for (const task of Object.values(board.tasksById)) {
+    if (task.swimlane_id === swimlaneId && task.title === baseline.title && !knownTaskIds.has(task.id)) return task.id;
+  }
+  return null;
+}
+
+/** The desktop's own rule: a create whose column is "Backlog", in any case, makes a backlog item, never a card. */
+function isBacklogDestination(columnName: string): boolean {
+  return columnName.trim().toLowerCase() === BACKLOG_COLUMN_NAME.toLowerCase();
+}
 
 /**
  * New-task form, presented as a NATIVE form sheet (see app/_layout.tsx's
@@ -112,6 +154,12 @@ export function CreateTaskScreen(): React.JSX.Element {
   const [pickedColumnName, setPickedColumnName] = useState<string | null>(null);
   const [createInFlight, setCreateInFlight] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // A Create that got no answer, whose card the sheet watches the board for.
+  const [unconfirmedCreate, setUnconfirmedCreate] = useState<CreateBaseline | null>(null);
+  // The baseline whose card has already settled. The settle effect runs again
+  // whenever any of its dependencies changes identity, and the baseline stays
+  // set after it settles, so without this a re-run would settle it twice.
+  const settledBaselineRef = useRef<CreateBaseline | null>(null);
 
   // Always the board's first column (To Do by convention), never whichever
   // column the pager happened to be showing: a new task is new work.
@@ -125,10 +173,31 @@ export function CreateTaskScreen(): React.JSX.Element {
     [columns],
   );
 
+  /** The task exists on the desktop: its files leave the draft, and the sheet closes if it is still open. */
+  const settleCreated = useCallback(
+    (uploadIds: readonly string[]) => {
+      submitSucceeded(uploadIds);
+      triggerHaptic('taskCreated');
+      // No data: nothing about the task, its column or its project leaves.
+      trackAnalyticsEvent('task_created', {});
+      if (isMounted()) router.back();
+    },
+    [router, submitSucceeded, isMounted],
+  );
+
   const confirm = useCallback(() => {
     const trimmedTitle = title.trim();
     if (trimmedTitle.length === 0 || !projectId || draftKey === null) return;
     const uploadIds = beginSubmit();
+    const createsBacklogItem = isBacklogDestination(columnName);
+    const baseline: CreateBaseline = {
+      title: trimmedTitle.slice(0, DESKTOP_TASK_TITLE_MAX_LENGTH),
+      swimlaneId: createsBacklogItem ? null : (columns.find((column) => column.name === columnName)?.id ?? null),
+      knownTaskIds: board?.view === 'full' ? new Set(Object.keys(board.tasksById)) : null,
+      uploadIds,
+    };
+    // A new Create answers for itself: the last one's watch ends here.
+    setUnconfirmedCreate(null);
     setCreateInFlight(true);
     setErrorMessage(null);
     void createTask({
@@ -138,21 +207,42 @@ export function CreateTaskScreen(): React.JSX.Element {
       column: columnName,
       ...(uploadIds.length > 0 ? { uploadIds } : {}),
     })
-      .then(() => {
-        submitSucceeded(uploadIds);
-        triggerHaptic('taskCreated');
-        // No data: nothing about the task, its column or its project leaves.
-        trackAnalyticsEvent('task_created', {});
-        if (isMounted()) router.back();
-      })
+      .then(() => settleCreated(uploadIds))
       .catch((error: unknown) => {
         // An expired upload is an expected condition (its files are already
-        // going up again), so only every other failure is reported.
+        // going up again), so only every other failure is reported. A timeout
+        // is reported too: it is the one count of creates that got no answer.
         if (!submitFailed(error)) reportHandledError('create-task', error);
+        if (error instanceof CapabilityTimeoutError) {
+          // Unconfirmed, not failed (Sentry MOBILE-P): the desktop answers once
+          // the row is written, so the task may exist with only the answer
+          // lost. The board settles it, and the line keeps a second tap from
+          // making a second task. Re-read even with the sheet gone: the board
+          // beneath it is where the person will look.
+          refreshProjectBoard(projectId);
+          if (!isMounted()) return;
+          setErrorMessage(createsBacklogItem ? UNCONFIRMED_BACKLOG_CREATE_LINE : UNCONFIRMED_CREATE_LINE);
+          setUnconfirmedCreate(baseline);
+          return;
+        }
         setErrorMessage(error instanceof CapabilityError ? error.message : 'Create failed - check the connection');
       })
       .finally(() => setCreateInFlight(false));
-  }, [projectId, draftKey, title, description, columnName, router, beginSubmit, submitSucceeded, submitFailed, isMounted]);
+  }, [projectId, draftKey, title, description, columnName, columns, board, beginSubmit, submitFailed, isMounted, settleCreated]);
+
+  // The card a Create with no answer made, once the board shows it. Derived
+  // from the board already selected above, never a new selector: one that
+  // returned a fresh value would loop useSyncExternalStore.
+  const createdTaskId = useMemo(
+    () => (unconfirmedCreate === null ? null : findCreatedTaskId(board, unconfirmedCreate)),
+    [board, unconfirmedCreate],
+  );
+  useEffect(() => {
+    if (createdTaskId === null || unconfirmedCreate === null || settledBaselineRef.current === unconfirmedCreate) return;
+    settledBaselineRef.current = unconfirmedCreate;
+    // The Create landed with its answer lost: it settles as one that succeeded.
+    settleCreated(unconfirmedCreate.uploadIds);
+  }, [createdTaskId, unconfirmedCreate, settleCreated]);
 
   return (
     <View
