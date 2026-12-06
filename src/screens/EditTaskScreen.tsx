@@ -20,8 +20,7 @@ import {
   EDIT_SHEET_RESERVED_HEIGHT,
   SHEET_KEYBOARD_ALLOWANCE,
 } from '@/lib/sheetContentHeights';
-
-const TASK_TITLE_MAX_LENGTH = 200;
+import { DESKTOP_TASK_TITLE_MAX_LENGTH } from '@/lib/taskTitle';
 
 /** The short-description resting height, when the window's cap leaves room. */
 const DESCRIPTION_PREFERRED_MIN_HEIGHT = 160;
@@ -106,7 +105,7 @@ function EditTaskForm({ task }: { task: BoardTaskWire }): React.JSX.Element {
     verticalPadding: 2 * theme.spacing.sm,
   });
 
-  const trimmedTitle = title.trim().slice(0, TASK_TITLE_MAX_LENGTH);
+  const trimmedTitle = title.trim().slice(0, DESKTOP_TASK_TITLE_MAX_LENGTH);
   const titleChanged = trimmedTitle !== task.title;
   const descriptionChanged = description !== task.description;
   const saveDisabled =
