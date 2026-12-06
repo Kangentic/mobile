@@ -1,4 +1,2 @@
-- Send photos and files from your phone: tap the paperclip to drop one into a session or attach it to a task. Photos are sent without their location data. Needs desktop 0.67.0 or later.
-- New Shift and arrow keys on the terminal's quick-key bar.
-- Android: alerts show how long ago they happened, and the Stay connected notification reads more clearly.
-- Android: fixes a crash when a push arrived while the app was in the background.
+- Usage analytics: the app now counts which screens and a few actions get used, never what's on them, so we can see what to improve. Switch it off in Settings > Privacy.
+- Creating a task on a slow connection no longer says it failed when your desktop may have made it. It asks you to check the board first.

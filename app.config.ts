@@ -36,7 +36,7 @@ const config: ExpoConfig = {
   name: 'Kangentic',
   slug: 'mobile',
   owner: 'kangentic',
-  version: '1.7.0',
+  version: '1.8.0',
   orientation: 'portrait',
   scheme: ['kangentic-pair', 'kangentic'],
   userInterfaceStyle: 'dark',
@@ -327,7 +327,17 @@ const config: ExpoConfig = {
     // the Shift and arrow quick keys, and alerts that carry the desktop's time
     // (protocol 0.31.0's ActivityEvent.at). No App Privacy change: picked photos
     // and files go only to the paired desktop, end-to-end encrypted.
-    buildNumber: '28',
+    //
+    // 29 is the v1.8.0 release cut 2026-12-06, for an App Store submission. 28
+    // is spent, tagged ios-b28, and 1.7.0 is live. Native dependencies moved
+    // with Expo's SDK 58.1.1 list: expo 58.1.1, expo-notifications 58.1.11,
+    // expo-router 58.0.34, expo-file-system 58.0.16 and expo-task-manager
+    // 58.0.15. The rest is cross-platform: usage analytics to Kangentic's own
+    // Umami from store builds, under the Settings switch (task #173), and a
+    // create-task timeout that re-reads the board instead of reading as
+    // "Create failed" (Sentry MOBILE-P). App Privacy declares Coarse Location
+    // from this release on, published 2026-12-06 before this build was cut.
+    buildNumber: '29',
     infoPlist: {
       // US export-compliance declaration. `false` asserts the app uses only
       // EXEMPT encryption, which is what App Store Connect stops asking about.
@@ -649,13 +659,21 @@ const config: ExpoConfig = {
     // reads stay capped at API 32). The rest is the cross-platform list on
     // ios.buildNumber's 28 above.
     //
+    // 26 is the v1.8.0 release cut 2026-12-06, going to the PRODUCTION track as
+    // a full release. 25 is spent, tagged android-vc25. Android-only: the
+    // expo-task-manager patch now carries only the sEvents lock (Sentry
+    // MOBILE-M), because 58.0.15 ships the null HeadlessAppLoader guard
+    // upstream. The rest is the cross-platform list on ios.buildNumber's 29
+    // above. Data safety declares Approximate location, and deletion by
+    // request, from this release on (sent for review 2026-12-06).
+    //
     // Keep this list current on the way OUT of a release, not the way in. The
     // iOS half of this file carried a stale "1 and 2 are spent, hence 3" note
     // into 2026-07-28 and cost a failed release run, because build 3 had in
     // fact already been uploaded. scripts/checkPlayVersionCode.mjs catches a
     // duplicate, but only in the submit job, which is after the ~25 minute
     // build AND after the approval gate.
-    versionCode: 25,
+    versionCode: 26,
     adaptiveIcon: {
       foregroundImage: './assets/brand/adaptive-icon-foreground.png',
       backgroundImage: './assets/brand/adaptive-icon-background.png',

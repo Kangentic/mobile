@@ -326,18 +326,12 @@ sent for review as the only change in Publishing overview. `/release` Step 1 sto
 console step marked in this file, so a later change that collects something new marks its own
 here, and the release that confirms it removes the mark.
 
-> **PENDING (task #173, usage analytics, 2026-12-04): two console steps for the maintainer.**
-> The code, the policy and the iOS privacy manifest entry
-> (`NSPrivacyCollectedDataTypeCoarseLocation`) land with the task; the console answers do not.
-> 1. **Play Console, Data safety:** add **Approximate location** (collected, not shared, App
->    functionality + Analytics, required), and change the data deletion answer to **yes**, by
->    emailed request quoting the analytics ID. Device or other IDs and App interactions keep
->    their existing answers, which already cover the analytics ID and the events.
-> 2. **App Store Connect, App Privacy:** add **Location -> Coarse Location**, Data Not Linked to
->    You, App Functionality + Analytics, not used for tracking, and publish the answers.
->
-> `/release` stops here until both are confirmed done; the release that confirms them removes
-> this block.
+**The usage-analytics entries from task #173 were applied on both consoles on 2026-12-06**,
+before v1.8.0 (the first release that carries #173) was built. App Store Connect's App Privacy
+answers were published that day with six types (Coarse Location added). Play's Data safety
+change (Approximate location, and data deletion **yes** with
+`https://kangentic.com/privacy#mobile-analytics` as the request link) was sent for review as the
+only change in Publishing overview.
 
 The app collects four kinds of thing - crash diagnostics, a per-install device identifier the
 crash SDK attaches on its own, (from task #152) the names of the screens opened before a failure,
@@ -446,9 +440,9 @@ privacy manifest declares all three. Source of truth for the wording is
   service-provider wording when filling the form rather than trusting this note: answering
   **yes** would be a conservative overstatement, and answering **no** incorrectly is a policy
   violation, so this is the one entry worth reading the guidance for.
-- **Approximate location: declared since task #173 (2026-12-04), PENDING in the Console (see
-  the block above).** Collected: **yes**, shared: **no**. Purpose: **App functionality** and
-  **Analytics**. Required: **yes**. Two server-side lookups put it there, and the app itself
+- **Approximate location: declared since task #173 (2026-12-04), applied in the Console on
+  2026-12-06.** Collected: **yes**, shared: **no**. Processed ephemerally: **no**. Purpose:
+  **App functionality** and **Analytics**. Required: **yes**. Two server-side lookups put it there, and the app itself
   reads no location and holds no location permission: Sentry attaches a city-level location it
   derives from each crash report's IP address (kept for diagnosability, the 2026-10-06 decision in
   `.claude/rules/crash-reporting-scope.md`), and Kangentic's Umami server records the country,
@@ -470,7 +464,9 @@ privacy manifest declares all three. Source of truth for the wording is
   and events in the App interactions entry above, and no "Diagnostics" beyond the crash types
   above (Sentry's performance tracing and session tracking stay disabled, and usage analytics
   never go to Sentry).
-- Data deletion: **yes, by request** (task #173). The app has no account, so there is no in-app
+- Data deletion: **yes, by request** (task #173, applied 2026-12-06). Play asks for a link that
+  shows the steps; it is `https://kangentic.com/privacy#mobile-analytics`, the live policy's
+  "Mobile app: usage analytics" section. The app has no account, so there is no in-app
   deletion. A person emails the analytics ID shown in Settings > Privacy to
   support@kangentic.com, and every event carrying it is deleted within 30 days; events older than
   13 months have already moved to a random ID and cannot be found. Deliberately not a button in
@@ -520,10 +516,10 @@ privacy manifest declares all three. Source of truth for the wording is
   Since task #173 it also covers the usage analytics page views and events (see Play's App
   interactions entry); no new answer is needed for them.
 - **Location -> Coarse Location**, used for **App Functionality** and **Analytics**, and **not**
-  used for tracking, Data Not Linked to You. Added by task #173, **PENDING in App Store Connect**
-  (see the block above). The manifest half (`NSPrivacyCollectedDataTypeCoarseLocation` in
-  `app.config.ts`, pinned by `tests/unit/appConfigBrand.test.ts`) lands with the task, so a build
-  from it must not be submitted until the questionnaire carries it too. Same reasoning as Play's
+  used for tracking, Data Not Linked to You. Added by task #173, and published in App Store
+  Connect on 2026-12-06, before the first submission built from it (v1.8.0). The manifest half
+  (`NSPrivacyCollectedDataTypeCoarseLocation` in `app.config.ts`, pinned by
+  `tests/unit/appConfigBrand.test.ts`) landed with that task. Same reasoning as Play's
   Approximate location entry: the Umami server's country, region and city, and Sentry's city.
 - Answer **No** to the tracking question for all of them (the app runs no ATT-relevant tracking
   and should not prompt for ATT).
