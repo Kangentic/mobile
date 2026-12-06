@@ -872,6 +872,16 @@ describe('CommandTerminalsScreen', () => {
       expect(mockStopCommandTerminal).not.toHaveBeenCalled();
     });
 
+    // A screen reader reaches Stop only as the row's own action, which the
+    // dimmed button above says nothing about.
+    it('offers a screen reader no Stop action on a running row', async () => {
+      await renderSheet();
+
+      for (const slot of [1, 2]) {
+        expect(screen.getByTestId(`command-terminal-row-terminal-${slot}`).props.accessibilityActions).toBeUndefined();
+      }
+    });
+
     it('still opens a running row, since opening needs no verb', async () => {
       await renderSheet();
 

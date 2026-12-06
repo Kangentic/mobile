@@ -17,9 +17,9 @@ async function renderToggle(mode: SessionMode, chatAttention = false): Promise<{
 describe('SessionModeToggle', () => {
   it('marks the active surface via accessibility state', async () => {
     await renderToggle('terminal');
-    expect(screen.getByTestId('session-mode-terminal').props.accessibilityState).toEqual({ selected: true });
-    expect(screen.getByTestId('session-mode-chat').props.accessibilityState).toEqual({ selected: false });
-    expect(screen.getByTestId('session-mode-changes').props.accessibilityState).toEqual({ selected: false });
+    expect(screen.getByTestId('session-mode-terminal').props.accessibilityState).toEqual({ selected: true, disabled: false });
+    expect(screen.getByTestId('session-mode-chat').props.accessibilityState).toEqual({ selected: false, disabled: false });
+    expect(screen.getByTestId('session-mode-changes').props.accessibilityState).toEqual({ selected: false, disabled: false });
   });
 
   it('reports a tap on an inactive surface and ignores the active one', async () => {

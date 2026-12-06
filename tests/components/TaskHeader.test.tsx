@@ -516,6 +516,23 @@ describe('TaskHeader on a narrowed phone', () => {
     });
   });
 
+  it('offers a screen reader the task-actions hub, not a move, as the chip\'s action without move-task', async () => {
+    seedLocatedTask();
+    useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-stream'] });
+    await renderTaskHeader();
+
+    const chip = screen.getByTestId('task-header-column');
+    expect(chip.props.accessibilityLabel).toBe('Task actions, currently in To Do');
+    expect(chip.props.accessibilityActions).toEqual([{ name: 'activate', label: 'Task actions' }]);
+
+    await fireEvent(chip, 'accessibilityAction', { nativeEvent: { actionName: 'activate' } });
+
+    expect(mockPush).toHaveBeenCalledWith({
+      pathname: '/task-actions',
+      params: { taskId: 'task-1', projectId: 'project-1' },
+    });
+  });
+
   it('leaves the column chip live and undimmed with move-task', async () => {
     seedLocatedTask();
     useBoardStore.setState({ grantedCapabilities: ['read-board', 'move-task'] });
