@@ -3,12 +3,14 @@ import { Dimensions, StyleSheet, type ColorValue, type StyleProp, type TextStyle
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import type { TestInstance } from 'test-renderer';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import type { BoardTaskWire } from '@kangentic/protocol';
+import { CapabilityTimeoutError } from '@/channel';
 import { ThemeProvider } from '@/components';
 import { darkTerminalTheme } from '@/components/theme/tokens';
 import { CreateTaskScreen } from '@/screens/CreateTaskScreen';
 import { useAttachmentStore, type PickedAttachment } from '@/state/attachmentStore';
 import { useBoardStore } from '@/state/boardStore';
-import { boardColumnFixture } from '@/devsupport/desktopFixtures';
+import { boardColumnFixture, boardTaskFixture } from '@/devsupport/desktopFixtures';
 import {
   alignHeightToTextLineGrid,
   ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT,
@@ -52,8 +54,11 @@ jest.mock('expo-router', () => ({
 }));
 
 const mockCreateTask = jest.fn().mockResolvedValue(undefined);
+// The board re-read a Create with no answer asks for (Sentry MOBILE-P).
+const mockRefreshProjectBoard = jest.fn();
 jest.mock('@/connection/actions', () => ({
   createTask: (input: unknown) => mockCreateTask(input),
+  refreshProjectBoard: (projectId: string) => mockRefreshProjectBoard(projectId),
 }));
 
 // The attachment actions (task #172) reach the native pickers and the channel;
@@ -110,6 +115,14 @@ function seedBoard(): void {
       },
     },
     pendingMoves: [],
+  });
+}
+
+/** A card reaching the board, as a re-read's snapshot or the desktop's board event brings it. */
+function addCardToBoard(task: BoardTaskWire): void {
+  useBoardStore.setState((state) => {
+    const board = state.boardsByProjectId['project-1'];
+    return { boardsByProjectId: { 'project-1': { ...board, tasksById: { ...board.tasksById, [task.id]: task } } } };
   });
 }
 
@@ -258,6 +271,197 @@ describe('CreateTaskScreen', () => {
     expect(screen.getByTestId('create-task-title').props.value).toBe('New feature');
     expect(mockReportHandledError).toHaveBeenCalledWith('create-task', failure);
     expect(mockTrackAnalyticsEvent).not.toHaveBeenCalled();
+    expect(mockRefreshProjectBoard).not.toHaveBeenCalled();
+  });
+
+  /**
+   * Sentry MOBILE-P: the desktop answers create_task once the row is written,
+   * so a timeout is UNCONFIRMED, not failed. The task may exist with only the
+   * answer lost, and "Create failed" invited a second tap that made a second
+   * task. The sheet re-reads the board and settles from it instead.
+   */
+  describe('a Create that gets no answer', () => {
+    const UNCONFIRMED_LINE = "The desktop didn't answer. Check the board first.";
+
+    async function createAndTimeOut(taskTitle: string, columnTestId?: string): Promise<CapabilityTimeoutError> {
+      const timeout = new CapabilityTimeoutError('board-tool-write');
+      mockCreateTask.mockRejectedValueOnce(timeout);
+      await renderCreateTaskScreen();
+      if (columnTestId !== undefined) await fireEvent.press(screen.getByTestId(columnTestId));
+      await fireEvent.changeText(screen.getByTestId('create-task-title'), taskTitle);
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('create-task-confirm'));
+      });
+      return timeout;
+    }
+
+    it('re-reads the board and says it got no answer, not that the create failed, still reporting it', async () => {
+      const timeout = await createAndTimeOut('New feature');
+
+      expect(mockRefreshProjectBoard).toHaveBeenCalledWith('project-1');
+      expect(screen.queryByText('Create failed - check the connection')).toBeNull();
+      expect(screen.getByText(UNCONFIRMED_LINE)).toBeTruthy();
+      expect(mockBack).not.toHaveBeenCalled();
+      expect(screen.getByTestId('create-task-title').props.value).toBe('New feature');
+      // MOBILE-P is the only count of create timeouts, so it keeps arriving.
+      expect(mockReportHandledError).toHaveBeenCalledWith('create-task', timeout);
+      expect(mockTrackAnalyticsEvent).not.toHaveBeenCalled();
+    });
+
+    it('closes as created once the board shows a new card with that title in that column', async () => {
+      await createAndTimeOut('New feature');
+
+      await act(() => {
+        addCardToBoard(boardTaskFixture({ id: 'task-new', title: 'New feature', swimlane_id: 'lane-todo' }));
+      });
+
+      expect(mockBack).toHaveBeenCalledTimes(1);
+      expect(mockTrackAnalyticsEvent).toHaveBeenCalledTimes(1);
+      expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('task_created', {});
+    });
+
+    // The desktop's board event can bring the card while the request is still
+    // out, before its timer fires: the baseline is taken when Create is SENT,
+    // so a card that arrived early still reads as new.
+    it('closes as created when the card reached the board before the create timed out', async () => {
+      let rejectCreate: (error: Error) => void = () => undefined;
+      mockCreateTask.mockReturnValueOnce(
+        new Promise<void>((_resolve, reject) => {
+          rejectCreate = reject;
+        }),
+      );
+      await renderCreateTaskScreen();
+      await fireEvent.changeText(screen.getByTestId('create-task-title'), 'New feature');
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('create-task-confirm'));
+      });
+      await act(() => {
+        addCardToBoard(boardTaskFixture({ id: 'task-new', title: 'New feature', swimlane_id: 'lane-todo' }));
+      });
+      expect(mockBack).not.toHaveBeenCalled();
+
+      await act(async () => {
+        rejectCreate(new CapabilityTimeoutError('board-tool-write'));
+      });
+
+      expect(mockBack).toHaveBeenCalledTimes(1);
+    });
+
+    it('looks for the title as the desktop stores it, cut at 200 characters', async () => {
+      const longTitle = 'x'.repeat(250);
+      await createAndTimeOut(longTitle);
+
+      await act(() => {
+        addCardToBoard(boardTaskFixture({ id: 'task-new', title: longTitle.slice(0, 200), swimlane_id: 'lane-todo' }));
+      });
+
+      expect(mockBack).toHaveBeenCalledTimes(1);
+    });
+
+    // Controls for the match rule: each card below breaks exactly one of its
+    // three clauses, so dropping that clause turns its case red.
+    it.each([
+      ['was on the board before the Create went out', boardTaskFixture({ id: 'task-old', title: 'New feature', swimlane_id: 'lane-todo' }), true],
+      ['is in another column', boardTaskFixture({ id: 'task-new', title: 'New feature', swimlane_id: 'lane-doing' }), false],
+      ['has another title', boardTaskFixture({ id: 'task-new', title: 'Something else', swimlane_id: 'lane-todo' }), false],
+    ])('stays open for a card that %s', async (_label, card, seededBeforeCreate) => {
+      if (seededBeforeCreate) addCardToBoard(card);
+      await createAndTimeOut('New feature');
+
+      if (!seededBeforeCreate) {
+        await act(() => {
+          addCardToBoard(card);
+        });
+      }
+
+      expect(mockBack).not.toHaveBeenCalled();
+      expect(screen.getByText(UNCONFIRMED_LINE)).toBeTruthy();
+      expect(mockTrackAnalyticsEvent).not.toHaveBeenCalled();
+    });
+
+    // The board snapshot carries no backlog, so nothing on the phone can show
+    // the item: the line sends the person to the desktop's backlog instead.
+    it('says to check the backlog for a Backlog create, and never closes on a board card', async () => {
+      await createAndTimeOut('Someday', 'create-task-column-Backlog');
+
+      expect(mockRefreshProjectBoard).toHaveBeenCalledWith('project-1');
+      expect(screen.getByText("The desktop didn't answer. Check its backlog first.")).toBeTruthy();
+      await act(() => {
+        addCardToBoard(boardTaskFixture({ id: 'task-new', title: 'Someday', swimlane_id: 'lane-todo' }));
+      });
+      expect(mockBack).not.toHaveBeenCalled();
+    });
+
+    // The feed projection ('sessions') leaves out every card with no agent on
+    // it, so it can neither show a new task nor give a baseline of known ones.
+    it('never closes on a board that was not the full view when Create went out', async () => {
+      useBoardStore.setState((state) => ({
+        boardsByProjectId: { 'project-1': { ...state.boardsByProjectId['project-1'], view: 'sessions' } },
+      }));
+      await createAndTimeOut('New feature');
+
+      await act(() => {
+        addCardToBoard(boardTaskFixture({ id: 'task-new', title: 'New feature', swimlane_id: 'lane-todo' }));
+      });
+
+      expect(mockBack).not.toHaveBeenCalled();
+      expect(mockTrackAnalyticsEvent).not.toHaveBeenCalled();
+      expect(screen.getByText(UNCONFIRMED_LINE)).toBeTruthy();
+    });
+
+    // The desktop's rule is any case, so a real column named "backlog" makes a
+    // backlog item too, and no board card can answer for it.
+    it('treats a real column named backlog in lowercase as a Backlog create', async () => {
+      useBoardStore.setState((state) => {
+        const board = state.boardsByProjectId['project-1'];
+        return {
+          boardsByProjectId: {
+            'project-1': { ...board, columns: [...board.columns, boardColumnFixture({ id: 'lane-backlog', name: 'backlog', position: 2 })] },
+          },
+        };
+      });
+      await createAndTimeOut('Someday', 'create-task-column-backlog');
+
+      expect(screen.getByText("The desktop didn't answer. Check its backlog first.")).toBeTruthy();
+      await act(() => {
+        addCardToBoard(boardTaskFixture({ id: 'task-new', title: 'Someday', swimlane_id: 'lane-backlog' }));
+      });
+      expect(mockBack).not.toHaveBeenCalled();
+      expect(mockTrackAnalyticsEvent).not.toHaveBeenCalled();
+    });
+
+    it('settles once, however many more cards the board brings afterwards', async () => {
+      await createAndTimeOut('New feature');
+      await act(() => {
+        addCardToBoard(boardTaskFixture({ id: 'task-new', title: 'New feature', swimlane_id: 'lane-todo' }));
+      });
+      expect(mockBack).toHaveBeenCalledTimes(1);
+
+      await act(() => {
+        addCardToBoard(boardTaskFixture({ id: 'task-unrelated', title: 'Unrelated', swimlane_id: 'lane-doing' }));
+      });
+      await act(() => {
+        addCardToBoard(boardTaskFixture({ id: 'task-twin', title: 'New feature', swimlane_id: 'lane-todo' }));
+      });
+
+      expect(mockBack).toHaveBeenCalledTimes(1);
+      expect(mockTrackAnalyticsEvent).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops watching for the unanswered card once Create is tapped again', async () => {
+      await createAndTimeOut('New feature');
+      // The retry stays out, so only the first Create's card could close the sheet.
+      mockCreateTask.mockReturnValueOnce(new Promise<void>(() => undefined));
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('create-task-confirm'));
+      });
+
+      await act(() => {
+        addCardToBoard(boardTaskFixture({ id: 'task-new', title: 'New feature', swimlane_id: 'lane-todo' }));
+      });
+
+      expect(mockBack).not.toHaveBeenCalled();
+    });
   });
 });
 
@@ -435,6 +639,69 @@ describe('CreateTaskScreen attachments', () => {
       expect(mockDiscardDraftAttachments.mock.calls[0]).toEqual([DRAFT_KEY]);
       expect(mockClearSentAttachments).not.toHaveBeenCalled();
       expect(mockBack).not.toHaveBeenCalled();
+    });
+
+    // With no answer the create may have landed, and then the desktop consumed
+    // the file, so the discard finds nothing there. Nothing on the phone shows
+    // the file again either way, and the board under the sheet is re-read.
+    it('discards the spared file and still re-reads the board when the create gets no answer after the sheet closed', async () => {
+      const { created, settle } = await pressCreateAndLeaveItPending();
+      await created.unmount();
+      mockDiscardDraftAttachments.mockClear();
+
+      await act(async () => {
+        settle.reject(new CapabilityTimeoutError('board-tool-write'));
+      });
+      expect(mockDiscardDraftAttachments).toHaveBeenCalledTimes(1);
+      expect(mockDiscardDraftAttachments.mock.calls[0]).toEqual([DRAFT_KEY]);
+      expect(mockClearSentAttachments).not.toHaveBeenCalled();
+      expect(mockRefreshProjectBoard).toHaveBeenCalledWith('project-1');
+      expect(mockBack).not.toHaveBeenCalled();
+    });
+  });
+
+  /**
+   * A Create with no answer (Sentry MOBILE-P) settles its files the way the
+   * create settles: as sent once the board shows the task (the desktop
+   * consumed them), and discarded by the close if the sheet closes first.
+   */
+  describe('a Create with files that gets no answer', () => {
+    async function createWithFileAndTimeOut(): Promise<{ created: Awaited<ReturnType<typeof render>>; localId: string }> {
+      offerAttachments();
+      const localId = pickFile();
+      useAttachmentStore.getState().update(localId, { status: 'ready', uploadId: 'upload-1', finished: true });
+      mockCreateTask.mockRejectedValueOnce(new CapabilityTimeoutError('board-tool-write'));
+      const created = await renderCreateTaskScreen();
+      await fireEvent.changeText(screen.getByTestId('create-task-title'), 'With a file');
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('create-task-confirm'));
+      });
+      return { created, localId };
+    }
+
+    it('keeps the file while the sheet waits, then clears it as sent once the board shows the task', async () => {
+      const { localId } = await createWithFileAndTimeOut();
+
+      // Neither outcome yet: the file is not resent, not discarded, not cleared.
+      expect(mockClearSentAttachments).not.toHaveBeenCalled();
+      expect(mockDiscardDraftAttachments).not.toHaveBeenCalled();
+      expect(mockRefreshExpiredAttachments).not.toHaveBeenCalled();
+      expect(screen.getByTestId(`attachment-chip-${localId}`)).toBeTruthy();
+
+      await act(() => {
+        addCardToBoard(boardTaskFixture({ id: 'task-new', title: 'With a file', swimlane_id: 'lane-todo' }));
+      });
+      expect(mockClearSentAttachments).toHaveBeenCalledWith(DRAFT_KEY, ['upload-1']);
+      expect(mockBack).toHaveBeenCalledTimes(1);
+    });
+
+    it('discards the file, sparing nothing, when the sheet closes before the board shows the task', async () => {
+      const { created } = await createWithFileAndTimeOut();
+
+      await created.unmount();
+      // An empty keep list: no request is out any more that could still settle it.
+      expect(mockDiscardDraftAttachments).toHaveBeenCalledWith(DRAFT_KEY, []);
+      expect(mockClearSentAttachments).not.toHaveBeenCalled();
     });
   });
 
