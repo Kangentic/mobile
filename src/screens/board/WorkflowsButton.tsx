@@ -5,7 +5,7 @@ import { Workflow } from 'lucide-react-native';
 import { PressScale, Row, Text, useTheme } from '@/components';
 import { fetchProjectWorkflows } from '@/connection/workflowActions';
 import { sectionForEntry, useActivityStore, type SessionActivityEntry } from '@/state/activityStore';
-import { useBoardStore, type ProjectBoard } from '@/state/boardStore';
+import { useBoardStore, useGranted, type ProjectBoard } from '@/state/boardStore';
 import { selectProjectWorkflows, useWorkflowStore } from '@/state/workflowStore';
 
 const GLYPH_SIZE = 18;
@@ -77,6 +77,9 @@ export function WorkflowsButton({ projectId }: { projectId: string }): React.JSX
   const router = useRouter();
   const workflows = useWorkflowStore((state) => selectProjectWorkflows(state, projectId));
   const digest = useBoardStore((state) => boardWorkflowDigest(state.boardsByProjectId[projectId]));
+  // A phone that may not read board tools (protocol 0.33.0) keeps the button
+  // it last had, dimmed and inert. With nothing known it stays hidden.
+  const live = useGranted('board-tool-read');
 
   // The focus read below covers the mount and a project switch, so this one
   // reads only when the board's workflow states change after that. Both
@@ -116,7 +119,9 @@ export function WorkflowsButton({ projectId }: { projectId: string }): React.JSX
     <PressScale
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ disabled: !live }}
       testID="header-workflows-button"
+      disabled={!live}
       onPress={onPress}
       style={[
         styles.pill,
@@ -127,6 +132,7 @@ export function WorkflowsButton({ projectId }: { projectId: string }): React.JSX
           borderRadius: theme.minTouchSize / 2,
           backgroundColor: theme.colors.surfaceRaised,
           borderColor: theme.colors.border,
+          opacity: live ? 1 : theme.dimmedOpacity,
         },
       ]}
     >

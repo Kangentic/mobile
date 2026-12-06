@@ -270,7 +270,15 @@ const CAPABILITY_ERROR_CODES = {
   'upload-limit': true,
   'upload-needs-live-session': true,
   'upload-not-on-host': true,
+  'not-granted': true,
 } as const satisfies Record<CapabilityErrorCode, true>;
+
+/**
+ * Refusal codes that are an answer, never a defect, so no site reports them.
+ * `not-granted` (protocol 0.33.0): the person narrowed this phone on the
+ * desktop and a tap raced it. The control dims; there is nothing to fix.
+ */
+const HANDLED_ERROR_EXCLUDED_CODES: ReadonlySet<CapabilityErrorCode> = new Set<CapabilityErrorCode>(['not-granted']);
 
 function isCapabilityErrorCode(candidate: unknown): candidate is CapabilityErrorCode {
   return typeof candidate === 'string' && Object.prototype.hasOwnProperty.call(CAPABILITY_ERROR_CODES, candidate);
@@ -342,6 +350,7 @@ export function reportHandledError(site: HandledErrorSite, error: unknown): void
   if (!initialized) return;
   const described = describeHandledError(error);
   if (HANDLED_ERROR_EXCLUDED_NAMES.has(described.errorName)) return;
+  if (described.code !== null && HANDLED_ERROR_EXCLUDED_CODES.has(described.code)) return;
   if (EXPECTED_TRANSPORT_NOISE.some((pattern) => pattern.test(described.message))) return;
 
   const codeSuffix: string[] = described.code !== null ? [described.code] : [];

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { trackAnalyticsEvent } from '@/analytics/analytics';
 import type { AnalyticsPromptKind } from '@/analytics/analyticsVocabulary';
+import { isNotGrantedRefusal } from '@/channel';
 import { answerPermissionPrompt } from '@/connection/actions';
 
 /**
@@ -62,6 +63,12 @@ export function usePromptAnswer(sessionId: string, promptId: string, kind: Analy
         () => trackAnalyticsEvent('prompt_answered', { kind }),
         (error: unknown) => {
           if (!mountedRef.current) return;
+          // The desktop narrowed this phone a moment before the tap (protocol
+          // 0.33.0): the buttons dim as the refusal lands, and nothing is said.
+          if (isNotGrantedRefusal(error)) {
+            setAnswering(false);
+            return;
+          }
           const message = error instanceof Error ? error.message : String(error);
           if (STALE_PROMPT_MESSAGE_PATTERN.test(message)) {
             setAnswering(false);

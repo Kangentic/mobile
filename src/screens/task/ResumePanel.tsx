@@ -4,6 +4,7 @@ import { useRouter } from 'expo-router';
 import { Play, Workflow } from 'lucide-react-native';
 import { Button, StatusSpinner, Stack, Text, useTheme } from '@/components';
 import { resumeTaskSession } from '@/connection/actions';
+import { useGranted } from '@/state/boardStore';
 import type { ResumeAttempt } from '@/state/resumeStore';
 import { RESUME_FAILED_MESSAGE, type ResumeOffer } from './useResumeOffer';
 
@@ -63,6 +64,11 @@ export function ResumePanel({
 }): React.JSX.Element {
   const theme = useTheme();
   const router = useRouter();
+  // A narrowed phone (protocol 0.33.0) keeps both buttons, dimmed: Resume
+  // needs start-session, and the workflow view reads through board-tool-read.
+  // The pause note stays, since it only says what happened.
+  const resumeGranted = useGranted('start-session');
+  const workflowGranted = useGranted('board-tool-read');
   const resuming = attempt?.phase === 'resuming';
   const pauseNoteShown = pauseNote !== null && !resuming && attempt?.phase !== 'failed' && startBlockedTip === null;
   return (
@@ -78,6 +84,7 @@ export function ResumePanel({
               params: { workflowId: pausedWorkflow.workflowId, projectId: pausedWorkflow.homeProjectId },
             })
           }
+          dimmed={!workflowGranted}
           testID="session-view-workflow"
         />
       ) : (
@@ -93,6 +100,7 @@ export function ResumePanel({
               )
             }
             disabled={resuming}
+            dimmed={!resumeGranted}
             onPress={() => void resumeTaskSession(taskId, projectId)}
             testID="session-resume-button"
           />

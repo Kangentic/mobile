@@ -6,7 +6,9 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { JsonValue } from '@kangentic/protocol';
-import { CapabilityError, CapabilityTimeoutError, ChannelDisconnectedError } from '@/channel';
+import { CapabilityError, CapabilityTimeoutError, ChannelDisconnectedError, isNotGrantedRefusal } from '@/channel';
+import { boardSnapshotFixture } from '@/devsupport/desktopFixtures';
+import { useBoardStore } from '@/state/boardStore';
 
 const boardToolRead = vi.fn<(tool: string, params: JsonValue, options?: { timeoutMs?: number }) => Promise<JsonValue>>();
 
@@ -72,7 +74,33 @@ function answer(tool: string, result: JsonValue | Error): void {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useBoardStore.getState().reset();
   boardToolRead.mockImplementation(async (tool) => (tool === 'get_task_report' ? REPORT : FIND_TASK));
+});
+
+/**
+ * A phone the desktop narrowed (protocol 0.33.0): the Summary is unavailable,
+ * and the outcome carries a `not-granted` error so the handled-error door
+ * drops it as it drops the desktop's own refusal.
+ */
+describe('fetchCompletedTaskReport on a narrowed phone', () => {
+  // Mutation seen failing: dropping the selectIsGranted return from readCompletedTaskReport.
+  it('sends nothing without board-tool-read', async () => {
+    useBoardStore.getState().applyBoardSnapshot(boardSnapshotFixture({ projectId: PROJECT_ID, grantedCapabilities: ['read-board', 'read-stream'] }));
+    const outcome = await fetchCompletedTaskReport(PROJECT_ID, TASK_ID);
+    expect(boardToolRead).not.toHaveBeenCalled();
+    expect(outcome.kind).toBe('unavailable');
+    expect(outcome.kind === 'unavailable' && isNotGrantedRefusal(outcome.error)).toBe(true);
+  });
+
+  // Mutation seen failing: dropping `|| isNotGrantedRefusal(reportError)` from the report's catch.
+  it('asks no fallback after a not-granted refusal, since find_task is the same verb', async () => {
+    const refusal = new CapabilityError('board-tool-read', 'Device is not authorized for verb: board-tool-read', 'not-granted');
+    answer('get_task_report', refusal);
+    const outcome = await fetchCompletedTaskReport(PROJECT_ID, TASK_ID);
+    expect(boardToolRead).toHaveBeenCalledTimes(1);
+    expect(outcome).toEqual({ kind: 'unavailable', error: refusal });
+  });
 });
 
 describe('fetchCompletedTaskReport', () => {

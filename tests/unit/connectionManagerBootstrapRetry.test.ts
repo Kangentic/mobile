@@ -25,7 +25,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppState } from 'react-native';
-import { SessionManager, VerbClient } from '@/channel';
+import { CapabilityError, SessionManager, VerbClient } from '@/channel';
 import { boardSnapshotFixture } from '@/devsupport/desktopFixtures';
 import type { StubSessionInitiator } from '@/devsupport/stubDesktopPeer';
 import { useBoardStore } from '@/state/boardStore';
@@ -549,5 +549,94 @@ describe('connectionManager rekey wiring', () => {
     stub.beginHandshake();
     await waitUntil(() => stub.establishedCount === establishedCountBeforeRekey + 2);
     expect(useChannelStore.getState().rekeyCount).toBe(2);
+  });
+});
+
+describe('connectionManager grant wiring (protocol 0.33.0)', () => {
+  beforeEach(() => {
+    (globalThis as { __DEV__?: boolean }).__DEV__ = true;
+    process.env.EXPO_PUBLIC_KANGENTIC_MOCK = '1';
+    useSettingsStore.setState({ backgroundNotificationsMode: 'off' });
+    mockRunBootstrap.mockReset();
+    mockDesktopSeam.stub = null;
+    useBoardStore.getState().reset();
+  });
+
+  afterEach(async () => {
+    const { stopConnectionLifecycle } = await import('@/connection/connectionManager');
+    stopConnectionLifecycle();
+    vi.useRealTimers();
+    delete (globalThis as { __DEV__?: boolean }).__DEV__;
+    delete process.env.EXPO_PUBLIC_KANGENTIC_MOCK;
+    useChannelStore.getState().reset();
+    useBoardStore.getState().reset();
+  });
+
+  /**
+   * With Boards off no board is watched, so the board refresh has nothing to
+   * re-read: the bootstrap's project list is the only read that can hear
+   * Boards come back. The desktop sends one `grant-changed` per project, and
+   * they run one bootstrap between them.
+   *
+   * Mutation seen failing: dropping the `onGrantChanged` hook from the feed
+   * binding (no second bootstrap ever runs).
+   */
+  it('re-runs the bootstrap once for a burst of grant-changed while Boards is off', async () => {
+    const { startConnectionLifecycle } = await import('@/connection/connectionManager');
+    mockRunBootstrap.mockResolvedValue(undefined);
+    useBoardStore.setState({ grantedCapabilities: ['read-stream'] });
+
+    startConnectionLifecycle();
+    await waitUntil(() => mockRunBootstrap.mock.calls.length === 1);
+    const stub = mockDesktopSeam.stub as StubSessionInitiator;
+
+    stub.emitEvent({ kind: 'board', projectId: 'project-one', payload: { change: 'grant-changed', ids: [] } });
+    stub.emitEvent({ kind: 'board', projectId: 'project-two', payload: { change: 'grant-changed', ids: [] } });
+    await waitUntil(() => mockRunBootstrap.mock.calls.length === 2, { label: 'bootstrap re-runs on grant-changed' });
+    // Past the debounce again, so a second run from the burst would have landed.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+
+    expect(mockRunBootstrap).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves the bootstrap alone on grant-changed while Boards is on: the board refresh re-reads', async () => {
+    const { startConnectionLifecycle } = await import('@/connection/connectionManager');
+    mockRunBootstrap.mockResolvedValue(undefined);
+
+    startConnectionLifecycle();
+    await waitUntil(() => mockRunBootstrap.mock.calls.length === 1);
+    const stub = mockDesktopSeam.stub as StubSessionInitiator;
+
+    stub.emitEvent({ kind: 'board', projectId: 'project-one', payload: { change: 'grant-changed', ids: [] } });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+
+    expect(mockRunBootstrap).toHaveBeenCalledTimes(1);
+  });
+
+  /**
+   * Mutation seen failing: dropping the `isNotGrantedRefusal` return from the
+   * bootstrap's catch, so a phone with Boards off retries every 2 to 30 s
+   * against an answer that cannot change until `grant-changed` says so.
+   */
+  it('does not retry a bootstrap refused not-granted', async () => {
+    const { startConnectionLifecycle } = await import('@/connection/connectionManager');
+    // Held pending and refused under the fake clock below, as the retry test
+    // above does: a retry scheduled before the clock is faked would sit on the
+    // real one, and the advance could never fire it.
+    const pendingRejectors: ((error: Error) => void)[] = [];
+    mockRunBootstrap.mockImplementation(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          pendingRejectors.push(reject);
+        }),
+    );
+
+    startConnectionLifecycle();
+    await waitUntil(() => mockRunBootstrap.mock.calls.length === 1);
+    vi.useFakeTimers();
+    pendingRejectors[0]?.(new CapabilityError('read-board', 'Device is not authorized for verb: read-board', 'not-granted'));
+    await vi.advanceTimersByTimeAsync(35_000);
+
+    expect(mockRunBootstrap).toHaveBeenCalledTimes(1);
   });
 });

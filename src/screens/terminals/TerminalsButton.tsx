@@ -4,7 +4,14 @@ import { useRouter } from 'expo-router';
 import { ActivityMarkIcon, PressScale, Row, Text, useTheme } from '@/components';
 import { fetchEarlierConversations, launchCommandTerminal } from '@/connection/actions';
 import { useActivityStore } from '@/state/activityStore';
-import { selectCommandTerminals, selectCommandTerminalsOffered, selectEarlierConversationsOffered, useBoardStore } from '@/state/boardStore';
+import {
+  selectCommandTerminals,
+  selectCommandTerminalsLive,
+  selectCommandTerminalsOffered,
+  selectEarlierConversationsLive,
+  selectEarlierConversationsOffered,
+  useBoardStore,
+} from '@/state/boardStore';
 import { selectEarlierList, useCommandTerminalStore } from '@/state/commandTerminalStore';
 import {
   NO_EARLIER_CONVERSATIONS,
@@ -34,15 +41,21 @@ const MARK_SIZE = 18;
  * first two it is before the tap; the desktop's `command-terminals-changed`
  * and every reconnect keep that list current from then on.
  *
- * Hidden unless the desktop offers the verb to this phone
- * (`commandTerminalsOffered`, protocol 0.20.0): an older desktop, or a grant
- * narrowed on the desktop's devices panel, has no Terminals to offer.
+ * Hidden unless the desktop offers Terminals (`commandTerminalsOffered`,
+ * protocol 0.20.0) to a phone that knows no grant: there a false flag cannot
+ * say whether the desktop lacks them or narrowed the phone. A desktop that
+ * sends the grant (0.33.0) always has them, so a narrowed phone draws the
+ * button dimmed and inert instead.
  */
 export function TerminalsButton({ projectId }: { projectId: string }): React.JSX.Element | null {
   const theme = useTheme();
   const router = useRouter();
   const offered = useBoardStore((state) => selectCommandTerminalsOffered(state, projectId));
+  // Drawn but dimmed and inert on a phone without `command-terminal` (protocol
+  // 0.33.0), so the phone still shows what Kangentic can do.
+  const live = useBoardStore((state) => selectCommandTerminalsLive(state, projectId));
   const earlierOffered = useBoardStore((state) => selectEarlierConversationsOffered(state, projectId));
+  const earlierLive = useBoardStore((state) => selectEarlierConversationsLive(state, projectId));
   const listed = useBoardStore((state) => selectCommandTerminals(state, projectId));
   const launchesById = useCommandTerminalStore((state) => state.launchesById);
   // The held rows alone, not the list object: a read's loading and ready
@@ -63,8 +76,8 @@ export function TerminalsButton({ projectId }: { projectId: string }): React.JSX
   const buttonState = terminalsButtonState(tones, earlierRows.length);
 
   useEffect(() => {
-    if (offered && earlierOffered) void fetchEarlierConversations(projectId);
-  }, [earlierOffered, offered, projectId]);
+    if (live && earlierLive) void fetchEarlierConversations(projectId);
+  }, [earlierLive, live, projectId]);
 
   const onPress = useCallback(() => {
     if (buttonState.kind === 'new') {
@@ -88,7 +101,9 @@ export function TerminalsButton({ projectId }: { projectId: string }): React.JSX
     <PressScale
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ disabled: !live }}
       testID="header-terminals-button"
+      disabled={!live}
       onPress={onPress}
       style={[
         styles.pill,
@@ -99,6 +114,7 @@ export function TerminalsButton({ projectId }: { projectId: string }): React.JSX
           borderRadius: theme.minTouchSize / 2,
           backgroundColor: theme.colors.surfaceRaised,
           borderColor: theme.colors.border,
+          opacity: live ? 1 : theme.dimmedOpacity,
         },
       ]}
     >

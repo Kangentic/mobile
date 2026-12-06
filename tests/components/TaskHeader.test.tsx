@@ -1,5 +1,7 @@
 import React from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
+import type { TestInstance } from 'test-renderer';
+import { act, fireEvent, render, screen, userEvent } from '@testing-library/react-native';
 import { CirclePlay, Clock, LoaderCircle } from 'lucide-react-native';
 import type { ActivityReasonWire, BoardTaskWire } from '@kangentic/protocol';
 import { activityMarks, type ActivityMarkName } from '@/brand/activityMarks.generated';
@@ -455,6 +457,87 @@ describe('TaskHeader status glyph', () => {
 
     expect(screen.getByTestId('task-header-resume-spinner')).toBeTruthy();
     expect(screen.getByTestId('task-header-resume').props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+  });
+});
+
+/**
+ * Protocol 0.33.0: what a phone the desktop narrowed may not do dims in place
+ * and does nothing, with no line saying why (design A).
+ */
+describe('TaskHeader on a narrowed phone', () => {
+  /** The nearest ancestor of `start` that draws an opacity, since the dimmed one is an inner View with no testID. */
+  function opacityAbove(start: TestInstance): number | undefined {
+    let ancestor: TestInstance | null = start.parent;
+    while (ancestor !== null) {
+      const opacity = (StyleSheet.flatten(ancestor.props.style as StyleProp<ViewStyle>) as ViewStyle | undefined)?.opacity;
+      if (opacity !== undefined) return opacity;
+      ancestor = ancestor.parent;
+    }
+    return undefined;
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    useBoardStore.getState().reset();
+    useActivityStore.getState().reset();
+    useResumeStore.setState({ byTaskId: {} });
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      useBoardStore.setState({ grantedCapabilities: undefined, refusedCapabilities: new Set() });
+    });
+  });
+
+  it('does nothing on a tap of the column chip without move-task, and dims it', async () => {
+    seedLocatedTask();
+    useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-stream'] });
+    await renderTaskHeader();
+
+    expect(opacityAbove(screen.getByText('To Do'))).toBe(0.4);
+    // userEvent drives the Pressable's own responder handlers. fireEvent.press
+    // would bubble past the chip's Pressable (whose onPress is undefined) to
+    // ColumnChip's own `onPress` prop, which no real touch ever reaches.
+    const user = userEvent.setup();
+    await user.press(screen.getByTestId('task-header-column'));
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it('still opens the task-actions hub on a long-press without move-task', async () => {
+    seedLocatedTask();
+    useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-stream'] });
+    await renderTaskHeader();
+
+    await fireEvent(screen.getByTestId('task-header-column'), 'longPress');
+
+    expect(mockPush).toHaveBeenCalledWith({
+      pathname: '/task-actions',
+      params: { taskId: 'task-1', projectId: 'project-1' },
+    });
+  });
+
+  it('leaves the column chip live and undimmed with move-task', async () => {
+    seedLocatedTask();
+    useBoardStore.setState({ grantedCapabilities: ['read-board', 'move-task'] });
+    await renderTaskHeader();
+
+    expect(opacityAbove(screen.getByText('To Do'))).toBe(1);
+    // The same driver as the denied tap above, so that test cannot pass on a driver that never presses.
+    const user = userEvent.setup();
+    await user.press(screen.getByTestId('task-header-column'));
+    expect(mockPush).toHaveBeenCalledWith(expect.objectContaining({ pathname: '/move-task' }));
+  });
+
+  it('dims the Resume ring without start-session, and a press resumes nothing', async () => {
+    seedLocatedTask('lane-todo', { session_id: null, resumable: true });
+    useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-stream', 'move-task'] });
+    await renderTaskHeader({ sessionId: null });
+
+    const resumeButton = screen.getByTestId('task-header-resume');
+    expect(resumeButton.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+    expect(opacityAbove(getLucideGlyph(resumeButton, CirclePlay))).toBe(0.4);
+    await fireEvent.press(resumeButton);
+    expect(mockResumeTaskSession).not.toHaveBeenCalled();
   });
 });
 

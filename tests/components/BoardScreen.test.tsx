@@ -907,6 +907,68 @@ describe('BoardScreen', () => {
     expect(screen.queryByTestId('task-actions-sheet')).toBeNull();
   });
 
+  /** Protocol 0.33.0: what a narrowed phone may not do dims in place, and Boards off is one quiet line (design A, G1). */
+  describe('a phone narrowed by the desktop', () => {
+    afterEach(async () => {
+      await act(async () => {
+        useBoardStore.setState({ grantedCapabilities: undefined, refusedCapabilities: new Set() });
+      });
+    });
+
+    it('says Boards are off, ahead of the loading skeleton, without read-board', async () => {
+      // The state that would otherwise draw the skeleton: a sessions-only board.
+      await act(async () => {
+        useBoardStore.setState((state) => ({
+          grantedCapabilities: ['read-stream'],
+          boardsByProjectId: {
+            ...state.boardsByProjectId,
+            'project-1': { ...state.boardsByProjectId['project-1'], view: 'sessions', taskCountsByColumnId: { 'lane-todo': 4 } },
+          },
+        }));
+      });
+      await render(
+        <ThemeProvider>
+          <BoardScreen />
+        </ThemeProvider>,
+      );
+
+      expect(screen.getByTestId('board-boards-off')).toHaveTextContent('Boards are off for this phone');
+      expect(screen.queryByTestId('board-loading')).toBeNull();
+      expect(screen.queryByTestId('board-column-lane-todo')).toBeNull();
+    });
+
+    it('draws no Boards-off line while read-board is granted', async () => {
+      await act(async () => {
+        useBoardStore.setState({ grantedCapabilities: ['read-board'] });
+      });
+      await render(
+        <ThemeProvider>
+          <BoardScreen />
+        </ThemeProvider>,
+      );
+
+      expect(screen.queryByTestId('board-boards-off')).toBeNull();
+      expect(screen.getByTestId('board-column-lane-todo')).toBeTruthy();
+    });
+
+    it('dims the New task FAB without board-tool-write, and a press opens nothing', async () => {
+      await act(async () => {
+        useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-stream'] });
+      });
+      await render(
+        <ThemeProvider>
+          <BoardScreen />
+        </ThemeProvider>,
+      );
+
+      const fab = screen.getByTestId('board-create-task');
+      expect(fab.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+      expect((StyleSheet.flatten(fab.props.style as StyleProp<ViewStyle>) as ViewStyle).opacity).toBe(0.4);
+      await fireEvent.press(fab);
+      expect(mockPush).not.toHaveBeenCalled();
+    });
+  });
+
   /**
    * The create form is a NATIVE form sheet route now, not an inline Modal, so
    * the board's only job is to navigate to it carrying the project. The form's

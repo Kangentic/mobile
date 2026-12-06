@@ -12,6 +12,7 @@ import {
   notificationPermissionStatus,
   openSystemNotificationSettings,
   refreshNotificationPermission,
+  subscribePushRegistrationStatus,
   type BackgroundPushTaskStatus,
   type NotificationPermissionStatus,
   type PushRegistrationStatus,
@@ -56,6 +57,7 @@ import {
   type BackgroundNotificationsMode,
   type DictationMode,
 } from '@/state/settingsStore';
+import { useGranted } from '@/state/boardStore';
 
 const PUSH_STATUS_LABELS: Record<PushRegistrationStatus, string> = {
   registered: 'Remote push: registered',
@@ -215,6 +217,9 @@ export function SettingsScreen(): React.JSX.Element {
   const dictationMode = useSettingsStore((state) => state.dictationMode);
   const setDictationMode = useSettingsStore((state) => state.setDictationMode);
   const backgroundNotificationsMode = useSettingsStore((state) => state.backgroundNotificationsMode);
+  // Design E1 (protocol 0.33.0): without register-push the mode and the
+  // categories dim in place and keep what was saved, so a regrant restores them.
+  const pushGranted = useGranted('register-push');
   const setBackgroundNotificationsMode = useSettingsStore((state) => state.setBackgroundNotificationsMode);
   const hapticsEnabled = useSettingsStore((state) => state.hapticsEnabled);
   const setHapticsEnabled = useSettingsStore((state) => state.setHapticsEnabled);
@@ -349,6 +354,7 @@ export function SettingsScreen(): React.JSX.Element {
                     selected={option.mode === effectiveNotificationsMode(backgroundNotificationsMode, Platform.OS)}
                     testID={option.testID}
                     onPress={() => void setBackgroundNotificationsMode(option.mode)}
+                    dimmed={!pushGranted}
                   />
                 </React.Fragment>
               ))}
@@ -373,6 +379,7 @@ export function SettingsScreen(): React.JSX.Element {
                     onValueChange={(enabled) =>
                       void setPushCategoryEnabled(option.category, enabled).then(() => resyncPushRegistrationCategories())
                     }
+                    dimmed={!pushGranted}
                   />
                 </React.Fragment>
               ))}
@@ -799,18 +806,14 @@ function NotificationPermissionNotice(): React.JSX.Element | null {
 
 function PushRegistrationStatusLine(): React.JSX.Element {
   const established = useChannelStore((state) => state.established);
-  // The status is a module-level snapshot, not a store: re-read it when the
-  // channel state changes (registration rides established bootstraps).
-  const [status, setStatus] = useState<PushRegistrationStatus>(() => getPushRegistrationStatus());
-  // Settles at boot rather than on establish, but rides the same refresh: one
-  // snapshot read is cheaper than a second timer for a value that only moves once.
+  // Observed, so the line moves the moment the registration does: a desktop
+  // narrowing this phone (protocol 0.33.0) changes it with no reconnect.
+  const status = useSyncExternalStore(subscribePushRegistrationStatus, getPushRegistrationStatus, getPushRegistrationStatus);
+  // Settles at boot rather than on establish: a snapshot read a beat after the
+  // channel comes up, for a value that only moves once.
   const [taskStatus, setTaskStatus] = useState<BackgroundPushTaskStatus>(() => getBackgroundPushTaskStatus());
   useEffect(() => {
-    // A beat after the channel establishes, registration has usually run.
-    const refreshTimer = setTimeout(() => {
-      setStatus(getPushRegistrationStatus());
-      setTaskStatus(getBackgroundPushTaskStatus());
-    }, 1500);
+    const refreshTimer = setTimeout(() => setTaskStatus(getBackgroundPushTaskStatus()), 1500);
     return () => clearTimeout(refreshTimer);
   }, [established]);
 
@@ -827,21 +830,28 @@ function SwitchRow({
   checked,
   testID,
   onValueChange,
+  dimmed = false,
 }: {
   label: string;
   description: string;
   checked: boolean;
   testID: string;
   onValueChange: (enabled: boolean) => void;
+  /** Kept in place, dimmed and inert, on a phone the desktop did not grant this (protocol 0.33.0). The saved value shows as it was. */
+  dimmed?: boolean;
 }): React.JSX.Element {
   const theme = useTheme();
   return (
     <Pressable
       accessibilityRole="switch"
-      accessibilityState={{ checked }}
+      accessibilityState={{ checked, disabled: dimmed }}
+      disabled={dimmed}
       testID={testID}
       onPress={() => onValueChange(!checked)}
-      style={({ pressed }) => [styles.switchRow, { minHeight: theme.minTouchSize, gap: theme.spacing.sm, opacity: pressed ? 0.7 : 1 }]}
+      style={({ pressed }) => [
+        styles.switchRow,
+        { minHeight: theme.minTouchSize, gap: theme.spacing.sm, opacity: dimmed ? theme.dimmedOpacity : pressed ? 0.7 : 1 },
+      ]}
     >
       <View style={styles.radioLabels}>
         <Text variant="body" color="primary">
@@ -887,18 +897,22 @@ function RadioRow({
   selected,
   testID,
   onPress,
+  dimmed = false,
 }: {
   label: string;
   description: string;
   selected: boolean;
   testID: string;
   onPress: () => void;
+  /** Kept in place, dimmed and inert, on a phone the desktop did not grant this (protocol 0.33.0). The saved choice stays marked. */
+  dimmed?: boolean;
 }): React.JSX.Element {
   const theme = useTheme();
   return (
     <Pressable
       accessibilityRole="radio"
-      accessibilityState={{ selected }}
+      accessibilityState={{ selected, disabled: dimmed }}
+      disabled={dimmed}
       testID={testID}
       onPress={onPress}
       style={({ pressed }) => [
@@ -907,7 +921,7 @@ function RadioRow({
           minHeight: theme.minTouchSize,
           gap: theme.spacing.sm,
           paddingVertical: theme.spacing.xs,
-          opacity: pressed ? 0.7 : 1,
+          opacity: dimmed ? theme.dimmedOpacity : pressed ? 0.7 : 1,
         },
       ]}
     >

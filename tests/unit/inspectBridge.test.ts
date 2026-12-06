@@ -82,6 +82,23 @@ describe('buildInspectPayload', () => {
   });
 
   /**
+   * This phone's grant (protocol 0.33.0), as the rig reads it while narrowing
+   * the mock with `/grant`. Null for a desktop that sends none, never `[]`,
+   * which would read as everything off.
+   */
+  it('reports the grant and the verbs refused since, null for a desktop that sends none', async () => {
+    const unknown = (await payloadFor('stores')) as { board: { grantedCapabilities: unknown; refusedCapabilities: unknown } };
+    expect(unknown.board.grantedCapabilities).toBeNull();
+    expect(unknown.board.refusedCapabilities).toEqual([]);
+
+    useBoardStore.getState().applyBoardSnapshot(boardSnapshotFixture({ projectId: 'project-1', grantedCapabilities: ['read-board', 'read-stream'] }));
+    useBoardStore.getState().markNotGranted('read-stream');
+    const narrowed = (await payloadFor('stores')) as { board: { grantedCapabilities: unknown; refusedCapabilities: unknown } };
+    expect(narrowed.board.grantedCapabilities).toEqual(['read-board', 'read-stream']);
+    expect(narrowed.board.refusedCapabilities).toEqual(['read-stream']);
+  });
+
+  /**
    * Protocol 0.16.0's lifecycle fields, as the inspect loop reports them. Every
    * value is chosen to differ from what a hardcoded mapper would write: a fresh
    * entry's `resuming` and `resumable` are both false by construction, so a

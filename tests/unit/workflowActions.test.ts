@@ -6,6 +6,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { JsonValue } from '@kangentic/protocol';
 import { CapabilityError, CapabilityTimeoutError } from '@/channel';
+import { boardSnapshotFixture } from '@/devsupport/desktopFixtures';
+import { useBoardStore } from '@/state/boardStore';
 import { useWorkflowStore } from '@/state/workflowStore';
 
 const boardToolRead = vi.fn<(tool: string, params: JsonValue) => Promise<JsonValue>>();
@@ -29,8 +31,44 @@ const DETAIL: JsonValue = { workflow: { id: 'workflow-1', title: 'Checkout harde
 beforeEach(() => {
   vi.clearAllMocks();
   useWorkflowStore.getState().reset();
+  useBoardStore.getState().reset();
   boardToolRead.mockImplementation(async (tool) => (tool === 'list_workflows' ? [{ id: 'workflow-1', title: 'Checkout hardening', state: 'running' }] : DETAIL));
   boardToolWrite.mockResolvedValue(null);
+});
+
+/**
+ * A phone the desktop narrowed (protocol 0.33.0) sends no board-tool-read it
+ * would be refused, and a Pause or Resume refused `not-granted` leaves no line:
+ * the control dims as the refusal lands.
+ */
+describe('on a narrowed phone', () => {
+  function grantWithoutBoardToolRead(): void {
+    useBoardStore.getState().applyBoardSnapshot(boardSnapshotFixture({ projectId: 'project-1', grantedCapabilities: ['read-board', 'board-tool-write'] }));
+  }
+
+  // Mutation seen failing: dropping the boardToolReadGranted return from fetchProjectWorkflows.
+  it('sends no list read without board-tool-read, and keeps the list it had', async () => {
+    await fetchProjectWorkflows('project-1');
+    grantWithoutBoardToolRead();
+    await fetchProjectWorkflows('project-1');
+    expect(boardToolRead).toHaveBeenCalledTimes(1);
+    expect(useWorkflowStore.getState().listsByProjectId['project-1']?.status).toBe('ready');
+  });
+
+  // Mutation seen failing: dropping the boardToolReadGranted branch from fetchWorkflowDetail.
+  it('sends no detail read without board-tool-read, and marks it failed so the view does not load forever', async () => {
+    grantWithoutBoardToolRead();
+    await fetchWorkflowDetail('project-1', 'workflow-1');
+    expect(boardToolRead).not.toHaveBeenCalled();
+    expect(useWorkflowStore.getState().detailsById['workflow-1']?.status).toBe('failed');
+  });
+
+  // Mutation seen failing: dropping `|| isNotGrantedRefusal(error)` from controlWorkflow's catch.
+  it('leaves no failure line for a control refused not-granted', async () => {
+    boardToolWrite.mockRejectedValueOnce(new CapabilityError('board-tool-write', 'Device is not authorized for verb: board-tool-write', 'not-granted'));
+    await controlWorkflow('pause', 'project-1', 'workflow-1');
+    expect(useWorkflowStore.getState().controlFailuresById['workflow-1']).toBeUndefined();
+  });
 });
 
 describe('fetchProjectWorkflows', () => {

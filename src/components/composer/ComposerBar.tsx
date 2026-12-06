@@ -3,7 +3,7 @@ import { StyleSheet, View, type TextInputInstance } from 'react-native';
 import { useRouter } from 'expo-router';
 import { UNKNOWN_SESSION_ERROR_CODE } from '@kangentic/protocol';
 import { trackAnalyticsEvent } from '@/analytics/analytics';
-import { CapabilityError } from '@/channel';
+import { CapabilityError, isNotGrantedRefusal } from '@/channel';
 import { IconButton, Row, Text, TextField, useTheme } from '@/components';
 import { NO_SESSION_ATTACH, sessionDraftKey, type SessionAttach } from '@/attachments/attachmentTargets';
 import { sendUserMessage } from '@/connection/actions';
@@ -134,6 +134,10 @@ export function ComposerBar({ sessionId, attach = NO_SESSION_ATTACH }: ComposerB
             setNote({ text: 'Session ended', color: 'muted' });
             return;
           }
+          // Narrowed while the message was on its way (protocol 0.33.0): the
+          // composer leaves as the refusal lands, the text and chips stay for a
+          // regrant, and no line says why (design A).
+          if (isNotGrantedRefusal(error)) return;
           if (isExpiredUploadRefusal(error)) {
             // The desktop no longer holds a chip's file (it restarted, or the
             // file sat past its day): send those again; the person taps Send
@@ -223,7 +227,7 @@ export function ComposerBar({ sessionId, attach = NO_SESSION_ATTACH }: ComposerB
             iconName="attach"
             variant="raised"
             testID="composer-attach"
-            accessibilityLabel={attachLive ? 'Attach a file' : 'Attach a file, needs a desktop update'}
+            accessibilityLabel={attachLive ? 'Attach a file' : 'Attach a file, unavailable'}
             dimmed={!attachLive}
             onPress={() => {
               if (!attachLive || attachProjectId === null) return;

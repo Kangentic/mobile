@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { fetchCompletedTaskReport } from '@/connection/taskReportActions';
 import { reportHandledError } from '@/observability/crashReporting';
+import { useGranted } from '@/state/boardStore';
 import { useChannelStore } from '@/state/channelStore';
 import type { SummaryPhase } from '@/taskReport/summaryItems';
 
@@ -24,12 +25,15 @@ const LOADING: SummaryPhase = { phase: 'loading' };
  */
 export function useCompletedTaskReport(projectId: string | null, taskId: string | null): SummaryPhase {
   const established = useChannelStore((state) => state.established);
+  // Not read while this phone may not read board tools (protocol 0.33.0): the
+  // Summary segment is dimmed then, and a regrant reads it at once.
+  const granted = useGranted('board-tool-read');
   const readKey = projectId !== null && taskId !== null ? `${projectId}:${taskId}` : null;
   const [answer, setAnswer] = useState<{ readKey: string; phase: SummaryPhase } | null>(null);
   const landedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (projectId === null || taskId === null || readKey === null || !established) return;
+    if (projectId === null || taskId === null || readKey === null || !established || !granted) return;
     if (landedKeyRef.current === readKey) return;
     let cancelled = false;
     void fetchCompletedTaskReport(projectId, taskId).then((outcome) => {
@@ -46,7 +50,7 @@ export function useCompletedTaskReport(projectId: string | null, taskId: string 
     return () => {
       cancelled = true;
     };
-  }, [projectId, taskId, readKey, established]);
+  }, [projectId, taskId, readKey, established, granted]);
 
   return answer !== null && answer.readKey === readKey ? answer.phase : LOADING;
 }

@@ -107,7 +107,7 @@ interface CommandTerminalStoreState {
   /** A New when `resume` is absent or null; a resume of that conversation otherwise. */
   beginLaunch: (projectId: string, predictedSlot: number, resume?: LaunchResume | null) => string;
   markLaunchStarted: (launchId: string, started: { sessionId: string; slot: number; name: string }) => void;
-  markLaunchFailed: (launchId: string, failureMessage: string) => void;
+  markLaunchFailed: (launchId: string, failureMessage: string | null) => void;
   /** A board has listed the launch's terminal (see `listedOnce`). A no-op once set. */
   markLaunchListed: (launchId: string) => void;
   clearLaunch: (launchId: string) => void;

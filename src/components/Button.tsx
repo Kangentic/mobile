@@ -20,26 +20,42 @@ export interface ButtonProps {
   testID: string;
   variant?: ButtonVariant;
   disabled?: boolean;
+  /**
+   * There but not usable, for a reason the person cannot fix from here (an
+   * action this phone was not granted, protocol 0.33.0): inert like
+   * `disabled`, at `theme.dimmedOpacity`. Nothing says why.
+   */
+  dimmed?: boolean;
   /** A glyph drawn before the label (e.g. a play icon or a spinner), in the label's colour by the caller's choice. */
   leading?: React.ReactNode;
   /** Caller layout overrides (width, extra padding, alignSelf), merged last over the base style. */
   style?: StyleProp<ViewStyle>;
 }
 
-export function Button({ label, onPress, testID, variant = 'primary', disabled = false, leading, style }: ButtonProps): React.JSX.Element {
+export function Button({
+  label,
+  onPress,
+  testID,
+  variant = 'primary',
+  disabled = false,
+  dimmed = false,
+  leading,
+  style,
+}: ButtonProps): React.JSX.Element {
   const theme = useTheme();
   const backgroundColor = backgroundForVariant(variant, theme.colors);
   const textColor = textColorForVariant(variant, theme.colors);
+  const inert = disabled || dimmed;
 
   // Pressed depth comes from PressScale's scale transform; opacity only
-  // signals the disabled state.
+  // signals the disabled and dimmed states.
   return (
     <PressScale
       accessibilityRole="button"
-      accessibilityState={{ disabled }}
+      accessibilityState={{ disabled: inert }}
       testID={testID}
       onPress={onPress}
-      disabled={disabled}
+      disabled={inert}
       style={[
         styles.base,
         {
@@ -48,7 +64,7 @@ export function Button({ label, onPress, testID, variant = 'primary', disabled =
           paddingHorizontal: theme.spacing.lg,
           borderRadius: theme.radii.md,
           backgroundColor,
-          opacity: disabled ? 0.5 : 1,
+          opacity: dimmed ? theme.dimmedOpacity : disabled ? 0.5 : 1,
         },
         variant === 'tinted' ? { borderWidth: 1, borderColor: theme.colors.accentMuted } : null,
         variant === 'ghost' ? { borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.border } : null,

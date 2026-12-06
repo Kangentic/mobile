@@ -5,6 +5,7 @@ import { ArrowBigUp, ArrowBigUpDash, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, 
 import { ThemeProvider, darkTerminalTheme } from '@/components';
 import { QuickKeyBar } from '@/components/terminal/QuickKeyBar';
 import { useAttachmentStore } from '@/state/attachmentStore';
+import { useBoardStore } from '@/state/boardStore';
 import { selectShiftState, useTerminalUiStore } from '@/state/terminalUiStore';
 import { getLucideGlyph } from '../helpers/lucideGlyphs';
 
@@ -469,7 +470,7 @@ describe('QuickKeyBar attach slot', () => {
     await renderBar();
 
     const attachKey = screen.getByTestId('quick-key-attach');
-    expect(attachKey.props.accessibilityLabel).toBe('Attach a file, needs a desktop update');
+    expect(attachKey.props.accessibilityLabel).toBe('Attach a file, unavailable');
     expect(attachKey.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
     expect(keyStyle('quick-key-attach').opacity).toBe(0.4);
     expect(getLucideGlyph(attachKey, Paperclip)).toBeTruthy();
@@ -568,5 +569,65 @@ describe('QuickKeyBar attach slot', () => {
       expect(mockRetryFailedPastes).toHaveBeenCalledWith(SESSION_ID);
       expect(mockPush).not.toHaveBeenCalled();
     });
+  });
+});
+
+/**
+ * Protocol 0.33.0: a phone the desktop narrowed away from `interactive-terminal`
+ * keeps every key in place, dimmed and inert (design A). The paperclip keeps its
+ * own rule, because a file reaches the agent through `upload-attachment`.
+ */
+describe('QuickKeyBar without interactive-terminal', () => {
+  const NARROWED_KEY_IDS = ['quick-key-esc', 'quick-key-tab', 'quick-key-shift', 'quick-key-arrows', 'quick-key-enter', 'quick-key-ctrl-c'];
+
+  beforeEach(async () => {
+    await act(async () => {
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-stream', 'upload-attachment'] });
+    });
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      useBoardStore.setState({ grantedCapabilities: undefined, refusedCapabilities: new Set() });
+    });
+  });
+
+  it.each(NARROWED_KEY_IDS)('dims %s, marks it disabled and sends nothing on a press', async (testID) => {
+    await renderBar();
+
+    const key = screen.getByTestId(testID);
+    expect(key.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+    expect(keyStyle(testID).opacity).toBe(0.4);
+    await fireEvent.press(key);
+    expect(writeTerminalMock()).not.toHaveBeenCalled();
+  });
+
+  it('leaves Shift unlit and the arrows layer unopened after a press', async () => {
+    await renderBar();
+
+    await fireEvent.press(screen.getByTestId('quick-key-shift'));
+    await fireEvent.press(screen.getByTestId('quick-key-arrows'));
+
+    expect(shiftState()).toBe('off');
+    expect(renderedKeyIds()).toEqual(DEFAULT_LAYER_IDS);
+  });
+
+  it('keeps the paperclip on its own rule: live where the desktop takes files', async () => {
+    await render(
+      <ThemeProvider>
+        <QuickKeyBar sessionId={SESSION_ID} attach={{ projectId: 'project-1', available: true }} />
+      </ThemeProvider>,
+    );
+
+    expect(keyStyle('quick-key-attach').opacity).toBe(1);
+    await fireEvent.press(screen.getByTestId('quick-key-attach'));
+    expect(mockPush).toHaveBeenCalledWith(expect.objectContaining({ pathname: '/attach-source' }));
+  });
+
+  it('keeps the paperclip dimmed on its own rule where the desktop takes no files, with the keys unchanged', async () => {
+    await renderBar();
+
+    expect(screen.getByTestId('quick-key-attach').props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+    expect(keyStyle('quick-key-attach').opacity).toBe(0.4);
   });
 });

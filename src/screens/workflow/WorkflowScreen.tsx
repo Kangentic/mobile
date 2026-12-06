@@ -26,7 +26,7 @@ import { WorkflowGlyph } from '@/components/board/WorkflowGlyph';
 import { openProjectBoard } from '@/connection/actions';
 import { controlWorkflow, fetchWorkflowDetail } from '@/connection/workflowActions';
 import { priorityLevelFor } from '@/lib/priority';
-import { selectColumnsOrdered, selectPriorityScale, selectShowTaskPriority, useBoardStore, type ProjectBoard } from '@/state/boardStore';
+import { selectColumnsOrdered, selectPriorityScale, selectShowTaskPriority, useBoardStore, useGranted, type ProjectBoard } from '@/state/boardStore';
 import { selectWorkflowDetailRead, useWorkflowStore } from '@/state/workflowStore';
 import { normalizeWorkflowState, type WorkflowStateName } from '@/workflow/workflowState';
 import { WORKFLOW_DONE_SECTION_KEY, groupWorkflowMembers, type WorkflowMember, type WorkflowSection } from '@/workflow/workflowView';
@@ -284,6 +284,9 @@ function WorkflowControlButton({
   onPress: () => void;
 }): React.JSX.Element | null {
   const theme = useTheme();
+  // Pause and Resume are board writes (protocol 0.33.0's grant): kept in
+  // place, dimmed and inert, on a phone without them.
+  const writeGranted = useGranted('board-tool-write');
   if (state !== 'running' && state !== 'paused') return null;
   const resume = state === 'paused';
   const label = control === 'pausing' ? 'Pausing...' : control === 'resuming' ? 'Resuming...' : resume ? 'Resume' : 'Pause';
@@ -291,8 +294,8 @@ function WorkflowControlButton({
     <PressScale
       accessibilityRole="button"
       accessibilityLabel={resume ? 'Resume workflow' : 'Pause workflow'}
-      accessibilityState={{ disabled: control !== null }}
-      disabled={control !== null}
+      accessibilityState={{ disabled: control !== null || !writeGranted }}
+      disabled={control !== null || !writeGranted}
       onPress={onPress}
       testID={resume ? 'workflow-resume' : 'workflow-pause'}
       style={[
@@ -304,7 +307,7 @@ function WorkflowControlButton({
           borderRadius: theme.minTouchSize / 2,
           backgroundColor: resume ? theme.colors.accent : theme.colors.surfaceRaised,
           borderColor: resume ? theme.colors.accent : theme.colors.border,
-          opacity: control !== null ? 0.6 : 1,
+          opacity: !writeGranted ? theme.dimmedOpacity : control !== null ? 0.6 : 1,
         },
       ]}
     >

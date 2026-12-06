@@ -1,5 +1,6 @@
-import { parseTaskReportWire } from '@kangentic/protocol';
-import { ChannelDisconnectedError } from '@/channel';
+import { NOT_GRANTED_ERROR_CODE, parseTaskReportWire } from '@kangentic/protocol';
+import { CapabilityError, ChannelDisconnectedError, isNotGrantedRefusal } from '@/channel';
+import { selectIsGranted, useBoardStore } from '@/state/boardStore';
 import { reportFromTaskKnowledge, reportFromTaskReportWire, type CompletedTaskReport } from '@/taskReport/completedTaskReport';
 import { parseFindTaskKnowledge } from '@/taskReport/findTaskKnowledge';
 import { NotConnectedError, requireVerbClient } from './connectionManager';
@@ -59,6 +60,12 @@ export function fetchCompletedTaskReport(projectId: string, taskId: string): Pro
 }
 
 async function readCompletedTaskReport(projectId: string, taskId: string): Promise<CompletedTaskReportOutcome> {
+  // A phone the desktop narrowed (protocol 0.33.0) sends nothing it would be
+  // refused. The error carries the refusal's own code, so the handled-error
+  // door drops it like the desktop's.
+  if (!selectIsGranted(useBoardStore.getState(), 'board-tool-read')) {
+    return { kind: 'unavailable', error: new CapabilityError('board-tool-read', 'Not granted', NOT_GRANTED_ERROR_CODE) };
+  }
   try {
     const result = await requireVerbClient().boardToolRead(
       'get_task_report',
@@ -67,7 +74,8 @@ async function readCompletedTaskReport(projectId: string, taskId: string): Promi
     );
     return { kind: 'ready', report: reportFromTaskReportWire(parseTaskReportWire(result)) };
   } catch (reportError) {
-    if (isTransportLoss(reportError)) return { kind: 'unavailable', error: reportError };
+    // The fallback is the same verb, so a refusal of the verb refuses it too.
+    if (isTransportLoss(reportError) || isNotGrantedRefusal(reportError)) return { kind: 'unavailable', error: reportError };
   }
   try {
     const result = await requireVerbClient().boardToolRead('find_task', { project: projectId, id: taskId });

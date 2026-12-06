@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ActivityMarkIcon, Icon, SheetActionRow, Stack, Text, useTheme } from '@/components';
 import { stopCommandTerminal } from '@/connection/actions';
-import { COMMAND_TERMINAL_FALLBACK_NAME, selectCommandTerminal, useBoardStore } from '@/state/boardStore';
+import { COMMAND_TERMINAL_FALLBACK_NAME, selectCommandTerminal, useBoardStore, useGranted } from '@/state/boardStore';
 
 /**
  * A Command Terminal's long-press sheet on the Agents feed (design change 19):
@@ -38,6 +38,9 @@ export function CommandTerminalActionsScreen(): React.JSX.Element {
   }, [sessionId, router]);
 
   const unavailable = sessionId === null || projectId === null || terminal === null;
+  // Stopping is the command-terminal verb (protocol 0.33.0's grant). Open
+  // needs none and stays live; Stop dims in place without it.
+  const stopGranted = useGranted('command-terminal');
 
   return (
     <View
@@ -60,7 +63,7 @@ export function CommandTerminalActionsScreen(): React.JSX.Element {
           glyph={<ActivityMarkIcon mark="control-stop-idle" tone="danger" size={20} />}
           color="danger"
           onPress={onStop}
-          disabled={unavailable}
+          disabled={unavailable || !stopGranted}
           testID="command-terminal-action-stop"
         />
       </Stack>

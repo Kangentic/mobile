@@ -13,6 +13,12 @@ export interface SegmentOption<Mode extends string> {
   label: string;
   accessibilityLabel: string;
   Icon: LucideIcon;
+  /**
+   * There but not selectable (a surface this phone was not granted, protocol
+   * 0.33.0): drawn at `theme.dimmedOpacity`, and a tap does nothing. The
+   * caller keeps `mode` off a dimmed segment.
+   */
+  disabled?: boolean;
 }
 
 export interface SegmentedSwitcherProps<Mode extends string> {
@@ -136,19 +142,21 @@ export function SegmentedSwitcher<Mode extends string>({
 
       {options.map((option) => {
         const isActive = option.mode === mode;
+        const isDisabled = option.disabled === true;
         return (
           <Pressable
             key={option.mode}
             testID={`${testIDPrefix}-${option.mode}`}
             accessibilityRole="tab"
-            accessibilityState={{ selected: isActive }}
+            accessibilityState={{ selected: isActive, disabled: isDisabled }}
             accessibilityLabel={option.accessibilityLabel}
+            disabled={isDisabled}
             onPress={() => {
-              if (isActive) return;
+              if (isActive || isDisabled) return;
               triggerHaptic('modeToggled');
               onModeChange(option.mode);
             }}
-            style={styles.segment}
+            style={[styles.segment, isDisabled ? { opacity: theme.dimmedOpacity } : null]}
           >
             <View style={styles.iconHolder}>
               <option.Icon

@@ -6,7 +6,7 @@ import * as Linking from 'expo-linking';
 import { Link2, Shapes } from 'lucide-react-native';
 import { Icon, SheetActionRow, Stack, Text, useTheme, type TextColorRole } from '@/components';
 import { prStateSummary } from '@/components/board/prChipPresentation';
-import { CapabilityError } from '@/channel';
+import { CapabilityError, isNotGrantedRefusal } from '@/channel';
 import {
   PAUSE_WAIT_MS,
   archiveTask,
@@ -16,7 +16,7 @@ import {
   updateTaskFields,
 } from '@/connection/actions';
 import { reportHandledError } from '@/observability/crashReporting';
-import { findTaskById, isDoneColumn, selectColumnsOrdered, useBoardStore } from '@/state/boardStore';
+import { findTaskById, isDoneColumn, selectColumnsOrdered, useBoardStore, useGranted } from '@/state/boardStore';
 import { triggerHaptic } from '@/lib/haptics';
 import { httpsUrlOrNull } from '@/lib/httpsUrl';
 import { WorkflowGlyph } from '@/components/board/WorkflowGlyph';
@@ -50,7 +50,13 @@ export const PAUSE_UNCONFIRMED_MESSAGE = 'Desktop has not confirmed the pause ye
 export const AUTOMATIONS_PAUSE_FAILED_MESSAGE = "Couldn't pause automations - check the connection";
 export const AUTOMATIONS_RESUME_FAILED_MESSAGE = "Couldn't resume automations - check the connection";
 
-function messageForActionError(error: unknown, fallback: string): string {
+/**
+ * The line a failed action leaves in the sheet, or null for none: a refusal
+ * coded `not-granted` (protocol 0.33.0) means the phone was narrowed a moment
+ * before the tap, and the row dims as the refusal lands with no line saying why.
+ */
+function messageForActionError(error: unknown, fallback: string): string | null {
+  if (isNotGrantedRefusal(error)) return null;
   return error instanceof CapabilityError ? error.message : error instanceof Error ? error.message : fallback;
 }
 
@@ -136,6 +142,14 @@ export function TaskActionsScreen(): React.JSX.Element {
   const [resumeOfferedAtAutomationsTap, setResumeOfferedAtAutomationsTap] = useState(false);
   const resumeRowShown = automationsWriteTarget !== null ? resumeOfferedAtAutomationsTap : resumeOffer.offered;
   const busy = actionInFlight || pausing || automationsWriteTarget !== null;
+  // A phone the desktop narrowed (protocol 0.33.0) keeps every row; the ones it
+  // may not use dim in place, and nothing says why (design A). Rows that need
+  // no verb (View pull request, the links) stay live.
+  const moveGranted = useGranted('move-task');
+  const resumeGranted = useGranted('start-session');
+  const pauseGranted = useGranted('pause-session');
+  const writeGranted = useGranted('board-tool-write');
+  const toolReadGranted = useGranted('board-tool-read');
 
   /**
    * Resume, Archive and Delete each close the sheet only after an await, and
@@ -218,6 +232,7 @@ export function TaskActionsScreen(): React.JSX.Element {
     setErrorMessage(null);
     void resumeTaskSession(taskId, projectId).then((attempt) => {
       setActionInFlight(false);
+      if (attempt.phase === 'not-granted') return;
       if (attempt.phase === 'failed') {
         setErrorMessage(attempt.message ?? RESUME_FAILED_MESSAGE);
         return;
@@ -241,6 +256,10 @@ export function TaskActionsScreen(): React.JSX.Element {
     setPausing(true);
     setErrorMessage(null);
     void pauseTaskSession(taskId, projectId).then((outcome) => {
+      if (outcome.kind === 'not-granted') {
+        setPausing(false);
+        return;
+      }
       if (outcome.kind !== 'refused') return;
       setPausing(false);
       setErrorMessage(outcome.message ?? PAUSE_FAILED_MESSAGE);
@@ -404,7 +423,7 @@ export function TaskActionsScreen(): React.JSX.Element {
             label="Resume session"
             iconName="resume"
             onPress={onResume}
-            disabled={busy || resumeOffer.attempt?.phase === 'resuming'}
+            disabled={busy || resumeOffer.attempt?.phase === 'resuming' || !resumeGranted}
             testID="task-action-resume"
           />
         ) : null}
@@ -416,7 +435,7 @@ export function TaskActionsScreen(): React.JSX.Element {
             label={pausing ? 'Pausing agent...' : 'Pause session'}
             iconName="pause"
             onPress={onPause}
-            disabled={busy}
+            disabled={busy || !pauseGranted}
             testID="task-action-pause"
           />
         ) : null}
@@ -464,7 +483,7 @@ export function TaskActionsScreen(): React.JSX.Element {
             label={offersPauseAutomations ? 'Pause automations' : 'Resume automations'}
             iconName={offersPauseAutomations ? 'disable-automations' : 'enable-automations'}
             onPress={onToggleAutomations}
-            disabled={busy}
+            disabled={busy || !writeGranted}
             testID="task-action-automations"
           />
         ) : null}
@@ -473,7 +492,7 @@ export function TaskActionsScreen(): React.JSX.Element {
             label="View workflow"
             glyph={<WorkflowGlyph colorSlot={workflow.color_slot} size={ROW_GLYPH_SIZE} />}
             onPress={onViewWorkflow}
-            disabled={busy}
+            disabled={busy || !toolReadGranted}
             testID="task-action-view-workflow"
           />
         ) : null}
@@ -481,21 +500,21 @@ export function TaskActionsScreen(): React.JSX.Element {
           label="Move to column"
           iconName="swap-horizontal"
           onPress={onMove}
-          disabled={busy || !moveAvailable}
+          disabled={busy || !moveAvailable || !moveGranted}
           testID="task-action-move"
         />
         <ActionRow
           label="Edit task"
           iconName="create"
           onPress={onEdit}
-          disabled={busy}
+          disabled={busy || !writeGranted}
           testID="task-action-edit"
         />
         <ActionRow
           label="Archive"
           iconName="archive"
           onPress={onArchive}
-          disabled={busy || !archiveAvailable || archiveBlockedByWorkflow}
+          disabled={busy || !archiveAvailable || archiveBlockedByWorkflow || !moveGranted}
           caption={archiveAvailable || archiveBlockedByWorkflow ? null : 'No Done column on this board'}
           testID="task-action-archive"
         />
@@ -504,7 +523,7 @@ export function TaskActionsScreen(): React.JSX.Element {
           iconName="trash"
           color="danger"
           onPress={onDeletePress}
-          disabled={busy}
+          disabled={busy || !writeGranted}
           caption={deleteArmed ? 'Removes the task and stops its session on your desktop' : null}
           testID={deleteArmed ? 'task-action-delete-confirm' : 'task-action-delete'}
         />

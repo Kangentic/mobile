@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
-import type { ActivityReasonWire, BoardTaskWire } from '@kangentic/protocol';
+import type { ActivityReasonWire, BoardTaskWire, CapabilityVerb } from '@kangentic/protocol';
 import { activityMarks, type ActivityMarkName } from '@/brand/activityMarks.generated';
 import { NOW_TICK_MS, ThemeProvider, darkTerminalTheme } from '@/components';
 import { SNIPPET_WARM_CONCURRENCY, TriageHomeScreen } from '@/screens/TriageHomeScreen';
@@ -1668,6 +1668,135 @@ describe('TriageHomeScreen', () => {
         expect(peekLastAssistantMessage).toHaveBeenCalledWith('warm-control', 0);
       },
     );
+  });
+
+  /**
+   * Protocol 0.33.0: a phone the desktop narrowed. Boards off is one line
+   * (design G1), and without read-stream the feed stops asking for what the
+   * desktop would only refuse, again, every few seconds per running row.
+   */
+  describe('a phone narrowed by the desktop', () => {
+    async function grant(granted: { grantedCapabilities: CapabilityVerb[] }): Promise<void> {
+      await act(async () => {
+        useBoardStore.setState(granted);
+      });
+    }
+
+    afterEach(async () => {
+      await act(async () => {
+        useBoardStore.setState({ grantedCapabilities: undefined, refusedCapabilities: new Set() });
+      });
+    });
+
+    it('says Boards are off instead of Connecting when read-board is missing', async () => {
+      useActivityStore.getState().reset();
+      useBoardStore.setState({ hasHydratedSnapshot: false, grantedCapabilities: ['read-stream'] });
+      await renderHome();
+
+      expect(screen.getByTestId('home-boards-off')).toHaveTextContent('Boards are off for this phone');
+      expect(screen.queryByTestId('connecting-empty-state')).toBeNull();
+      expect(screen.queryByTestId('all-quiet-empty-state')).toBeNull();
+    });
+
+    it('still Connects, and says nothing of Boards, while read-board is granted', async () => {
+      useActivityStore.getState().reset();
+      useBoardStore.setState({ hasHydratedSnapshot: false, grantedCapabilities: ['read-board'] });
+      await renderHome();
+
+      expect(screen.getByTestId('connecting-empty-state')).toBeTruthy();
+      expect(screen.queryByTestId('home-boards-off')).toBeNull();
+    });
+
+    describe('without read-stream', () => {
+      /** One running session whose task has a description, so the body's source is visible. */
+      function seedRunningRow(): void {
+        useBoardStore.setState((state) => {
+          const board = state.boardsByProjectId['project-1'];
+          return {
+            boardsByProjectId: {
+              'project-1': { ...board, tasksById: { 'task-1': { ...board.tasksById['task-1'], description: 'The task description' } } },
+            },
+          };
+        });
+        useActivityStore.getState().reset();
+        useActivityStore.getState().registerSession('sess-1', 'task-1', 'project-1');
+        useActivityStore.getState().applyActivityEvent({
+          kind: 'activity',
+          sessionId: 'sess-1',
+          taskId: 'task-1',
+          payload: { type: 'activity', state: 'thinking', reason: { kind: 'turn-active' } },
+        });
+      }
+
+      function expectNoPeekRequests(): void {
+        expect(peekLastAssistantMessage).not.toHaveBeenCalled();
+        expect(peekLastTerminalLine).not.toHaveBeenCalled();
+        expect(mockPeekAwaitedPrompt).not.toHaveBeenCalled();
+      }
+
+      it('sends no transcript or terminal peek for a running row, and its body is the task description', async () => {
+        seedRunningRow();
+        jest.mocked(peekLastAssistantMessage).mockResolvedValue('The agent last line');
+        await grant({ grantedCapabilities: ['read-board'] });
+        await renderHome();
+        await act(async () => {});
+
+        expectNoPeekRequests();
+        expect(screen.getByText('The task description')).toBeTruthy();
+        expect(screen.queryByText('The agent last line')).toBeNull();
+      });
+
+      it('control: the same running row peeks, and shows the agent line, once read-stream is granted', async () => {
+        seedRunningRow();
+        jest.mocked(peekLastAssistantMessage).mockResolvedValue('The agent last line');
+        await grant({ grantedCapabilities: ['read-board', 'read-stream'] });
+        await renderHome();
+        await act(async () => {});
+
+        expect(peekLastAssistantMessage).toHaveBeenCalledWith('sess-1', expect.any(Number));
+        expect(screen.getByText('The agent last line')).toBeTruthy();
+      });
+
+      it('sends no pre-warm either, for sessions whose rows are not even mounted', async () => {
+        // Active collapsed, so no row mounts and the pre-warm is the only caller.
+        useSettingsStore.setState({ collapsedTriageSections: ['Active'] });
+        useActivityStore.getState().reset();
+        registerPausedCompanion();
+        for (let index = 0; index < 4; index += 1) {
+          const sessionId = `warm-sess-${index}`;
+          useActivityStore.getState().registerSession(sessionId, `task-${sessionId}`, 'project-1');
+          useActivityStore.getState().applyActivityEvent({
+            kind: 'activity',
+            sessionId,
+            taskId: `task-${sessionId}`,
+            payload: { type: 'activity', state: 'thinking', reason: { kind: 'turn-active' } },
+          });
+        }
+        await grant({ grantedCapabilities: ['read-board'] });
+        await renderHome();
+        await act(async () => {});
+
+        expectNoPeekRequests();
+      });
+
+      it('control: the same pre-warm runs once read-stream is granted', async () => {
+        useSettingsStore.setState({ collapsedTriageSections: ['Active'] });
+        useActivityStore.getState().reset();
+        registerPausedCompanion();
+        useActivityStore.getState().registerSession('warm-sess-0', 'task-warm-sess-0', 'project-1');
+        useActivityStore.getState().applyActivityEvent({
+          kind: 'activity',
+          sessionId: 'warm-sess-0',
+          taskId: 'task-warm-sess-0',
+          payload: { type: 'activity', state: 'thinking', reason: { kind: 'turn-active' } },
+        });
+        await grant({ grantedCapabilities: ['read-board', 'read-stream'] });
+        await renderHome();
+        await act(async () => {});
+
+        expect(peekLastAssistantMessage).toHaveBeenCalledWith('warm-sess-0', 0);
+      });
+    });
   });
 
   describe('long-press action hub', () => {

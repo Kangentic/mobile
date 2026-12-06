@@ -6,6 +6,7 @@ import type { IconName } from '@/components/Icon';
 import { StatusSpinner } from '@/components/StatusSpinner';
 import { quickKeySequence, quickKeyTakesShift, type QuickKeyInput } from '@/terminal/keySequences';
 import { selectTerminalAttachState, useAttachmentStore, type TerminalAttachState } from '@/state/attachmentStore';
+import { useGranted } from '@/state/boardStore';
 import { selectArrowsShown, selectShiftState, useTerminalUiStore, type ShiftState } from '@/state/terminalUiStore';
 import { writeTerminal } from '@/connection/actions';
 import { retryFailedPastes } from '@/connection/attachmentActions';
@@ -37,7 +38,7 @@ interface AttachKeyFace {
  */
 function attachKeyFace(live: boolean, attachState: TerminalAttachState): AttachKeyFace {
   if (!live) {
-    return { label: 'Attach a file, needs a desktop update', disabled: true, busy: false, dimmed: true, spinner: false, action: 'none' };
+    return { label: 'Attach a file, unavailable', disabled: true, busy: false, dimmed: true, spinner: false, action: 'none' };
   }
   if (attachState === 'sending') {
     return { label: 'Sending a file to the agent', disabled: true, busy: true, dimmed: false, spinner: true, action: 'none' };
@@ -101,8 +102,6 @@ const SHIFT_DOUBLE_TAP_MS = 300;
 
 const KEY_LABEL_FONT_SIZE = 13;
 const KEY_ICON_SIZE = 20;
-/** The disabled weight SessionInputBar's dimmed row and the sheet rows use for a control that is there but cannot be used. */
-const DIMMED_OPACITY = 0.4;
 
 /**
  * The terminal quick-key row: the control keys a phone keyboard cannot type,
@@ -169,6 +168,10 @@ export function QuickKeyBar({ sessionId, attach = NO_SESSION_ATTACH }: QuickKeyB
   );
   const shift = useTerminalUiStore((state) => selectShiftState(state, sessionId));
   const arrowsShown = useTerminalUiStore((state) => selectArrowsShown(state, sessionId));
+  // A phone the desktop narrowed (protocol 0.33.0) keeps the keys in place,
+  // dimmed and inert, so it still shows what the terminal can do. The
+  // paperclip keeps its own rule: a file is pasted by `upload-attachment`.
+  const keysLive = useGranted('interactive-terminal');
   const lastShiftPressAtRef = useRef<number | null>(null);
 
   const sendKey = (input: QuickKeyInput): void => {
@@ -208,7 +211,7 @@ export function QuickKeyBar({ sessionId, attach = NO_SESSION_ATTACH }: QuickKeyB
         // destructive key here and has to be findable without reading. A lit
         // modifier takes the accent wash, as a selected segment does.
         backgroundColor: danger ? theme.colors.dangerMuted : lit ? theme.colors.accentSubtle : theme.colors.surfaceRaised,
-        opacity: dimmed ? DIMMED_OPACITY : pressed ? 0.7 : 1,
+        opacity: dimmed ? theme.dimmedOpacity : pressed ? 0.7 : 1,
       },
     ];
 
@@ -258,10 +261,11 @@ export function QuickKeyBar({ sessionId, attach = NO_SESSION_ATTACH }: QuickKeyB
             testID="quick-key-shift"
             accessibilityRole="button"
             accessibilityLabel="Shift for the next key"
-            accessibilityState={{ selected: shift !== 'off' }}
+            accessibilityState={{ selected: shift !== 'off', disabled: !keysLive }}
             accessibilityValue={shift === 'locked' ? { text: 'Locked on' } : undefined}
+            disabled={!keysLive}
             onPress={pressShift}
-            style={keyStyle({ lit: shift !== 'off' })}
+            style={keyStyle({ lit: shift !== 'off', dimmed: !keysLive })}
           >
             <ShiftGlyph shift={shift} accentColor={theme.colors.accent} />
           </Pressable>
@@ -273,9 +277,10 @@ export function QuickKeyBar({ sessionId, attach = NO_SESSION_ATTACH }: QuickKeyB
             testID="quick-key-arrows"
             accessibilityRole="button"
             accessibilityLabel={arrowsShown ? 'Show all keys' : 'Show arrow keys'}
-            accessibilityState={{ selected: arrowsShown }}
+            accessibilityState={{ selected: arrowsShown, disabled: !keysLive }}
+            disabled={!keysLive}
             onPress={() => useTerminalUiStore.getState().toggleArrows(sessionId)}
-            style={keyStyle({ lit: arrowsShown })}
+            style={keyStyle({ lit: arrowsShown, dimmed: !keysLive })}
           >
             <Icon name="arrows" size={KEY_ICON_SIZE} colorOverride={arrowsShown ? theme.colors.accent : undefined} />
           </Pressable>
@@ -289,8 +294,10 @@ export function QuickKeyBar({ sessionId, attach = NO_SESSION_ATTACH }: QuickKeyB
       testID={`quick-key-${id}`}
       accessibilityRole="button"
       accessibilityLabel={quickKey.accessibilityLabel}
+      accessibilityState={{ disabled: !keysLive }}
+      disabled={!keysLive}
       onPress={() => sendKey(quickKey.input)}
-      style={keyStyle({ danger: quickKey.danger === true })}
+      style={keyStyle({ danger: quickKey.danger === true, dimmed: !keysLive })}
     >
       {quickKey.face.kind === 'icon' ? (
         <Icon name={quickKey.face.name} size={KEY_ICON_SIZE} />

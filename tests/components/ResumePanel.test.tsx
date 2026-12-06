@@ -1,7 +1,9 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { ThemeProvider } from '@/components';
 import { ResumePanel } from '@/screens/task/ResumePanel';
+import { useBoardStore } from '@/state/boardStore';
 
 /**
  * The terminal lens's panel for a paused session. For a task of a PAUSED
@@ -201,6 +203,57 @@ describe('ResumePanel', () => {
 
       expect(mockResumeTaskSession).toHaveBeenCalledWith('task-1', BOARD_PROJECT_ID);
       expect(mockPush).not.toHaveBeenCalled();
+    });
+  });
+
+  /**
+   * A phone the desktop narrowed (protocol 0.33.0, design A): both buttons stay
+   * in place, dimmed and inert, and the pause line still says what happened.
+   */
+  describe('on a narrowed phone', () => {
+    afterEach(async () => {
+      await act(async () => {
+        useBoardStore.setState({ grantedCapabilities: undefined, refusedCapabilities: new Set() });
+      });
+    });
+
+    function expectDimmed(testID: string): void {
+      const button = screen.getByTestId(testID);
+      expect(button.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+      expect((StyleSheet.flatten(button.props.style as StyleProp<ViewStyle>) as ViewStyle).opacity).toBe(0.4);
+    }
+
+    // Mutation seen failing: passing `dimmed={false}` to the Resume button.
+    it('dims Resume without start-session, keeps the pause line, and a press resumes nothing', async () => {
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-stream'] });
+      await render(
+        <ThemeProvider>
+          <ResumePanel taskId="task-1" projectId={BOARD_PROJECT_ID} attempt={null} pauseNote="Paused while idle." />
+        </ThemeProvider>,
+      );
+
+      expectDimmed('session-resume-button');
+      expect(screen.getByTestId('session-resume-pause-note')).toHaveTextContent('Paused while idle.');
+      await fireEvent.press(screen.getByTestId('session-resume-button'));
+      expect(mockResumeTaskSession).not.toHaveBeenCalled();
+    });
+
+    // Mutation seen failing: passing `dimmed={false}` to the View workflow button.
+    it('dims View workflow without board-tool-read, and a press opens nothing', async () => {
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'start-session'] });
+      await renderPanel({ workflowId: 'workflow-9', homeProjectId: HOME_PROJECT_ID });
+
+      expectDimmed('session-view-workflow');
+      await fireEvent.press(screen.getByTestId('session-view-workflow'));
+      expect(mockPush).not.toHaveBeenCalled();
+    });
+
+    it('leaves Resume live when start-session is granted', async () => {
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'start-session'] });
+      await renderPanel();
+
+      await fireEvent.press(screen.getByTestId('session-resume-button'));
+      expect(mockResumeTaskSession).toHaveBeenCalledWith('task-1', BOARD_PROJECT_ID);
     });
   });
 });

@@ -17,6 +17,7 @@ export { decryptPushBlob, PUSH_PLACEHOLDER_BODY, PUSH_PLACEHOLDER_TITLE, type De
 export { setActivePushIdentityPublicKey } from './pushIdentity';
 export {
   getPushRegistrationStatus,
+  subscribePushRegistrationStatus,
   registerPushWithDesktop,
   unregisterPushWithDesktop,
   type PushRegistrarVerbs,

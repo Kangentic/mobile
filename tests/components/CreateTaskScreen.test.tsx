@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react-n
 import type { TestInstance } from 'test-renderer';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import type { BoardTaskWire } from '@kangentic/protocol';
-import { CapabilityTimeoutError } from '@/channel';
+import { CapabilityError, CapabilityTimeoutError } from '@/channel';
 import { ThemeProvider } from '@/components';
 import { darkTerminalTheme } from '@/components/theme/tokens';
 import { CreateTaskScreen } from '@/screens/CreateTaskScreen';
@@ -461,6 +461,52 @@ describe('CreateTaskScreen', () => {
       });
 
       expect(mockBack).not.toHaveBeenCalled();
+    });
+  });
+
+  /** Protocol 0.33.0: creating is a board write; a narrowed phone dims Create and says nothing (design A). */
+  describe('a phone narrowed by the desktop', () => {
+    afterEach(async () => {
+      await act(async () => {
+        useBoardStore.setState({ grantedCapabilities: undefined, refusedCapabilities: new Set() });
+      });
+    });
+
+    it('dims Create without board-tool-write, even with a title, and a press creates nothing', async () => {
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-stream'] });
+      await renderCreateTaskScreen();
+
+      await fireEvent.changeText(screen.getByTestId('create-task-title'), 'New feature');
+      const confirm = screen.getByTestId('create-task-confirm');
+      expect(confirm.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+      expect((StyleSheet.flatten(confirm.props.style as StyleProp<ViewStyle>) as ViewStyle).opacity).toBe(0.4);
+      await fireEvent.press(confirm);
+      expect(mockCreateTask).not.toHaveBeenCalled();
+    });
+
+    it('keeps Create live with a title when board-tool-write is granted', async () => {
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'board-tool-write'] });
+      await renderCreateTaskScreen();
+
+      await fireEvent.changeText(screen.getByTestId('create-task-title'), 'New feature');
+      expect(screen.getByTestId('create-task-confirm').props.accessibilityState).toEqual(expect.objectContaining({ disabled: false }));
+    });
+
+    it('shows no error line when the desktop refuses the create as not-granted, and keeps what was typed', async () => {
+      mockCreateTask.mockRejectedValueOnce(new CapabilityError('board-tool-write', 'This phone may not do that', 'not-granted'));
+      await renderCreateTaskScreen();
+
+      await fireEvent.changeText(screen.getByTestId('create-task-title'), 'New feature');
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('create-task-confirm'));
+      });
+
+      expect(mockCreateTask).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText('This phone may not do that')).toBeNull();
+      expect(screen.queryByText('Create failed - check the connection')).toBeNull();
+      expect(screen.getByTestId('create-task-title').props.value).toBe('New feature');
+      expect(mockBack).not.toHaveBeenCalled();
+      expect(mockTrackAnalyticsEvent).not.toHaveBeenCalled();
     });
   });
 });

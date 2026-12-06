@@ -1,7 +1,11 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import type { CapabilityVerb } from '@kangentic/protocol';
 import * as Haptics from 'expo-haptics';
+import { CapabilityError } from '@/channel';
 import { ThemeProvider } from '@/components';
+import { useBoardStore } from '@/state/boardStore';
 import { PermissionPromptCard } from '@/components/conversation/PermissionPromptCard';
 import { answerPermissionPrompt } from '@/connection/actions';
 import type { PendingPromptDescriptor } from '@/conversation/transcriptCells';
@@ -257,5 +261,65 @@ describe('PermissionPromptCard', () => {
     // The invariant: the escape hatch never sends free text (or anything
     // else) as a numbered-select keystroke.
     expect(mockAnswerPermissionPrompt).not.toHaveBeenCalled();
+  });
+
+  /** Protocol 0.33.0: a narrowed phone sees the prompt, dimmed and inert where it may not act (design A). */
+  describe('a phone narrowed by the desktop', () => {
+    const EVERY_OTHER_VERB: CapabilityVerb[] = ['read-board', 'read-stream', 'send-user-message'];
+
+    afterEach(async () => {
+      await act(async () => {
+        useBoardStore.setState({ grantedCapabilities: undefined, refusedCapabilities: new Set() });
+      });
+    });
+
+    function expectDimmedAndInert(testID: string): void {
+      const control = screen.getByTestId(testID);
+      expect(control.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+      expect((StyleSheet.flatten(control.props.style as StyleProp<ViewStyle>) as ViewStyle).opacity).toBe(0.4);
+    }
+
+    it('dims Approve and Deny without answer-permission-prompt, and a press sends nothing', async () => {
+      useBoardStore.setState({ grantedCapabilities: [...EVERY_OTHER_VERB, 'interactive-terminal'] });
+      await renderCard();
+
+      expectDimmedAndInert('permission-approve');
+      expectDimmedAndInert('permission-deny');
+      await fireEvent.press(screen.getByTestId('permission-approve'));
+      await fireEvent.press(screen.getByTestId('permission-deny'));
+      expect(mockAnswerPermissionPrompt).not.toHaveBeenCalled();
+    });
+
+    it('dims "More options in terminal" without interactive-terminal, and a press does not flip the lens', async () => {
+      useBoardStore.setState({ grantedCapabilities: [...EVERY_OTHER_VERB, 'answer-permission-prompt'] });
+      await renderCard();
+
+      expectDimmedAndInert('permission-answer-in-terminal');
+      await fireEvent.press(screen.getByTestId('permission-answer-in-terminal'));
+      expect(useTerminalUiStore.getState().requestedModeBySessionId['sess-1']).toBeUndefined();
+      // Approve is still live: only the verbs missing from the grant dim.
+      expect(screen.getByTestId('permission-approve').props.accessibilityState.disabled).toBe(false);
+    });
+
+    it('keeps an unidentified prompt\'s "More options" row live, because it is also how the phone sees the prompt', async () => {
+      useBoardStore.setState({ grantedCapabilities: [...EVERY_OTHER_VERB] });
+      await renderCard({ ...bashPrompt, toolUseId: null, toolName: null, input: null, options: null });
+
+      const row = screen.getByTestId('permission-answer-in-terminal');
+      expect(row.props.accessibilityState.disabled).toBe(false);
+      await fireEvent.press(row);
+      expect(useTerminalUiStore.getState().requestedModeBySessionId['sess-1']).toBe('terminal');
+    });
+
+    it('shows no error line when the desktop refuses the answer as not-granted', async () => {
+      mockAnswerPermissionPrompt.mockRejectedValue(new CapabilityError('answer-permission-prompt', 'This phone may not do that', 'not-granted'));
+      await renderCard();
+
+      await fireEvent.press(screen.getByTestId('permission-approve'));
+      await waitFor(() => expect(mockAnswerPermissionPrompt).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(screen.getByTestId('permission-approve').props.accessibilityState.disabled).toBe(false));
+      expect(screen.queryByText('This phone may not do that')).toBeNull();
+      expect(screen.queryByText('Already answered on the desktop')).toBeNull();
+    });
   });
 });

@@ -1,0 +1,112 @@
+appId: com.kangentic.mobile
+---
+# Precondition: paired to scripts/stubDesktopPeer.mjs (see open-task-from-triage.yaml).
+#
+# A phone the desktop narrowed (protocol 0.33.0, task #177) keeps every
+# control it may not use in place, dimmed and inert, and says nothing about
+# why (design A). The one exception is the message composer, which is not
+# drawn without Messages. A narrowing also never reads as the session ending.
+#
+# `/grant` makes the stub do what the desktop's Edit phone dialog does: the
+# snapshot carries the grant, `grant-changed` asks the phone to re-read it,
+# and every other verb is refused `not-granted`. The stub restores Full control
+# on every session establish, so the next flow's launchApp starts at full.
+#
+# Committed unrun: no rig was up for this worktree when it was written, so CI's
+# paired job is its first run.
+- launchApp
+# 60s: cold boot + channel re-establish after launchApp's force-stop.
+- extendedWaitUntil:
+    visible:
+      id: "activity-row-stub-session-1"
+    timeout: 60000
+- tapOn:
+    id: "activity-row-stub-session-1"
+- extendedWaitUntil:
+    visible:
+      id: "session-screen"
+    # 45s: this screen mounts all three panes at once, terminal WebView
+    # included. 20s held only on a warm emulator.
+    timeout: 45000
+- tapOn:
+    id: "session-mode-chat"
+- extendedWaitUntil:
+    visible:
+      id: "composer-input"
+    timeout: 10000
+- tapOn:
+    id: "composer-input"
+# Custom: every verb but Terminal input and Moving tasks.
+- inputText: "/grant custom:read-stream,read-board,read-diff,board-tool-read,register-push,send-user-message,answer-permission-prompt,start-session,pause-session,board-tool-write,command-terminal,upload-attachment"
+- tapOn:
+    id: "composer-send"
+# Terminal input is gone: the quick keys stay in place, disabled.
+- tapOn:
+    id: "session-mode-terminal"
+- extendedWaitUntil:
+    visible:
+      id: "quick-key-esc"
+      enabled: false
+    timeout: 15000
+# Moving tasks is gone: the column chip's long-press still opens the hub, whose
+# Move to column and Archive rows are disabled.
+- longPressOn:
+    id: "task-header-column"
+- extendedWaitUntil:
+    visible:
+      id: "task-actions-sheet"
+    timeout: 10000
+- assertVisible:
+    id: "task-action-move"
+    enabled: false
+- assertVisible:
+    id: "task-action-archive"
+    enabled: false
+# Edit task needs Task edits, which this grant keeps.
+- assertVisible:
+    id: "task-action-edit"
+    enabled: true
+- back
+# The chip, not the screen: the screen never unmounted under the sheet.
+- extendedWaitUntil:
+    visible:
+      id: "task-header-column"
+    timeout: 10000
+# The chip's tap does nothing now. A held wait, because the claim is that the
+# move sheet does NOT open; optional, so it never fails by itself.
+- tapOn:
+    id: "task-header-column"
+- extendedWaitUntil:
+    visible:
+      id: "move-task-sheet"
+    timeout: 3000
+    optional: true
+- assertNotVisible:
+    id: "move-task-sheet"
+# View only: Messages is gone, so the composer is not drawn at all.
+- tapOn:
+    id: "session-mode-chat"
+- extendedWaitUntil:
+    visible:
+      id: "composer-input"
+    timeout: 10000
+- tapOn:
+    id: "composer-input"
+- inputText: "/grant view"
+- tapOn:
+    id: "composer-send"
+- extendedWaitUntil:
+    notVisible:
+      id: "composer-input"
+    timeout: 15000
+# Agent output is still granted, so the session is as live as it was: no
+# "Session ended" veil on the Terminal lens. Optional hold, as above.
+- tapOn:
+    id: "session-mode-terminal"
+- extendedWaitUntil:
+    visible:
+      id: "session-swap-veil"
+    timeout: 5000
+    optional: true
+- assertNotVisible:
+    id: "session-swap-veil"

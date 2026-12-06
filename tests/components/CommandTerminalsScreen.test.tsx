@@ -824,4 +824,84 @@ describe('CommandTerminalsScreen', () => {
       });
     });
   });
+
+  /**
+   * Protocol 0.33.0: a phone without `command-terminal` keeps the whole sheet.
+   * New, each Stop and the Earlier rows dim and do nothing, and the running
+   * rows still open (opening needs no verb). Nothing says why (design A).
+   */
+  describe('a phone without command-terminal', () => {
+    function opacityOf(testID: string): number | undefined {
+      return (StyleSheet.flatten(screen.getByTestId(testID).props.style) as { opacity?: number }).opacity;
+    }
+
+    beforeEach(() => {
+      seedCommandTerminalBoard({ terminals: [terminalFixture(1), terminalFixture(2)], earlierOffered: true });
+      useCommandTerminalStore.getState().setEarlier(PROJECT_ID, [
+        { agentSessionId: 'conversation-a', name: 'Audit image sizes', endedAt: new Date().toISOString() },
+      ]);
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-stream'] });
+    });
+
+    afterEach(async () => {
+      await act(async () => {
+        useBoardStore.setState({ grantedCapabilities: undefined, refusedCapabilities: new Set() });
+      });
+    });
+
+    it('dims New and launches nothing on a press', async () => {
+      await renderSheet();
+
+      const newButton = screen.getByTestId('command-terminals-new');
+      expect(newButton.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+      expect(opacityOf('command-terminals-new')).toBe(0.4);
+      await fireEvent.press(newButton);
+      expect(mockLaunchCommandTerminal).not.toHaveBeenCalled();
+      expect(mockReplace).not.toHaveBeenCalled();
+    });
+
+    it('dims each Stop and stops nothing on a press', async () => {
+      await renderSheet();
+
+      for (const slot of [1, 2]) {
+        const stop = screen.getByTestId(`command-terminal-row-terminal-${slot}-stop`);
+        expect(stop.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+        expect(opacityOf(`command-terminal-row-terminal-${slot}-stop`)).toBe(0.4);
+        await fireEvent.press(stop);
+      }
+      expect(mockStopCommandTerminal).not.toHaveBeenCalled();
+    });
+
+    it('still opens a running row, since opening needs no verb', async () => {
+      await renderSheet();
+
+      await fireEvent.press(screen.getByTestId('command-terminal-row-terminal-2'));
+
+      expect(mockReplace).toHaveBeenCalledWith({
+        pathname: '/command-terminal',
+        params: { sessionId: 'terminal-2', projectId: PROJECT_ID },
+      });
+    });
+
+    it('dims the Earlier rows, resumes nothing, and reads the list on no account', async () => {
+      await renderSheet();
+
+      const row = screen.getByTestId('command-terminal-earlier-row-conversation-a');
+      expect(opacityOf('command-terminal-earlier-row-conversation-a')).toBe(0.4);
+      await fireEvent.press(row);
+      expect(mockResumeCommandTerminal).not.toHaveBeenCalled();
+      expect(mockFetchEarlierConversations).not.toHaveBeenCalled();
+    });
+
+    it('leaves New and Stop live, and reads Earlier, with command-terminal granted', async () => {
+      await act(async () => {
+        useBoardStore.setState({ grantedCapabilities: ['read-board', 'command-terminal'] });
+      });
+      await renderSheet();
+
+      expect(screen.getByTestId('command-terminals-new').props.accessibilityState).toEqual(expect.objectContaining({ disabled: false }));
+      expect(screen.getByTestId('command-terminal-row-terminal-1-stop').props.accessibilityState).toEqual(expect.objectContaining({ disabled: false }));
+      expect(mockFetchEarlierConversations).toHaveBeenCalledWith(PROJECT_ID);
+    });
+  });
 });

@@ -1,7 +1,7 @@
 import type { CommandTerminalEarlierResponsePayload } from '@kangentic/protocol';
 import type { VerbClient } from '@/channel';
 import { reportHandledError } from '@/observability/crashReporting';
-import { selectEarlierConversationsOffered, useBoardStore } from '@/state/boardStore';
+import { selectEarlierConversationsLive, useBoardStore } from '@/state/boardStore';
 import { useCommandTerminalStore } from '@/state/commandTerminalStore';
 import { coalesced } from './coalescedRead';
 
@@ -79,7 +79,7 @@ export function readEarlierConversations(verbs: VerbClient, projectId: string): 
  */
 export function refreshHeldEarlierConversations(verbs: VerbClient, projectId: string): Promise<void> {
   if (useCommandTerminalStore.getState().earlierByProjectId[projectId] === undefined) return Promise.resolve();
-  if (!selectEarlierConversationsOffered(useBoardStore.getState(), projectId)) return Promise.resolve();
+  if (!selectEarlierConversationsLive(useBoardStore.getState(), projectId)) return Promise.resolve();
   return readEarlierConversations(verbs, projectId);
 }
 

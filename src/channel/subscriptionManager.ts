@@ -10,7 +10,7 @@ import {
 import { traceConnection } from '@/devsupport/connectionTrace';
 import { createBoundedTaskQueue } from '../lib/boundedTaskQueue';
 import type { SessionManager } from './sessionManager';
-import { CapabilityError, type VerbClient } from './verbClient';
+import { CapabilityError, isNotGrantedRefusal, type VerbClient } from './verbClient';
 
 const BOARD_REFRESH_DEBOUNCE_MS = 300;
 const DIFF_REFRESH_DEBOUNCE_MS = 500;
@@ -53,7 +53,8 @@ export interface SubscriptionSnapshotSinks {
    * desktop answers any exception inside a handler with a codeless refusal, so
    * the id stays desired and is retried once, and the board decides whether
    * the session is dead. Never fired for `response-too-large`, which the
-   * protocol says means the target still exists.
+   * protocol says means the target still exists, or for `not-granted`, which
+   * says nothing about the session at all.
    */
   onStreamRejected(sessionId: string, error: CapabilityError): void;
   onBoardSnapshot(snapshot: ReadBoardSnapshotResponsePayload): void;
@@ -536,10 +537,16 @@ export class SubscriptionManager {
         // screen showed a live session as ended meanwhile. The board decides
         // whether it is dead; see SessionScreen's signal 3.
         //
-        // `response-too-large` is the one refusal that is neither reported
-        // nor retried: the protocol says the target still exists, and the
-        // same request would be refused again.
-        if (error.code === RESPONSE_TOO_LARGE_ERROR_CODE) return;
+        // `response-too-large` is one refusal that is neither reported nor
+        // retried: the protocol says the target still exists, and the same
+        // request would be refused again.
+        //
+        // `not-granted` is the other (protocol 0.33.0): the person took Agent
+        // output from this phone on the desktop. The session is as alive as
+        // it was, so reporting it would end it on screen ("Session ended"),
+        // and a retry would only be refused. The grant re-subscribes when it
+        // comes back (grantReconcile).
+        if (error.code === RESPONSE_TOO_LARGE_ERROR_CODE || isNotGrantedRefusal(error)) return;
         this.sinks.onStreamRejected(sessionId, error);
       }
       // A refusal, a timeout or a transient transport failure: retry once
@@ -602,6 +609,14 @@ export class SubscriptionManager {
       // refreshBoard, a desired-set change, or the Board tab re-focusing,
       // which re-issues an upgrade that has not landed.
       const rejected = error instanceof CapabilityError;
+      // Boards was taken from this phone (protocol 0.33.0's `not-granted`):
+      // the desktop closed this board's feed as it did so, so it is no longer
+      // active. Left marked active, the bootstrap that runs when Boards comes
+      // back would declare the same set and re-read nothing.
+      if (isNotGrantedRefusal(error)) {
+        this.activeBoardIds.delete(projectId);
+        this.activeBoardViewByProjectId.delete(projectId);
+      }
       const willRetry = !rejected && !options.isRetry && !this.boardRetryTimers.has(projectId);
       traceConnection('board-subscribe', {
         outcome: rejected ? 'rejected' : 'failed',
@@ -626,7 +641,7 @@ export class SubscriptionManager {
       if (this.disposed || this.desiredDiffsByKey.get(diffKey) !== desired) return;
       this.activeDiffKeys.add(diffKey);
       this.sinks.onDiffFileList(diffKey, fileList);
-    } catch {
+    } catch (error) {
       // Screen-driven, and the Changes tab can re-trigger via setDesiredDiff -
       // but it can only show the failure if it is TOLD about it. Swallowing
       // here left `fileListStatus` on 'loading' forever, so a refused or
@@ -636,6 +651,10 @@ export class SubscriptionManager {
       // Same staleness guard as the success path: a watch that has since been
       // dropped or re-scoped must not write over the current one's state.
       if (this.disposed || this.desiredDiffsByKey.get(diffKey) !== desired) return;
+      // Except a `not-granted` refusal (protocol 0.33.0), which is not a
+      // failure to show: the grant dims the Changes segment and moves the
+      // session off it, so "Could not load changes" would only flash.
+      if (isNotGrantedRefusal(error)) return;
       this.sinks.onDiffFetchFailed(diffKey, desired.scope);
     }
   }

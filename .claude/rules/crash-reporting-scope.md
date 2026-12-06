@@ -66,8 +66,10 @@ scrubber is therefore a second line of defence, never the control itself.
   the event as well, as they ride every event), keeps the stack frames, fingerprints on
   those tags (the code is appended only when present, so an uncoded event keeps the fingerprint
   it had before the tag existed), drops
-  `NotConnectedError` and `ChannelDisconnectedError` by name and the transport-noise patterns by
-  the ORIGINAL message, and rate-limits per fingerprint (one a minute, ten a launch). `scrubEvent`
+  `NotConnectedError` and `ChannelDisconnectedError` by name, a capability refusal coded
+  `not-granted` by its code (protocol 0.33.0: a tap that raced the desktop narrowing this phone,
+  an answer rather than a defect; `docs/security.md` says the same), and the transport-noise
+  patterns by the ORIGINAL message, and rate-limits per fingerprint (one a minute, ten a launch). `scrubEvent`
   re-redacts every exception value on any event tagged `site`, as the second line. Adding a site
   means adding the literal and asserting the call in that surface's component test, on failure
   and not on success. Sites still owed: MoveTask, EditTask, TaskActions (all but its

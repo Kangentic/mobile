@@ -31,7 +31,9 @@ import { useActivityStore } from '@/state/activityStore';
 import {
   COMMAND_TERMINAL_LIMIT,
   selectCommandTerminals,
+  selectCommandTerminalsLive,
   selectCommandTerminalsOffered,
+  selectEarlierConversationsLive,
   selectEarlierConversationsOffered,
   useBoardStore,
 } from '@/state/boardStore';
@@ -96,10 +98,16 @@ export function CommandTerminalsScreen(): React.JSX.Element {
   const { projectId: projectIdParam } = useLocalSearchParams<{ projectId?: string }>();
   const projectId = projectIdParam !== undefined && projectIdParam.length > 0 ? projectIdParam : null;
   const listed = useBoardStore((state) => selectCommandTerminals(state, projectId));
-  // The Board button hides itself when the desktop stops offering the verb;
-  // a sheet already open keeps its rows but stops offering New.
+  // Whether the desktop offers New and the Earlier list at all: false only
+  // when it sends no grant and its flag is false (see `offerShown`), and then
+  // New disables and the Earlier rows go. A sheet already open keeps its
+  // running rows either way.
   const offered = useBoardStore((state) => selectCommandTerminalsOffered(state, projectId));
   const earlierOffered = useBoardStore((state) => selectEarlierConversationsOffered(state, projectId));
+  // A phone narrowed while the sheet is open (protocol 0.33.0) keeps every
+  // row; New, the Earlier rows and each Stop dim, and the rows still open.
+  const live = useBoardStore((state) => selectCommandTerminalsLive(state, projectId));
+  const earlierLive = useBoardStore((state) => selectEarlierConversationsLive(state, projectId));
   const launchesById = useCommandTerminalStore((state) => state.launchesById);
   const stopsBySessionId = useCommandTerminalStore((state) => state.stopsBySessionId);
   const earlierList = useCommandTerminalStore((state) => selectEarlierList(state, projectId));
@@ -123,8 +131,8 @@ export function CommandTerminalsScreen(): React.JSX.Element {
 
   // Read on opening, and again if the offer only arrives with a later snapshot.
   useEffect(() => {
-    if (projectId !== null && earlierOffered) void fetchEarlierConversations(projectId);
-  }, [earlierOffered, projectId]);
+    if (projectId !== null && earlierLive) void fetchEarlierConversations(projectId);
+  }, [earlierLive, projectId]);
 
   // Closes once there is nothing left to show: the last terminal stopped or
   // ended while the sheet was open, with nothing in Earlier, no Earlier read
@@ -145,19 +153,19 @@ export function CommandTerminalsScreen(): React.JSX.Element {
   );
 
   const onNew = useCallback(() => {
-    if (projectId === null || !offered) return;
+    if (projectId === null || !offered || !live) return;
     const launchId = launchCommandTerminal(projectId);
     router.replace({ pathname: '/command-terminal', params: { launchId, projectId } });
-  }, [offered, projectId, router]);
+  }, [live, offered, projectId, router]);
 
   const onResume = useCallback(
     (conversation: CommandTerminalEarlierConversationWire) => {
-      if (projectId === null || atLimit) return;
+      if (projectId === null || atLimit || !earlierLive) return;
       const launchId = resumeCommandTerminal(projectId, conversation);
       if (launchId === null) return;
       router.replace({ pathname: '/command-terminal', params: { launchId, projectId } });
     },
-    [atLimit, projectId, router],
+    [atLimit, earlierLive, projectId, router],
   );
 
   const listMaxHeight = clampSheetContentHeight({
@@ -182,6 +190,7 @@ export function CommandTerminalsScreen(): React.JSX.Element {
                   key={terminal.sessionId ?? `starting-${terminal.slot}`}
                   terminal={terminal}
                   stopping={terminal.sessionId !== null && stopsBySessionId[terminal.sessionId] === 'stopping'}
+                  stopGranted={live}
                   onOpen={openTerminal}
                 />
               ))}
@@ -197,6 +206,7 @@ export function CommandTerminalsScreen(): React.JSX.Element {
             leading={<ActivityMarkIcon mark="terminal-new" tone="on-accent" size={ROW_MARK_SIZE} testID="command-terminals-new-mark" />}
             variant="primary"
             disabled={atLimit || projectId === null || !offered}
+            dimmed={!live}
             onPress={onNew}
             testID="command-terminals-new"
           />
@@ -205,7 +215,7 @@ export function CommandTerminalsScreen(): React.JSX.Element {
               <View style={[styles.rule, { backgroundColor: theme.colors.border }]} testID="command-terminals-earlier-rule" />
               <SectionHeading label="Earlier" testID="command-terminals-earlier-heading" />
               {earlierRows.length > 0 ? (
-                <EarlierList rows={earlierRows} disabled={atLimit} maxHeight={listMaxHeight} onResume={onResume} />
+                <EarlierList rows={earlierRows} disabled={atLimit || !earlierLive} maxHeight={listMaxHeight} onResume={onResume} />
               ) : (
                 <Text variant="caption" color="danger" style={{ paddingHorizontal: theme.spacing.md }} testID="command-terminals-earlier-failed">
                   {EARLIER_READ_FAILED_MESSAGE}
@@ -327,7 +337,7 @@ const EarlierRow = memo(function EarlierRow({
       style={[
         styles.row,
         sheetRowSurface(theme),
-        { minHeight: theme.minTouchSize, paddingHorizontal: theme.spacing.md, paddingVertical: theme.spacing.sm, opacity: disabled ? 0.4 : 1 },
+        { minHeight: theme.minTouchSize, paddingHorizontal: theme.spacing.md, paddingVertical: theme.spacing.sm, opacity: disabled ? theme.dimmedOpacity : 1 },
       ]}
     >
       <Row gap="sm" style={styles.rowContent}>
@@ -355,10 +365,13 @@ const EarlierRow = memo(function EarlierRow({
 function TerminalRow({
   terminal,
   stopping,
+  stopGranted,
   onOpen,
 }: {
   terminal: ProjectTerminal;
   stopping: boolean;
+  /** False on a phone without `command-terminal` (protocol 0.33.0): Stop dims and does nothing, and the row still opens. */
+  stopGranted: boolean;
   onOpen: (sessionId: string) => void;
 }): React.JSX.Element {
   const theme = useTheme();
@@ -372,7 +385,7 @@ function TerminalRow({
       ? formatActivityLine(entry, nowMs)
       : 'Starting...';
   const testIdKey = sessionId ?? `starting-${terminal.slot}`;
-  const stopAvailable = sessionId !== null && !stopping;
+  const stopAvailable = sessionId !== null && !stopping && stopGranted;
 
   return (
     <Pressable
@@ -412,6 +425,8 @@ function TerminalRow({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Stop ${terminal.name}`}
+            accessibilityState={{ disabled: !stopGranted }}
+            disabled={!stopGranted}
             onPress={() => void stopCommandTerminal(sessionId)}
             testID={`command-terminal-row-${testIdKey}-stop`}
             style={({ pressed }) => [
@@ -422,7 +437,7 @@ function TerminalRow({
                 borderRadius: theme.radii.md,
                 backgroundColor: theme.colors.surface,
                 borderColor: theme.colors.border,
-                opacity: pressed ? 0.7 : 1,
+                opacity: !stopGranted ? theme.dimmedOpacity : pressed ? 0.7 : 1,
               },
             ]}
           >

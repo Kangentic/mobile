@@ -1,7 +1,7 @@
 import React from 'react';
 import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
-import type { BoardTaskWire, BoardTaskWorkflowWire } from '@kangentic/protocol';
+import type { BoardTaskWire, BoardTaskWorkflowWire, CapabilityVerb } from '@kangentic/protocol';
 import { ThemeProvider } from '@/components';
 import { darkTerminalTheme } from '@/components/theme/tokens';
 import { Ban, Columns3Cog } from 'lucide-react-native';
@@ -1576,5 +1576,165 @@ describe('TaskActionsScreen', () => {
     });
     expect(screen.getByText('The desktop refused')).toBeTruthy();
     expect(mockBack).not.toHaveBeenCalled();
+  });
+
+  /**
+   * Protocol 0.33.0: the desktop can narrow a phone's grant. Each row that
+   * needs a verb the phone lacks stays in place, dimmed and inert, and nothing
+   * says why (design A). Rows that need no verb stay live.
+   */
+  describe('a phone narrowed by the desktop', () => {
+    const EVERY_VERB: CapabilityVerb[] = [
+      'read-board',
+      'read-stream',
+      'read-diff',
+      'send-user-message',
+      'move-task',
+      'answer-permission-prompt',
+      'interactive-terminal',
+      'board-tool-read',
+      'board-tool-write',
+      'register-push',
+      'start-session',
+      'pause-session',
+      'command-terminal',
+      'upload-attachment',
+    ];
+
+    function grantEverythingExcept(verb: CapabilityVerb): void {
+      useBoardStore.setState({ grantedCapabilities: EVERY_VERB.filter((granted) => granted !== verb) });
+    }
+
+    function rowOpacity(testID: string): number | undefined {
+      return (StyleSheet.flatten(screen.getByTestId(testID).props.style as StyleProp<ViewStyle>) as ViewStyle).opacity;
+    }
+
+    beforeEach(() => {
+      useActivityStore.getState().reset();
+      useResumeStore.setState({ byTaskId: {} });
+    });
+
+    afterEach(async () => {
+      await act(async () => {
+        useBoardStore.setState({ grantedCapabilities: undefined, refusedCapabilities: new Set() });
+      });
+    });
+
+    const ROWS_BY_VERB: { verb: CapabilityVerb; rowIds: string[]; seed: () => void }[] = [
+      { verb: 'move-task', rowIds: ['task-action-move', 'task-action-archive'], seed: () => seedBoard({ withDoneColumn: true }) },
+      { verb: 'start-session', rowIds: ['task-action-resume'], seed: () => seedBoard({ withDoneColumn: true, task: { session_id: null, resumable: true } }) },
+      {
+        verb: 'pause-session',
+        rowIds: ['task-action-pause'],
+        seed: () => seedBoard({ withDoneColumn: true, task: { session_id: 'sess-1', swimlane_id: 'lane-done', pausable: true } }),
+      },
+      {
+        verb: 'board-tool-write',
+        rowIds: ['task-action-edit', 'task-action-delete', 'task-action-automations'],
+        seed: () => seedBoard({ withDoneColumn: true, task: { automations_disabled: false } }),
+      },
+      {
+        verb: 'board-tool-read',
+        rowIds: ['task-action-view-workflow'],
+        seed: () => seedBoard({ withDoneColumn: true, task: { workflow: workflowWireFixture({ id: 'workflow-9', project_id: 'project-home' }) } }),
+      },
+    ];
+
+    it.each(ROWS_BY_VERB)('dims $rowIds without $verb, and a press does nothing', async ({ verb, rowIds, seed }) => {
+      seed();
+      grantEverythingExcept(verb);
+      await renderTaskActions();
+
+      for (const testID of rowIds) {
+        expect(screen.getByTestId(testID).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+        expect(rowOpacity(testID)).toBe(0.4);
+        await fireEvent.press(screen.getByTestId(testID));
+      }
+      expect(mockArchiveTask).not.toHaveBeenCalled();
+      expect(mockDeleteTaskFromBoard).not.toHaveBeenCalled();
+      expect(mockResumeTaskSession).not.toHaveBeenCalled();
+      expect(mockPauseTaskSession).not.toHaveBeenCalled();
+      expect(mockUpdateTaskFields).not.toHaveBeenCalled();
+      expect(mockReplace).not.toHaveBeenCalled();
+    });
+
+    it('leaves a row live when its verb is granted', async () => {
+      seedBoard({ withDoneColumn: true });
+      grantEverythingExcept('board-tool-write');
+      await renderTaskActions();
+
+      expect(screen.getByTestId('task-action-move').props.accessibilityState).toEqual(expect.objectContaining({ disabled: false }));
+      expect(rowOpacity('task-action-move')).toBe(1);
+    });
+
+    it('keeps View pull request live whatever the grant', async () => {
+      seedBoard({
+        withDoneColumn: true,
+        task: { pr_number: 42, pr_url: 'https://github.com/Kangentic/kangentic-mobile/pull/42', pr_state: 'open', pr_merge_readiness: 'conflicting' },
+      });
+      useBoardStore.setState({ grantedCapabilities: ['read-board'] });
+      await renderTaskActions();
+
+      expect(screen.getByTestId('task-action-view-pr').props.accessibilityState).toEqual(expect.objectContaining({ disabled: false }));
+      await fireEvent.press(screen.getByTestId('task-action-view-pr'));
+      expect(mockOpenURL).toHaveBeenCalledWith('https://github.com/Kangentic/kangentic-mobile/pull/42');
+    });
+
+    it('shows no error line when the desktop refuses Archive as not-granted', async () => {
+      mockArchiveTask.mockRejectedValueOnce(new CapabilityError('move-task', 'This phone may not do that', 'not-granted'));
+      await renderTaskActions();
+
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('task-action-archive'));
+      });
+
+      expect(mockArchiveTask).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId('task-action-error')).toBeNull();
+      expect(screen.queryByText('This phone may not do that')).toBeNull();
+      expect(mockBack).not.toHaveBeenCalled();
+    });
+
+    it('shows no error line when the desktop refuses Delete as not-granted', async () => {
+      mockDeleteTaskFromBoard.mockRejectedValueOnce(new CapabilityError('board-tool-write', 'This phone may not do that', 'not-granted'));
+      await renderTaskActions();
+
+      await fireEvent.press(screen.getByTestId('task-action-delete'));
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('task-action-delete-confirm'));
+      });
+
+      expect(mockDeleteTaskFromBoard).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId('task-action-error')).toBeNull();
+      expect(screen.queryByText('This phone may not do that')).toBeNull();
+      expect(mockBack).not.toHaveBeenCalled();
+    });
+
+    it('shows no error line when the desktop refuses a Resume as not-granted', async () => {
+      seedBoard({ withDoneColumn: true, task: { session_id: null, resumable: true } });
+      mockResumeTaskSession.mockResolvedValue({ phase: 'not-granted' });
+      await renderTaskActions();
+
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('task-action-resume'));
+      });
+
+      expect(mockResumeTaskSession).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId('task-action-error')).toBeNull();
+      expect(mockBack).not.toHaveBeenCalled();
+    });
+
+    it('shows no error line when the desktop refuses a Pause as not-granted', async () => {
+      seedBoard({ withDoneColumn: true, task: { session_id: 'sess-1', swimlane_id: 'lane-done', pausable: true } });
+      mockPauseTaskSession.mockResolvedValue({ kind: 'not-granted' });
+      await renderTaskActions();
+
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('task-action-pause'));
+      });
+
+      expect(mockPauseTaskSession).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId('task-action-error')).toBeNull();
+      expect(within(screen.getByTestId('task-action-pause')).getByText('Pause session')).toBeTruthy();
+    });
   });
 });

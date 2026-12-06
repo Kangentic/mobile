@@ -294,6 +294,7 @@ real desktop only hits on a model switch, a pause or a failure, and live in
 | `/stall-resume` | any session | Arms the NEXT Resume to be accepted and then followed by nothing, the path to the phone's own 20 s "Session could not be resumed." |
 | `/fail-resume` | any session | Arms the NEXT Resume to be labelled "Resuming session..." and then fail its spawn: the label clears and the task stays paused, which the phone fails at once. |
 | `/link-stream still`, `/link-stream scroll`, `/link-stream off` | any session, **retention-probe builds only** | Replaces the codex session's terminal with the link-scan probe's stream (`src/devsupport/terminalLinkStream.ts`, task #147): a write every 16 ms, faster than the pane's 32 ms batch, with https links on screen in every shape the finder joins. `still` holds eight links while the bottom rows repaint; `scroll` streams lines with about one in four carrying a link, so every link moves on every write. `off` puts the codex TUI back. An open codex terminal switches at once; a closed one starts the stream when it opens. Anywhere else, the shipped demo included, it is an ordinary message. |
+| `/grant view`, `/grant full`, `/grant custom:<verb>,<verb>` | any session, **dev builds only** | What the desktop's Edit phone dialog sets (protocol 0.33.0, task #177): View only, Full control, or the named verbs (`/grant custom:` grants nothing). The snapshot then carries `grantedCapabilities` with the four offered flags set from it, every other verb is refused `not-granted`, a lost verb's feed goes quiet, and a `grant-changed` goes to both projects. Use it to see the dimmed controls without a desktop. It outlives a reconnect, as a desktop's saved grant does, so backgrounding the app keeps it; `/grant view` leaves no composer to type `/grant full` into, so reload the bundle to get Full control back. In the shipped demo it is an ordinary message. |
 
 The two Resume arms are one-shot, and the fake desktop's state (including a pause and a link
 stream) resets on every launch.
@@ -305,6 +306,10 @@ subscribe for the live session with a codeless `ok: false` while the board keeps
 desktop does on demand. The first subscribe accepted after `off` appends "Stream subscribe accepted
 after N refusals." to the transcript, which `.maestro/paired/session-refused-subscribe.yaml` asserts.
 It is not in the mock on purpose: the mock is the App Review demo in release builds.
+
+The stub also takes `/grant`, with the mock's grammar and effect, reset on every session establish
+so a flow that ends narrowed cannot leave the next one without its controls.
+`.maestro/paired/grant-narrowed.yaml` drives it.
 
 ## Store listing screenshots
 

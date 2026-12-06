@@ -162,4 +162,36 @@ describe('CommandTerminalActionsScreen', () => {
     expect(rowIsDisabled('command-terminal-action-open')).toBe(true);
     expect(rowIsDisabled('command-terminal-action-stop')).toBe(true);
   });
+
+  /** Protocol 0.33.0: Stop is the command-terminal verb, so it dims in place without it; Open needs none. */
+  describe('on a phone without command-terminal', () => {
+    afterEach(async () => {
+      await act(async () => {
+        useBoardStore.setState({ grantedCapabilities: undefined, refusedCapabilities: new Set() });
+      });
+    });
+
+    it('dims Stop and stops nothing, while Open stays live', async () => {
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-stream'] });
+      await renderActions();
+
+      expect(rowIsDisabled('command-terminal-action-stop')).toBe(true);
+      const stopSurface = StyleSheet.flatten(screen.getByTestId('command-terminal-action-stop').props.style as StyleProp<ViewStyle>) as ViewStyle;
+      expect(stopSurface.opacity).toBe(0.4);
+      await fireEvent.press(screen.getByTestId('command-terminal-action-stop'));
+      expect(mockStopCommandTerminal).not.toHaveBeenCalled();
+      expect(mockBack).not.toHaveBeenCalled();
+
+      expect(rowIsDisabled('command-terminal-action-open')).toBe(false);
+      await fireEvent.press(screen.getByTestId('command-terminal-action-open'));
+      expect(mockReplace).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves Stop live with command-terminal granted', async () => {
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'command-terminal'] });
+      await renderActions();
+
+      expect(rowIsDisabled('command-terminal-action-stop')).toBe(false);
+    });
+  });
 });

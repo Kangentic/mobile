@@ -16,6 +16,7 @@ import {
   type SegmentedTabBarItem,
   type TextColorRole,
 } from '@/components';
+import { useGranted } from '@/state/boardStore';
 import { diffKeyFor, selectDiff, useDiffStore } from '@/state/diffStore';
 import { setDiffWatch } from '@/connection/actions';
 import { splitPathForDisplay } from '@/diff/pathDisplay';
@@ -65,16 +66,21 @@ export function ChangesTab({ taskId, projectId, isActive }: ChangesTabProps): Re
   const [scope, setScope] = useState<ReadDiffScope>('working');
   const diffKey = projectId !== null ? diffKeyFor({ taskId, projectId }) : null;
   const diffState = useDiffStore((state) => (diffKey !== null ? selectDiff(state, diffKey) : null));
+  // No watch without read-diff (protocol 0.33.0). The session moves off this
+  // lens when the verb goes, except with every surface off, where the "output
+  // is off" line covers it and a watch would only be refused. A regrant
+  // re-runs the effect, which is the re-fetch.
+  const diffGranted = useGranted('read-diff');
 
   useEffect(() => {
-    if (!isActive || projectId === null) return;
+    if (!isActive || !diffGranted || projectId === null) return;
     const target = { taskId, projectId };
     setDiffWatch(target, scope);
     return () => {
       // Also fires on a scope change; the next effect run re-sets the watch.
       setDiffWatch(target, null);
     };
-  }, [isActive, scope, taskId, projectId]);
+  }, [isActive, diffGranted, scope, taskId, projectId]);
 
   const onScopeChange = useCallback((key: string) => {
     if (isReadDiffScope(key)) setScope(key);

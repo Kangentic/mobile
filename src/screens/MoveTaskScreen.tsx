@@ -4,9 +4,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { trackAnalyticsEvent } from '@/analytics/analytics';
 import { Badge, Button, Icon, Row, SheetScrollerSlot, Stack, Text, sheetRowSurface, useTheme } from '@/components';
-import { CapabilityError } from '@/channel';
+import { CapabilityError, isNotGrantedRefusal } from '@/channel';
 import { moveTaskOptimistic } from '@/connection/actions';
-import { findTaskById, selectColumnsOrdered, selectColumnTaskCount, useBoardStore } from '@/state/boardStore';
+import { findTaskById, selectColumnsOrdered, selectColumnTaskCount, useBoardStore, useGranted } from '@/state/boardStore';
 import { triggerHaptic } from '@/lib/haptics';
 import { workflowMoveTargetIds } from '@/workflow/workflowMove';
 import { normalizeWorkflowState } from '@/workflow/workflowState';
@@ -85,6 +85,9 @@ export function MoveTaskScreen(): React.JSX.Element {
   const selectedColumnId = chosenColumnId !== null && allowedColumnIds.has(chosenColumnId) ? chosenColumnId : gateColumnId;
   const [moveInFlight, setMoveInFlight] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // Narrowed while the sheet is open (protocol 0.33.0): it stays open, the
+  // pick is kept, and Move dims.
+  const moveGranted = useGranted('move-task');
 
   const confirm = useCallback(() => {
     if (!selectedColumnId || !projectId || !taskId || !board) return;
@@ -104,6 +107,8 @@ export function MoveTaskScreen(): React.JSX.Element {
         router.back();
       })
       .catch((error: unknown) => {
+        // A not-granted refusal dims Move as it lands; no line says why.
+        if (isNotGrantedRefusal(error)) return;
         setErrorMessage(error instanceof CapabilityError ? error.message : 'Move failed - check the connection');
       })
       .finally(() => setMoveInFlight(false));
@@ -189,6 +194,7 @@ export function MoveTaskScreen(): React.JSX.Element {
             label={moveInFlight ? 'Moving...' : 'Move'}
             onPress={confirm}
             disabled={selectedColumnId === null || moveInFlight}
+            dimmed={!moveGranted}
             testID="move-confirm"
           />
         </View>

@@ -7,6 +7,7 @@ import { triggerHaptic } from '@/lib/haptics';
 import { buildUnifiedDiffLines } from '@/diff/diffLines';
 import type { PendingPromptDescriptor } from '@/conversation/transcriptCells';
 import { approvePermissionKeystrokes, denyPermissionKeystrokes } from '@/conversation/promptKeystrokes';
+import { useGranted } from '@/state/boardStore';
 import { useTerminalUiStore } from '@/state/terminalUiStore';
 import { PromptOptionRow } from './PromptOptionRow';
 import { InlineDiff } from './InlineDiff';
@@ -147,6 +148,10 @@ export function PermissionPromptCard({
   const theme = useTheme();
   const { answering, answeredNote, errorNote, submit } = usePromptAnswer(sessionId, prompt.promptId, answerKind);
   const buttonsDisabled = answering || answeredNote !== null;
+  // A narrowed phone (protocol 0.33.0) still sees the prompt; what it may not
+  // do dims in place, and nothing says why (design A).
+  const answerGranted = useGranted('answer-permission-prompt');
+  const terminalInputGranted = useGranted('interactive-terminal');
   /**
    * Which button was pressed, so the in-flight label lands on THAT button.
    * `answering` is shared lifecycle state set by either action, so keying the
@@ -242,6 +247,7 @@ export function PermissionPromptCard({
                     variant="primary"
                     testID="permission-approve"
                     disabled={buttonsDisabled}
+                    dimmed={!answerGranted}
                     onPress={() => {
                       triggerHaptic('promptAnswered');
                       setSubmittedAction('approve');
@@ -255,6 +261,7 @@ export function PermissionPromptCard({
                     variant="ghost"
                     testID="permission-deny"
                     disabled={buttonsDisabled}
+                    dimmed={!answerGranted}
                     onPress={() => {
                       triggerHaptic('promptAnswered');
                       setSubmittedAction('deny');
@@ -275,6 +282,9 @@ export function PermissionPromptCard({
               muted={!kindUnknown}
               testID="permission-answer-in-terminal"
               disabled={answering}
+              // Answering there types into the terminal. An unidentified
+              // prompt's row stays live: it is also how the phone SEES it.
+              dimmed={!kindUnknown && !terminalInputGranted}
               onPress={() => useTerminalUiStore.getState().requestSessionMode(sessionId, 'terminal', { focusKeyboard: true })}
             />
         </Stack>

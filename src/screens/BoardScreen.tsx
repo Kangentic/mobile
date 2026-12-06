@@ -4,15 +4,30 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import PagerView from 'react-native-pager-view';
 import { FlashList } from '@shopify/flash-list';
 import type { BoardColumnWire, BoardTaskWire } from '@kangentic/protocol';
-import { AppHeader, ConnectionBanner, EmptyState, IconButton, Row, Screen, SkeletonCard, Stack, fabDiameter, useTheme } from '@/components';
+import {
+  AppHeader,
+  BOARDS_OFF_MESSAGE,
+  ConnectionBanner,
+  EmptyState,
+  IconButton,
+  NotGrantedNotice,
+  Row,
+  Screen,
+  SkeletonCard,
+  Stack,
+  fabDiameter,
+  useTheme,
+} from '@/components';
 import type { Theme } from '@/components/theme/tokens';
 import { ColumnChipBar } from '@/components/board/ColumnChipBar';
 import {
   isDoneColumn,
   selectArchived,
+  selectBoardsOff,
   selectColumnsOrdered,
   selectTasksForColumn,
   useBoardStore,
+  useGranted,
   type ProjectBoard,
 } from '@/state/boardStore';
 import { ARCHIVED_PAGE_SIZE, loadArchivedTasks, openProjectBoard, refreshSnapshots } from '@/connection/actions';
@@ -72,6 +87,9 @@ export function BoardScreen(): React.JSX.Element {
   }
   const board: ProjectBoard | null = projectId ? (boardsByProjectId[projectId] ?? null) : null;
   const archived = useBoardStore((state) => selectArchived(state, projectId));
+  const boardsOff = useBoardStore(selectBoardsOff);
+  // New task is a board write: the FAB stays, dimmed, without it.
+  const writeGranted = useGranted('board-tool-write');
   // Every other screen reads the feed projection, which carries only the tasks
   // with an agent on them. This one draws every column and every card, so it
   // asks the desktop to upgrade the project it is showing - on focus, so a
@@ -248,7 +266,12 @@ export function BoardScreen(): React.JSX.Element {
       />
       <ConnectionBanner />
 
-      {awaitingFullBoard ? (
+      {/* Design G1 (protocol 0.33.0): a phone the desktop took Boards from
+          gets one quiet line, ahead of the skeleton, which would otherwise
+          wait for a board that is never coming. */}
+      {boardsOff ? (
+        <NotGrantedNotice testID="board-boards-off" message={BOARDS_OFF_MESSAGE} />
+      ) : awaitingFullBoard ? (
         <Stack gap="sm" style={{ padding: theme.spacing.lg }} testID="board-loading">
           {BOARD_SKELETON_CARDS.map((cardKey) => (
             <SkeletonCard key={cardKey} />
@@ -307,6 +330,7 @@ export function BoardScreen(): React.JSX.Element {
         <IconButton
           iconName="add"
           variant="fab"
+          dimmed={!writeGranted}
           onPress={() => {
             if (!projectId) return;
             router.push({ pathname: '/create-task', params: { projectId } });

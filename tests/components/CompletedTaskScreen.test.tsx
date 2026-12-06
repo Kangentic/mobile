@@ -1,9 +1,11 @@
 import React from 'react';
+import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import type { SessionSummaryWire, TaskReportWire, TranscriptEntryWire } from '@kangentic/protocol';
 import { ThemeProvider } from '@/components';
 import type { CompletedTaskReportOutcome } from '@/connection/taskReportActions';
 import { CompletedTaskScreen } from '@/screens/CompletedTaskScreen';
+import { completedModeOptions, completedModeShown, type CompletedMode } from '@/screens/completed/completedModes';
 import { useBoardStore, type ArchivedTasks } from '@/state/boardStore';
 import { useChannelStore } from '@/state/channelStore';
 import { useTranscriptStore } from '@/state/transcriptStore';
@@ -304,6 +306,108 @@ describe('CompletedTaskScreen', () => {
     for (const mode of ['conversation', 'summary', 'description']) {
       expect(screen.getByTestId(`completed-mode-${mode}`)).toBeTruthy();
     }
+  });
+
+  /**
+   * Protocol 0.33.0: Conversation reads through `read-stream` and Summary
+   * through `board-tool-read`; Description needs no verb. A segment the phone
+   * may not read is dimmed in place, and the screen opens on the first live one.
+   */
+  describe('a phone narrowed by the desktop', () => {
+    afterEach(async () => {
+      await act(async () => {
+        useBoardStore.setState({ grantedCapabilities: undefined, refusedCapabilities: new Set() });
+      });
+    });
+
+    function segmentOpacity(mode: string): number | undefined {
+      return (StyleSheet.flatten(screen.getByTestId(`completed-mode-${mode}`).props.style as StyleProp<ViewStyle>) as ViewStyle).opacity;
+    }
+
+    it('opens on Summary, with Conversation dimmed and its transcript never fetched, without read-stream', async () => {
+      seedArchived('project-1', taskFixture(), summaryFixture({ sessionId: 'sess-summary-1' }));
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'board-tool-read'] });
+      await renderCompletedTask();
+      await act(async () => {});
+
+      expect(screen.queryByTestId('stub-conversation-tab')).toBeNull();
+      expect(screen.getByTestId('completed-strip')).toBeTruthy();
+      expect(screen.getByTestId('completed-mode-conversation').props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+      expect(segmentOpacity('conversation')).toBe(0.4);
+      expect(segmentOpacity('summary')).not.toBe(0.4);
+      expect(mockLoadTranscriptTail).not.toHaveBeenCalled();
+      expect(mockFetchCompletedTaskReport).toHaveBeenCalledWith('project-1', 'task-1');
+
+      await fireEvent.press(screen.getByTestId('completed-mode-conversation'));
+      expect(screen.queryByTestId('stub-conversation-tab')).toBeNull();
+    });
+
+    it('opens on Description, with Conversation and Summary dimmed and no report read, without both verbs', async () => {
+      seedArchived('project-1', taskFixture(), summaryFixture({ sessionId: 'sess-summary-1' }));
+      useBoardStore.setState({ grantedCapabilities: ['read-board'] });
+      await renderCompletedTask();
+      await act(async () => {});
+
+      expect(screen.getByTestId('completed-description-markdown')).toBeTruthy();
+      expect(screen.queryByTestId('stub-conversation-tab')).toBeNull();
+      expect(segmentOpacity('conversation')).toBe(0.4);
+      expect(segmentOpacity('summary')).toBe(0.4);
+      expect(segmentOpacity('description')).not.toBe(0.4);
+      expect(mockLoadTranscriptTail).not.toHaveBeenCalled();
+      expect(mockFetchCompletedTaskReport).not.toHaveBeenCalled();
+    });
+
+    it('returns to the chosen Conversation, and fetches its transcript, once read-stream is regranted', async () => {
+      seedArchived('project-1', taskFixture(), summaryFixture({ sessionId: 'sess-summary-1' }));
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'board-tool-read'] });
+      await renderCompletedTask();
+      await act(async () => {});
+      expect(screen.queryByTestId('stub-conversation-tab')).toBeNull();
+
+      await act(async () => {
+        useBoardStore.setState({ grantedCapabilities: ['read-board', 'board-tool-read', 'read-stream'] });
+      });
+
+      expect(screen.getByTestId('stub-conversation-tab')).toBeTruthy();
+      expect(mockLoadTranscriptTail).toHaveBeenCalledWith('sess-summary-1');
+    });
+
+    it('draws no dimmed segment, and opens on Conversation, with every verb granted', async () => {
+      seedArchived('project-1', taskFixture(), summaryFixture());
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-stream', 'board-tool-read'] });
+      await renderCompletedTask();
+
+      expect(screen.getByTestId('stub-conversation-tab')).toBeTruthy();
+      for (const mode of ['conversation', 'summary', 'description']) {
+        expect(screen.getByTestId(`completed-mode-${mode}`).props.accessibilityState).toEqual(expect.objectContaining({ disabled: false }));
+      }
+    });
+
+    describe('completedModeShown and completedModeOptions', () => {
+      it.each<{ chosen: CompletedMode; conversation: boolean; summary: boolean; shown: CompletedMode }>([
+        { chosen: 'conversation', conversation: true, summary: true, shown: 'conversation' },
+        { chosen: 'conversation', conversation: false, summary: true, shown: 'summary' },
+        { chosen: 'conversation', conversation: false, summary: false, shown: 'description' },
+        { chosen: 'summary', conversation: true, summary: false, shown: 'conversation' },
+        { chosen: 'summary', conversation: false, summary: false, shown: 'description' },
+        { chosen: 'description', conversation: false, summary: false, shown: 'description' },
+      ])('shows $shown for a pick of $chosen with conversation $conversation and summary $summary', ({ chosen, conversation, summary, shown }) => {
+        expect(completedModeShown(chosen, { conversation, summary })).toBe(shown);
+      });
+
+      it('dims exactly the segments the grant lacks, and never Description', () => {
+        const options = completedModeOptions({ conversation: false, summary: true });
+        expect(options.map((option) => [option.mode, option.disabled])).toEqual([
+          ['conversation', true],
+          ['summary', false],
+          ['description', false],
+        ]);
+      });
+
+      it('hands back the shared options, none dimmed, when every segment is live', () => {
+        expect(completedModeOptions({ conversation: true, summary: true }).every((option) => option.disabled !== true)).toBe(true);
+      });
+    });
   });
 
   describe('Summary', () => {

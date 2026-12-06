@@ -29,6 +29,7 @@ import {
   commandTerminalStartFailureLine,
   fetchEarlierConversations,
   launchCommandTerminal,
+  loadArchivedTasks,
   resumeCommandTerminal,
   stopCommandTerminal,
 } from '@/connection/actions';
@@ -51,6 +52,7 @@ const mocks = vi.hoisted(() => {
     startCommandTerminal: vi.fn(),
     stopCommandTerminal: vi.fn(),
     resumeCommandTerminal: vi.fn(),
+    readBoardArchived: vi.fn(),
     listEarlierCommandTerminalConversations: vi.fn(),
     requireVerbClient: vi.fn(),
     getActiveConnection: vi.fn(),
@@ -107,6 +109,7 @@ const verbClient = {
   startCommandTerminal: mocks.startCommandTerminal,
   stopCommandTerminal: mocks.stopCommandTerminal,
   resumeCommandTerminal: mocks.resumeCommandTerminal,
+  readBoardArchived: mocks.readBoardArchived,
   listEarlierCommandTerminalConversations: mocks.listEarlierCommandTerminalConversations,
 };
 
@@ -328,6 +331,24 @@ describe('launchCommandTerminal', () => {
     expect(mocks.reportHandledError).toHaveBeenCalledWith('command-terminal-launch', failure);
   });
 
+  /**
+   * Narrowed between the tap and the start (protocol 0.33.0): the launch takes
+   * the failed face with NO line (the desktop's text names a verb). The call
+   * site still hands the error to the handled-error door, which is what drops
+   * it (pinned in crashReporting.test.ts), so reporting is not asserted here.
+   *
+   * Mutation seen failing: passing every error to commandTerminalStartFailureLine
+   * in launchCommandTerminal, so the refusal gets a line.
+   */
+  it('marks a not-granted start failed with no line', async () => {
+    mocks.startCommandTerminal.mockRejectedValue(new CapabilityError('command-terminal', 'Not granted: command-terminal', 'not-granted'));
+
+    launchCommandTerminal(PROJECT_ID);
+    await flushMicrotasks();
+
+    expect(onlyLaunch()).toMatchObject({ phase: 'failed', failureMessage: null });
+  });
+
   it('reports neither a successful start nor the cap reached by a race', async () => {
     mocks.startCommandTerminal.mockResolvedValueOnce(answered);
     launchCommandTerminal(PROJECT_ID);
@@ -509,6 +530,48 @@ describe('resumeCommandTerminal', () => {
   });
 });
 
+/**
+ * The archive is a read-board read: with Boards off (protocol 0.33.0) nothing
+ * is sent and the loading flag is never raised, so the Done column does not
+ * sit on a skeleton for a request that was never made. Rows already held stay.
+ */
+describe('loadArchivedTasks with Boards off', () => {
+  const page = { projectId: PROJECT_ID, archivedTasks: [], archivedTotalCount: 0, summariesByTaskId: {} };
+
+  beforeEach(() => {
+    mocks.readBoardArchived.mockReset();
+    mocks.readBoardArchived.mockResolvedValue(page);
+  });
+
+  // Mutation seen failing (both "sends nothing" cases): dropping the
+  // selectBoardsOff return from loadArchivedTasks.
+  it('sends nothing, and never marks the archive loading, when the grant lacks read-board', async () => {
+    useBoardStore.getState().applyBoardSnapshot(boardSnapshotFixture({ projectId: PROJECT_ID, grantedCapabilities: ['read-stream'] }));
+
+    await loadArchivedTasks({ projectId: PROJECT_ID });
+
+    expect(mocks.readBoardArchived).not.toHaveBeenCalled();
+    expect(useBoardStore.getState().archivedByProjectId[PROJECT_ID]).toBeUndefined();
+  });
+
+  it('sends nothing after a read-board refusal has been recorded, even with the grant unknown', async () => {
+    useBoardStore.getState().markNotGranted('read-board');
+
+    await loadArchivedTasks({ projectId: PROJECT_ID });
+
+    expect(mocks.readBoardArchived).not.toHaveBeenCalled();
+  });
+
+  it('still reads the archive when read-board is granted', async () => {
+    useBoardStore.getState().applyBoardSnapshot(boardSnapshotFixture({ projectId: PROJECT_ID, grantedCapabilities: ['read-board'] }));
+
+    await loadArchivedTasks({ projectId: PROJECT_ID });
+
+    expect(mocks.readBoardArchived).toHaveBeenCalledTimes(1);
+    expect(useBoardStore.getState().archivedByProjectId[PROJECT_ID]).toMatchObject({ loading: false });
+  });
+});
+
 describe('stopCommandTerminal', () => {
   const SESSION_ID = 'sess-terminal-1';
 
@@ -556,6 +619,24 @@ describe('stopCommandTerminal', () => {
 
     expect(stopPhase()).toBe('failed');
     expect(mocks.refreshBoard).toHaveBeenCalledWith(PROJECT_ID);
+  });
+
+  /**
+   * Narrowed a moment before the tap (protocol 0.33.0): the terminal runs on, so
+   * the row comes back as it was (no stop entry at all, not `failed`, which
+   * would show a failure line), the Stop dims by the grant, and nothing is
+   * re-read.
+   *
+   * Mutation seen failing: disabling stopCommandTerminal's `not-granted`
+   * branch ("expected 'failed' to be undefined").
+   */
+  it('clears the stop, never marking it failed, when the refusal is not-granted', async () => {
+    mocks.stopCommandTerminal.mockRejectedValue(new CapabilityError('command-terminal', 'Not granted', 'not-granted'));
+
+    await stopCommandTerminal(SESSION_ID);
+
+    expect(stopPhase()).toBeUndefined();
+    expect(mocks.refreshBoard).not.toHaveBeenCalled();
   });
 
   it('sends nothing for a second tap while a stop is already in flight', async () => {

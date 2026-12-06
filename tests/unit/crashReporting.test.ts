@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as SentryReactNative from '@sentry/react-native';
+import { NOT_GRANTED_ERROR_CODE } from '@kangentic/protocol';
 
 /**
  * `src/observability/crashReporting.ts` is the single place every crash-reporting privacy
@@ -806,9 +807,12 @@ describe('reportHandledError', () => {
     // The door's list is checked against the CapabilityErrorCode union at
     // compile time; this checks it against the package's runtime constants.
     const protocol: Record<string, unknown> = await import('@kangentic/protocol');
+    // `not-granted` is the one code the door reports nothing for at all (see the
+    // test below), so it has no tag to carry.
     const exportedCodes = Object.entries(protocol)
       .filter(([exportName]) => exportName.endsWith('_ERROR_CODE'))
-      .map(([, value]) => value);
+      .map(([, value]) => value)
+      .filter((value) => value !== NOT_GRANTED_ERROR_CODE);
     expect(exportedCodes.length).toBeGreaterThan(0);
     const crashReporting = await loadInitialisedCrashReporting();
 
@@ -818,6 +822,35 @@ describe('reportHandledError', () => {
 
     const taggedCodes = sentryState.captureException.mock.calls.map((_call, index) => capturedCall(index).context.tags?.code);
     expect(taggedCodes).toEqual(exportedCodes);
+  });
+
+  /**
+   * `not-granted` (protocol 0.33.0) is an answer, never a defect: the person
+   * narrowed this phone and a tap raced it. The door drops it at every site, and
+   * only that code: the same site, verb and error class with another code still
+   * reports, so the exclusion is the code and not the site or the verb.
+   *
+   * Mutation: removing the HANDLED_ERROR_EXCLUDED_CODES check line.
+   */
+  it('drops a not-granted refusal at any site',async () => {
+    const crashReporting = await loadInitialisedCrashReporting();
+
+    crashReporting.reportHandledError('composer-send', capabilityErrorLike('peer text', 'send-user-message', NOT_GRANTED_ERROR_CODE));
+    crashReporting.reportHandledError('create-task', capabilityErrorLike('peer text', 'board-tool-write', NOT_GRANTED_ERROR_CODE));
+
+    expect(sentryState.captureException).not.toHaveBeenCalled();
+  });
+
+  it('still reports another code at the same site, verb and class a not-granted one was dropped at', async () => {
+    const crashReporting = await loadInitialisedCrashReporting();
+
+    crashReporting.reportHandledError('composer-send', capabilityErrorLike('peer text', 'send-user-message', NOT_GRANTED_ERROR_CODE));
+    crashReporting.reportHandledError('composer-send', capabilityErrorLike('peer text', 'send-user-message', 'unknown-session'));
+    crashReporting.reportHandledError('composer-send', capabilityErrorLike('peer text', 'send-user-message'));
+
+    expect(sentryState.captureException).toHaveBeenCalledTimes(2);
+    expect(capturedCall(0).context.tags?.code).toBe('unknown-session');
+    expect(capturedCall(1).context.tags?.code).toBeUndefined();
   });
 
   it('fingerprints on the site, class name and verb, never on the message', async () => {

@@ -175,6 +175,29 @@ describe('ComposerBar', () => {
     expect(mockReportHandledError).toHaveBeenCalledWith('composer-send', failure);
   });
 
+  /**
+   * Narrowed while the message was on its way (protocol 0.33.0): the composer
+   * leaves as the grant lands, so a red refusal line would only flash, and the
+   * design says no line names why (A). The text stays for a regrant.
+   *
+   * Mutation seen failing: removing the `isNotGrantedRefusal` return from the
+   * send's catch, which shows the desktop's text in red and reports it.
+   */
+  it('shows no line and reports nothing when the send is refused not-granted', async () => {
+    mockSendUserMessage.mockRejectedValue(
+      new CapabilityError('send-user-message', 'Device is not authorized for verb: send-user-message', 'not-granted'),
+    );
+    await renderComposer();
+    await fireEvent.changeText(screen.getByTestId('composer-input'), 'hello agent');
+    await fireEvent.press(screen.getByTestId('composer-send'));
+    await waitFor(() => expect(mockSendUserMessage).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByTestId('composer-send').props.accessibilityState.disabled).toBe(false));
+    expect(screen.queryByText(/not authorized/)).toBeNull();
+    expect(screen.queryByText('Message failed to send')).toBeNull();
+    expect(screen.getByTestId('composer-input').props.value).toBe('hello agent');
+    expect(mockReportHandledError).not.toHaveBeenCalled();
+  });
+
   it('hides the mic when dictation mode is off', async () => {
     useSettingsStore.setState({ dictationMode: 'off' });
     await renderComposer();

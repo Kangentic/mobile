@@ -161,6 +161,22 @@ describe('pauseTaskSession', () => {
     }
   });
 
+  /**
+   * Narrowed a moment before the tap (protocol 0.33.0): the row dims and nothing
+   * is said, and the board is NOT re-read (the phone's view was not stale, its
+   * grant was). Without the branch it would come back as a `refused` with the
+   * desktop's text, plus a re-read.
+   *
+   * Mutation: removing the `isNotGrantedRefusal` line.
+   */
+  it('reports a not-granted refusal as its own outcome and does not re-read the board', async () => {
+    establishedConnection();
+    pauseSession.mockRejectedValue(new CapabilityError('pause-session', 'Not granted', 'not-granted'));
+
+    await expect(pauseTaskSession('task-1', 'project-1')).resolves.toEqual({ kind: 'not-granted' });
+    expect(runBootstrap).not.toHaveBeenCalled();
+  });
+
   it('fails outright, with no text of its own, when the request never reached the desktop', async () => {
     pauseSession.mockRejectedValue(new Error('Not connected to the desktop'));
 

@@ -147,11 +147,75 @@ either: it carries bytes IN to a folder the desktop picks and caps, the phone na
 nothing on the desktop is ever read back to the phone. The default pairing grant is ALL FOURTEEN verbs
 (`DEFAULT_PAIRING_CAPABILITIES` in the desktop's `pairing-service.ts`): pairing proves
 possession of both devices, so pairing is the approval, and the desktop's Mobile Devices
-settings narrow a device per-verb after the fact. The `board-tool-*` surface is NOT
+settings narrow a device after the fact to View only (`read-stream`, `read-board`,
+`read-diff`, `board-tool-read`, `register-push`), Full control (every verb, including any a
+later protocol adds) or a Custom set. The level rules live in the protocol package
+(`MOBILE_VIEW_VERBS`, `MOBILE_CONTROL_VERBS`, `levelForCapabilities`, protocol 0.33.0), so the
+desktop dialog and the phone's Devices screen read the same partition. What the phone does with
+a narrowed grant is under A narrowed phone below. The `board-tool-*` surface is NOT
 MCP: the `tool` name is the desktop's internal command-registry key, dispatched as a direct
 function call against a hand-classified allowlist (raw-SQL and code-execution tools are
 excluded desktop-side, and the protocol package's `BOARD_TOOL_READ_NAMES`/
 `BOARD_TOOL_WRITE_NAMES` tuples keep both sides in lockstep).
+
+### A narrowed phone (protocol 0.33.0, task #177)
+
+The desktop's router refuses an ungranted verb whatever the phone shows, so this is about drawing
+honest controls, not enforcement. Three things tell the phone its grant:
+
+- **`grantedCapabilities`** on every read-board snapshot. An older desktop sends none, and the
+  phone then treats every verb as granted. On a desktop that sends it, the four `*Offered` flags
+  equal the grant (its `read-board.ts`), so once the grant is known a false flag means "not
+  granted" and the control dims instead of hiding.
+- **`grant-changed`**, a board change that asks the phone to re-read. The desktop sends it to
+  every project when the phone watches no board, so a phone with Boards off still hears Boards
+  come back; the phone then re-runs the bootstrap (`connectionManager`'s `onGrantChanged`).
+- **`not-granted`**, the refusal code. `VerbClient.onNotGranted` drops the verb from the phone's
+  copy (`boardStore.markNotGranted`) until the next snapshot, so a tap that raced a narrowing dims
+  its control at once.
+
+The grant is device-wide state in `boardStore` (`grantedCapabilities`, `refusedCapabilities`,
+`selectIsGranted`, `useGranted`), kept across a reconnect so controls do not flash live, and
+cleared on unpair.
+
+**What the phone draws (the signed-off design, 2026-12-06).** A control the phone may not use stays
+in place, dimmed to `theme.dimmedOpacity` (0.4), with an inert press and
+`accessibilityState.disabled`, and nothing says why: a dimmed control still shows what the app can
+do. The one exception is the message composer, which is not drawn without `send-user-message`.
+Beyond that:
+
+- **Session lenses.** Terminal and Chat need `read-stream`, Changes `read-diff`. The lens shown is
+  derived (`grantedSessionMode` in `src/screens/task/sessionModes.ts`, `completedModeShown` in
+  `src/screens/completed/completedModes.ts` for a completed task) and never written into the person's choice, so a regrant puts them back where
+  they were. With every lens off the pane reads "Agent output is off for this phone".
+- **Boards off.** The Agents feed and the Board read "Boards are off for this phone", ahead of the
+  Connecting state, since the bootstrap's project list is itself a `read-board`.
+- **Notifications off.** Settings' mode and categories dim and keep what was saved, the status line
+  reads the registration as it moves, and the background keepalive stops.
+- **Edit task** still opens from a sessionless card, read-only.
+- **Devices** shows a Permissions row: the level and what is on, in the desktop dialog's own words
+  (`src/lib/mobilePermissions.ts`, copied from its `mobile-permission-labels.ts`).
+
+**Requests are gated at the source, not only the UI:** no snippet peeks or pre-warm without
+`read-stream`, no diff watch without `read-diff`, no archive read with Boards off, no completed
+task transcript without `read-stream`, no Earlier list without `command-terminal`. A `not-granted`
+stream refusal is never read as the session ending: `SubscriptionManager` does not report it to
+`onStreamRejected`, and `SessionScreen`'s refused-feed signal also needs `read-stream`. A refusal
+that raced a narrowing shows no error line at any site, and the crash door drops it. The one
+caption that stays is an attachment chip's "Not sent": it says the file did not go, never why,
+and a chip without it would look sent.
+`src/connection/grantReconcile.ts` acts on the two verbs whose change needs the connection:
+`read-stream` re-declares the streams, and `register-push` registers again or marks the status
+`capability-denied` and stops the keepalive.
+
+**With Boards off the phone knows little else.** No snapshot can arrive, so the rest of the grant
+stays frozen at its last value, and the other controls look live until a tap is refused
+`not-granted`, which dims that one control. The same holds for Notifications: taken together with
+Boards, the desktop drops the registration while the phone's status still reads registered. When
+both come back, nothing `grantReconcile` compares has changed for `register-push`, and the
+bootstrap that `grant-changed` re-runs repairs it instead: its project list reports
+`pushRegistered: false` and the phone registers again (`runBootstrap`'s push repair, protocol
+0.30.0).
 
 ## App structure
 

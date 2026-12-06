@@ -1623,6 +1623,114 @@ describe('SubscriptionManager', () => {
   });
 
   /**
+   * `not-granted` (protocol 0.33.0): the person took Agent output from this
+   * phone. The session is as alive as it was, so the refusal must not reach
+   * `onStreamRejected` (which ends it on screen as "Session ended"), and a retry
+   * would only be refused again. It stays desired, so a regrant re-subscribes.
+   *
+   * Mutation: removing `|| error.code === NOT_GRANTED_ERROR_CODE` from the
+   * stream refusal's early return.
+   */
+  it('keeps a not-granted stream refusal desired, unreported and unretried', async () => {
+    vi.useFakeTimers();
+    try {
+      const { stub, manager, sinkCalls, requests } = await harness((request) => {
+        if (request.verb === 'read-stream') {
+          return { type: 'capability-response', requestId: request.requestId, ok: false, error: 'Not granted', code: 'not-granted' };
+        }
+        return defaultResponder(request);
+      });
+      stub.beginHandshake();
+      await flushLoopbackFakeTimers();
+
+      manager.setDesiredStreams(new Set(['sess-off']));
+      await flushLoopbackFakeTimers();
+      expect(readStreamSubscribes(requests)).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(30_000);
+      await flushLoopbackFakeTimers();
+      expect(readStreamSubscribes(requests)).toHaveLength(1);
+      expect(sinkCalls.streamRejections).toEqual([]);
+      expect(sinkCalls.streamSnapshots).toEqual([]);
+      expect(manager.debugSnapshot().desiredStreams).toEqual(['sess-off']);
+      expect(manager.debugSnapshot().activeStreams).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /**
+   * Boards taken from the phone: the desktop closed the board's feed, so the
+   * board must leave the active set (a regrant's bootstrap declares the same
+   * desired set and would otherwise re-read nothing), and nothing is retried.
+   *
+   * Mutation seen failing: matching another code in subscribeBoard's
+   * `not-granted` branch ("expected [ 'project-1' ] to deeply equal []").
+   */
+  it('drops a board refused not-granted from the active set, and does not retry it', async () => {
+    vi.useFakeTimers();
+    try {
+      let refuseBoards = false;
+      const { stub, manager, sinkCalls, requests } = await harness((request) => {
+        if (request.verb === 'read-board' && refuseBoards) {
+          return { type: 'capability-response', requestId: request.requestId, ok: false, error: 'Not granted', code: 'not-granted' };
+        }
+        return defaultResponder(request);
+      });
+      stub.beginHandshake();
+      await flushLoopbackFakeTimers();
+      manager.setDesiredBoards(new Set(['project-1']));
+      await flushLoopbackFakeTimers();
+      expect(manager.debugSnapshot().activeBoards).toEqual(['project-1']);
+      const boardRequests = (): number => requests.filter((request) => request.verb === 'read-board').length;
+      const countBefore = boardRequests();
+
+      refuseBoards = true;
+      manager.refreshBoard('project-1');
+      await vi.advanceTimersByTimeAsync(1_000);
+      await flushLoopbackFakeTimers();
+      expect(boardRequests()).toBe(countBefore + 1);
+      expect(manager.debugSnapshot().activeBoards).toEqual([]);
+      expect(manager.debugSnapshot().desiredBoards).toEqual(['project-1']);
+
+      await vi.advanceTimersByTimeAsync(30_000);
+      await flushLoopbackFakeTimers();
+      expect(boardRequests()).toBe(countBefore + 1);
+      expect(sinkCalls.boardSnapshots).toEqual(['project-1']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /**
+   * A diff refused `not-granted` is not a failure to show: the grant dims the
+   * Changes segment, and "Could not load changes" would only flash. Another code
+   * still reports, so the guard is the code and not "any refusal".
+   *
+   * Mutation seen failing: dropping the `not-granted` return from
+   * subscribeDiff's catch ("expected [ ... ] to have a length of +0 but got 1").
+   */
+  it.each([
+    ['not-granted', 'not-granted', 0],
+    ['another code', 'unknown-session', 1],
+  ] as const)('diff refused with %s (%s) reports %i fetch failure(s)', async (_label, code, expectedFailures) => {
+    const { stub, manager, sinkCalls } = await harness((request) => {
+      if (request.verb === 'read-diff') {
+        return { type: 'capability-response', requestId: request.requestId, ok: false, error: 'Refused', code };
+      }
+      return defaultResponder(request);
+    });
+    stub.beginHandshake();
+    await flushLoopback();
+
+    manager.setDesiredDiff('task-1', { taskId: 'task-1', projectId: 'project-1', scope: 'working' });
+    await flushLoopback();
+
+    expect(sinkCalls.diffFetchFailures).toHaveLength(expectedFailures);
+    expect(sinkCalls.diffFileLists).toEqual([]);
+  });
+
+  /**
    * The point of keeping a refused session desired: a refusal that was a
    * transient throw inside the desktop's handler heals by itself. The one-shot
    * retry is accepted, its snapshot reaches the sink, and the stream is ACTIVE
