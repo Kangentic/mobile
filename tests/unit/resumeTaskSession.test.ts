@@ -135,6 +135,40 @@ describe('resumeTaskSession', () => {
     expect(useResumeStore.getState().byTaskId['task-1']).toEqual({ phase: 'failed', message: 'Cannot resume a task in To Do' });
   });
 
+  /**
+   * Narrowed a moment before the tap (protocol 0.33.0): the Resume dims as the
+   * refusal lands, so the attempt must be GONE, not `failed` (a failed entry
+   * shows a failure line on every surface), and the caller gets its own phase.
+   *
+   * Mutation: removing the `isNotGrantedRefusal` branch.
+   */
+  it('clears the attempt, with no failed entry, when the refusal is not-granted', async () => {
+    startSession.mockRejectedValue(new CapabilityError('start-session', 'Not granted', 'not-granted'));
+
+    const result = await resumeTaskSession('task-1', 'project-1');
+
+    expect(result).toEqual({ phase: 'not-granted' });
+    expect(useResumeStore.getState().byTaskId['task-1']).toBeUndefined();
+  });
+
+  it('does not clear a newer attempt when a late not-granted refusal answers an older one', async () => {
+    let refuse: (error: Error) => void = () => undefined;
+    startSession.mockReturnValue(
+      new Promise((_resolve, reject) => {
+        refuse = reject;
+      }),
+    );
+    const pending = resumeTaskSession('task-1', 'project-1');
+    useResumeStore.getState().clear('task-1');
+    vi.advanceTimersByTime(5_000);
+    useResumeStore.getState().markResuming('task-1', Date.now(), 'button');
+
+    refuse(new CapabilityError('start-session', 'Not granted', 'not-granted'));
+    await pending;
+
+    expect(useResumeStore.getState().byTaskId['task-1']?.phase).toBe('resuming');
+  });
+
   it('sends nothing while an attempt is already running', async () => {
     startSession.mockResolvedValue({ ok: true, outcome: 'starting' });
     await resumeTaskSession('task-1', 'project-1');

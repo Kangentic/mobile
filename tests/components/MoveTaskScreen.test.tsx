@@ -205,6 +205,51 @@ describe('MoveTaskScreen', () => {
     expect(screen.getByTestId('move-target-p2-triage')).toBeTruthy();
     expect(screen.queryByTestId('move-target-lane-doing')).toBeNull();
   });
+
+  /** Protocol 0.33.0: the grant can narrow while the sheet is open (design A: dim, say nothing). */
+  describe('a phone narrowed by the desktop', () => {
+    afterEach(async () => {
+      await act(async () => {
+        useBoardStore.setState({ grantedCapabilities: undefined, refusedCapabilities: new Set() });
+      });
+    });
+
+    it('dims Move without move-task, even with a column picked, and a press moves nothing', async () => {
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-stream'] });
+      await renderMoveTaskScreen();
+
+      await fireEvent.press(screen.getByTestId('move-target-lane-doing'));
+      const confirm = screen.getByTestId('move-confirm');
+      expect(confirm.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+      expect((StyleSheet.flatten(confirm.props.style as StyleProp<ViewStyle>) as ViewStyle).opacity).toBe(0.4);
+      await fireEvent.press(confirm);
+      expect(mockMoveTaskOptimistic).not.toHaveBeenCalled();
+    });
+
+    it('leaves Move live once a column is picked when move-task is granted', async () => {
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'move-task'] });
+      await renderMoveTaskScreen();
+
+      await fireEvent.press(screen.getByTestId('move-target-lane-doing'));
+      expect(screen.getByTestId('move-confirm').props.accessibilityState).toEqual(expect.objectContaining({ disabled: false }));
+    });
+
+    it('shows no error line when the desktop refuses the move as not-granted, and the sheet stays open', async () => {
+      mockMoveTaskOptimistic.mockRejectedValueOnce(new CapabilityError('move-task', 'This phone may not do that', 'not-granted'));
+      await renderMoveTaskScreen();
+
+      await fireEvent.press(screen.getByTestId('move-target-lane-doing'));
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('move-confirm'));
+      });
+
+      expect(mockMoveTaskOptimistic).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText('This phone may not do that')).toBeNull();
+      expect(screen.queryByText('Move failed - check the connection')).toBeNull();
+      expect(mockBack).not.toHaveBeenCalled();
+      expect(mockTrackAnalyticsEvent).not.toHaveBeenCalled();
+    });
+  });
 });
 
 /**

@@ -6,6 +6,11 @@ export interface PromptOptionRowProps {
   label: string;
   description?: string;
   disabled: boolean;
+  /**
+   * There but not usable: this phone may not answer prompts (protocol
+   * 0.33.0). Inert like `disabled`, at `theme.dimmedOpacity`. Nothing says why.
+   */
+  dimmed?: boolean;
   onPress: () => void;
   /** Muted treatment for escape hatches that are not one of the dialog's own options. */
   muted?: boolean;
@@ -19,14 +24,23 @@ export interface PromptOptionRowProps {
  * default. Shared by the permission and AskUserQuestion cards so the two
  * prompt kinds read the same.
  */
-export function PromptOptionRow({ label, description, disabled, onPress, muted = false, testID }: PromptOptionRowProps): React.JSX.Element {
+export function PromptOptionRow({
+  label,
+  description,
+  disabled,
+  dimmed = false,
+  onPress,
+  muted = false,
+  testID,
+}: PromptOptionRowProps): React.JSX.Element {
   const theme = useTheme();
+  const inert = disabled || dimmed;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityState={{ disabled }}
+      accessibilityState={{ disabled: inert }}
       testID={testID}
-      disabled={disabled}
+      disabled={inert}
       onPress={onPress}
       style={({ pressed }) => [
         styles.row,
@@ -36,7 +50,7 @@ export function PromptOptionRow({ label, description, disabled, onPress, muted =
           borderColor: theme.colors.border,
           borderRadius: theme.radii.sm,
           padding: theme.spacing.sm,
-          opacity: disabled ? 0.5 : pressed ? 0.7 : 1,
+          opacity: dimmed ? theme.dimmedOpacity : disabled ? 0.5 : pressed ? 0.7 : 1,
         },
       ]}
     >

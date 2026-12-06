@@ -8,7 +8,18 @@ import {
 import { useRouter } from 'expo-router';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import type { BoardTaskWire } from '@kangentic/protocol';
-import { AppHeader, Screen, ConnectionBanner, EmptyState, Button, NowTickProvider, SectionHeader, useTheme } from '@/components';
+import {
+  AppHeader,
+  BOARDS_OFF_MESSAGE,
+  Screen,
+  ConnectionBanner,
+  EmptyState,
+  Button,
+  NotGrantedNotice,
+  NowTickProvider,
+  SectionHeader,
+  useTheme,
+} from '@/components';
 import { agentStatusKindFor, type AgentStatusKind } from '@/components/AgentStatusIcon';
 import { TaskCard } from '@/components/board/TaskCard';
 import { cardSessionDisplay, toCardSession } from '@/components/board/cardSessionDisplay';
@@ -32,7 +43,15 @@ import {
 } from '@/state/activityStore';
 import { priorityLevelFor } from '@/lib/priority';
 import { noteTaskOpened } from '@/navigation/taskOpenIntent';
-import { selectPriorityScale, selectShowTaskLabels, selectShowTaskPriority, selectTaskColumn, useBoardStore } from '@/state/boardStore';
+import {
+  selectBoardsOff,
+  selectPriorityScale,
+  selectShowTaskLabels,
+  selectShowTaskPriority,
+  selectTaskColumn,
+  useBoardStore,
+  useGranted,
+} from '@/state/boardStore';
 import { useChannelStore } from '@/state/channelStore';
 import { useSettingsStore } from '@/state/settingsStore';
 import {
@@ -195,6 +214,7 @@ export function TriageHomeScreen(): React.JSX.Element {
   // establishment), so without this the empty feed briefly reads "All
   // quiet" on cold start before the desktop's actual sessions populate it.
   const hasHydratedSnapshot = useBoardStore((state) => state.hasHydratedSnapshot);
+  const boardsOff = useBoardStore(selectBoardsOff);
   /**
    * Reveal the feed once, assembled - not row by row as it arrives.
    *
@@ -288,8 +308,11 @@ export function TriageHomeScreen(): React.JSX.Element {
   // identity every call would defeat Zustand's equality check and re-render
   // the feed on every activity event.
   const knownSessionIds = useActivityStore((state) => Object.keys(state.bySessionId).sort().join(','));
+  // No warm without read-stream (protocol 0.33.0): each would be refused. A
+  // skipped session is never marked warmed, so a regrant warms it.
+  const streamGranted = useGranted('read-stream');
   useEffect(() => {
-    if (!established) return;
+    if (!established || !streamGranted) return;
     const warmQueue = warmQueueRef.current;
     if (warmQueue === null) return;
     // Enqueue in FEED order, not hash order, so the sessions a user is about
@@ -348,7 +371,7 @@ export function TriageHomeScreen(): React.JSX.Element {
         );
       }
     }
-  }, [knownSessionIds, established]);
+  }, [knownSessionIds, established, streamGranted]);
 
   const feedReady = allBoardsAnswered || revealDeadlinePassed;
 
@@ -414,6 +437,20 @@ export function TriageHomeScreen(): React.JSX.Element {
   // Paired: the header carries the section filter in every state, so a
   // preference can be set before anything is running.
   const header = <AppHeader title="Agents" actions={<SectionFilterButton />} />;
+
+  // Design G1 (protocol 0.33.0): the feed is built from the boards, so a phone
+  // the desktop took Boards from gets one quiet line. Ahead of Connecting,
+  // which would otherwise hold the Overseer up for a board that never comes,
+  // and ahead of any rows, which could only be the last ones it was sent.
+  if (boardsOff) {
+    return (
+      <Screen edges={['left', 'right']}>
+        {header}
+        <ConnectionBanner />
+        <NotGrantedNotice testID="home-boards-off" message={BOARDS_OFF_MESSAGE} />
+      </Screen>
+    );
+  }
 
   if (rows.length === 0 && established && hasHydratedSnapshot && feedReady) {
     return (
@@ -772,12 +809,16 @@ const ActivityRow = React.memo(function ActivityRow({
    * which the preview does not describe.
    */
   const previewPushedByDesktop = !isPermission && entry.messagePreview !== null;
+  // A peek is a read-stream request. Without the verb (protocol 0.33.0) every
+  // one is refused, and the retry below would send two every few seconds per
+  // running row for as long as the feed is up; a regrant re-runs the effect.
+  const streamGranted = useGranted('read-stream');
   useEffect(() => {
     // Only a running row shows the agent's message, so nothing else fetches
     // one. For a swap there is nothing that COULD be fetched either: a
     // retained ghost's session is gone desktop-side, so a peek would
     // retry-loop against a dead id.
-    if (!isRunning) return undefined;
+    if (!isRunning || !streamGranted) return undefined;
     if (previewPushedByDesktop) return undefined;
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -833,6 +874,7 @@ const ActivityRow = React.memo(function ActivityRow({
     snippetFreshnessMs,
     previewPushedByDesktop,
     isRunning,
+    streamGranted,
   ]);
 
   // No status filler ("Thinking", "Waiting for..."): the section header
@@ -880,9 +922,12 @@ const ActivityRow = React.memo(function ActivityRow({
    * approval" line, which would only restate the Idle section and its icon.
    */
   const descriptionText = collapseToSnippetText(task.description);
-  const bodyText = isRunning
-    ? ((isPermission ? (snippet ?? entry.messagePreview) : (entry.messagePreview ?? snippet)) ?? descriptionText)
-    : descriptionText;
+  // A phone without read-stream (protocol 0.33.0) shows no last lines: the
+  // card reads as a stopped one does, by its description.
+  const bodyText =
+    isRunning && streamGranted
+      ? ((isPermission ? (snippet ?? entry.messagePreview) : (entry.messagePreview ?? snippet)) ?? descriptionText)
+      : descriptionText;
 
   return (
     <>

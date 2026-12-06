@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AccessibilityInfo, KeyboardAvoidingView, StyleSheet, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useShallow } from 'zustand/react/shallow';
-import { Screen } from '@/components';
+import { NotGrantedNotice, SESSION_OUTPUT_OFF_MESSAGE, Screen, useTheme } from '@/components';
 import { cardSessionDisplay, toCardSession, toCardTaskRow } from '@/components/board/cardSessionDisplay';
 import { useScreenFocusActive } from '@/components/motion/ScreenMotion';
 import { traceConnection } from '@/devsupport/connectionTrace';
@@ -16,6 +16,7 @@ import {
   selectTaskColumn,
   selectTaskRow,
   useBoardStore,
+  useGranted,
 } from '@/state/boardStore';
 import { selectSessionEnded, selectSessionSpawnProgressLabel, selectTaskRespawn, useActivityStore } from '@/state/activityStore';
 import { useSettingsStore } from '@/state/settingsStore';
@@ -43,6 +44,7 @@ import { resumePauseNote } from '@/lib/pausedBy';
 import { startBlockedCopy } from '@/lib/startBlocked';
 import { pausedComposerSessionId, resolveCurrentSessionId } from './sessionResolution';
 import type { SessionMode } from './SessionModeToggle';
+import { grantedSessionMode } from './sessionModes';
 
 /**
  * How long a 'rejected' stream feed must persist before the screen declares
@@ -200,10 +202,22 @@ export function SessionScreen(): React.JSX.Element {
   // remembered lens is read once at mount - later store writes must not
   // yank the surface the user is looking at.
   const explicitModeParam = params.mode === 'chat' || params.mode === 'changes' ? params.mode : null;
-  const [mode, setMode] = useState<SessionMode>(() => {
+  const [chosenMode, setMode] = useState<SessionMode>(() => {
     if (explicitModeParam !== null) return explicitModeParam;
     return useSettingsStore.getState().preferredSessionLensByTaskId[taskId] ?? 'terminal';
   });
+  // The surface actually shown. A phone the desktop narrowed (protocol 0.33.0)
+  // cannot show a surface it may not read, so the session sits on the other
+  // kind (Changes for Terminal and Chat, Terminal for Changes). Derived rather
+  // than written into the chosen lens, so a regrant puts the person back where
+  // they were. With neither granted it stays put and the panes say so.
+  const streamGranted = useGranted('read-stream');
+  const diffGranted = useGranted('read-diff');
+  const mode = grantedSessionMode(chosenMode, { stream: streamGranted, diff: diffGranted });
+  const sessionOutputOff = !streamGranted && !diffGranted;
+  // Typing into the terminal (`interactive-terminal`): the pane still pans,
+  // pinches and fits; it only stops raising the keyboard.
+  const terminalInputGranted = useGranted('interactive-terminal');
   // The one exception to "read once": a screen that mounted BEFORE settings
   // hydrated read the store's empty default map, not the user's. That is the
   // cold-launch notification tap - hydrate() starts in the root layout's mount
@@ -220,7 +234,7 @@ export function SessionScreen(): React.JSX.Element {
   if (lensAwaitingHydration && settingsHydrated) {
     setLensAwaitingHydration(false);
     const adoptedLens = rememberedLens ?? 'terminal';
-    if (adoptedLens !== mode) setMode(adoptedLens);
+    if (adoptedLens !== chosenMode) setMode(adoptedLens);
   }
   // Which lens a crash report says this screen was on. The screen's name comes
   // from the root layout's tracker; the lens lives only here, in local state.
@@ -380,7 +394,13 @@ export function SessionScreen(): React.JSX.Element {
     // subscribed produces - markRejected fires from a refused subscribe, which
     // that path never hits.
     boundSessionEnded ||
-    (sessionId !== null && feedStatus === 'rejected' && gracePassedForSessionId === sessionId && !boardListsBoundSession);
+    // A phone that may not read the stream (protocol 0.33.0) is never told the
+    // session ended by a refusal: that refusal says nothing about the session.
+    (streamGranted &&
+      sessionId !== null &&
+      feedStatus === 'rejected' &&
+      gracePassedForSessionId === sessionId &&
+      !boardListsBoundSession);
 
   /**
    * FINISHED AND RESET TASKS LEAVE THIS SCREEN.
@@ -921,9 +941,11 @@ export function SessionScreen(): React.JSX.Element {
     (quietWindowCleared ? mode === 'terminal' : !overlaysYieldToChanges);
   // The launch face's veil (see launchFace above): its waiting face, in
   // terminal mode, as the cleared window is drawn.
-  const showLaunchVeil = launchFace && !leaveScreen && !probeBaresSwap && mode === 'terminal';
-  // The veil occludes the panes, visually and for assistive technology.
-  const overlayCoversPanes = showQuietVeil || showLaunchVeil;
+  const showLaunchVeil = launchFace && !leaveScreen && !probeBaresSwap && mode === 'terminal' && !sessionOutputOff;
+  // The veil occludes the panes, visually and for assistive technology. So
+  // does the line a phone with no surface granted reads in their place (G1);
+  // no veil shows over it, since there is nothing behind it to wait for.
+  const overlayCoversPanes = (showQuietVeil && !sessionOutputOff) || showLaunchVeil || sessionOutputOff;
   // The footer never leaves. A footer that blinked out the instant the
   // session ended and back on the bind was one of the flashes the veil
   // exists to remove, and in the waiting phase the switcher is how the
@@ -1025,6 +1047,7 @@ export function SessionScreen(): React.JSX.Element {
               <TerminalTab
                 sessionId={displaySessionId}
                 active={mode === 'terminal'}
+                inputEnabled={terminalInputGranted}
                 cleanFeedEnabled={chatFallbackActive}
                 // The waiting phase and the Resume panel drop the quick-key
                 // row, so the pane is taller than the lens is ever read at:
@@ -1075,7 +1098,13 @@ export function SessionScreen(): React.JSX.Element {
               deadline it clears the pane under itself rather than revealing
               anything. It covers the PANE box only: the footer below is a
               sibling, so the switcher stays beneath it. */}
-          {showQuietVeil ? <SessionSwapVeil waiting={quietWindowCleared} /> : showLaunchVeil ? <SessionSwapVeil waiting /> : null}
+          {sessionOutputOff ? (
+            <SessionOutputOff />
+          ) : showQuietVeil ? (
+            <SessionSwapVeil waiting={quietWindowCleared} />
+          ) : showLaunchVeil ? (
+            <SessionSwapVeil waiting />
+          ) : null}
         </View>
 
         <SessionInputBar
@@ -1095,9 +1124,33 @@ export function SessionScreen(): React.JSX.Element {
   );
 }
 
+/**
+ * A phone granted neither the stream nor the diff (G1 for a session, protocol
+ * 0.33.0): one line over the pane box, above the panes as the swap veil is,
+ * and the switcher below stays drawn with every segment dimmed.
+ */
+function SessionOutputOff(): React.JSX.Element {
+  const theme = useTheme();
+  return (
+    <View style={[styles.overlay, { backgroundColor: theme.colors.background }]}>
+      <NotGrantedNotice testID="session-output-off" message={SESSION_OUTPUT_OFF_MESSAGE} />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   flex: {
     flex: 1,
+  },
+  // Over the panes, as SessionSwapVeil's overlay is: the visible pane carries
+  // zIndex 1, so anything that covers it has to sit at 2.
+  overlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 2,
   },
   // Absolutely positioned so all three panes occupy the same box and stay
   // mounted. Visibility is opacity + zIndex rather than `display: 'none'`,

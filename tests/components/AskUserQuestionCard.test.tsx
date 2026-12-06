@@ -1,8 +1,10 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { StyleSheet, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import * as Haptics from 'expo-haptics';
+import { CapabilityError } from '@/channel';
 import { ThemeProvider } from '@/components';
+import { useBoardStore } from '@/state/boardStore';
 import { darkTerminalTheme } from '@/components/theme/tokens';
 import { AskUserQuestionCard } from '@/components/conversation/AskUserQuestionCard';
 import { answerPermissionPrompt } from '@/connection/actions';
@@ -214,5 +216,50 @@ describe('AskUserQuestionCard', () => {
     // The invariant: free text is NEVER sent as a keystroke into the
     // numbered select.
     expect(mockAnswerPermissionPrompt).not.toHaveBeenCalled();
+  });
+
+  /** Protocol 0.33.0: a narrowed phone sees the question, dimmed and inert where it may not act (design A). */
+  describe('a phone narrowed by the desktop', () => {
+    afterEach(async () => {
+      await act(async () => {
+        useBoardStore.setState({ grantedCapabilities: undefined, refusedCapabilities: new Set() });
+      });
+    });
+
+    function expectDimmedAndInert(testID: string): void {
+      const control = screen.getByTestId(testID);
+      expect(control.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+      expect((StyleSheet.flatten(control.props.style as StyleProp<ViewStyle>) as ViewStyle).opacity).toBe(0.4);
+    }
+
+    it('dims every option row without answer-permission-prompt, and a press sends nothing', async () => {
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-stream', 'interactive-terminal'] });
+      await renderCard();
+
+      expectDimmedAndInert('ask-option-0-0');
+      expectDimmedAndInert('ask-option-0-1');
+      await fireEvent.press(screen.getByTestId('ask-option-0-0'));
+      expect(mockAnswerPermissionPrompt).not.toHaveBeenCalled();
+    });
+
+    it('dims "Type your own answer" without interactive-terminal, and a press does not flip the lens', async () => {
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-stream', 'answer-permission-prompt'] });
+      await renderCard();
+
+      expectDimmedAndInert('ask-answer-in-terminal');
+      await fireEvent.press(screen.getByTestId('ask-answer-in-terminal'));
+      expect(useTerminalUiStore.getState().requestedModeBySessionId['sess-1']).toBeUndefined();
+      expect(screen.getByTestId('ask-option-0-0').props.accessibilityState.disabled).toBe(false);
+    });
+
+    it('shows no error line when the desktop refuses the answer as not-granted', async () => {
+      mockAnswerPermissionPrompt.mockRejectedValue(new CapabilityError('answer-permission-prompt', 'This phone may not do that', 'not-granted'));
+      await renderCard();
+
+      await fireEvent.press(screen.getByTestId('ask-option-0-0'));
+      await waitFor(() => expect(mockAnswerPermissionPrompt).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(screen.getByTestId('ask-option-0-0').props.accessibilityState.disabled).toBe(false));
+      expect(screen.queryByText('This phone may not do that')).toBeNull();
+    });
   });
 });

@@ -56,7 +56,9 @@ export function SheetActionRow({
         {
           minHeight: theme.minTouchSize,
           paddingHorizontal: theme.spacing.md,
-          opacity: disabled ? 0.4 : 1,
+          // One weight for a row that cannot be used, whether it waits on
+          // something or this phone was not granted it (protocol 0.33.0).
+          opacity: disabled ? theme.dimmedOpacity : 1,
         },
       ]}
     >

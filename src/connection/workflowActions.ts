@@ -1,4 +1,5 @@
-import { CapabilityError, CapabilityTimeoutError } from '@/channel';
+import { CapabilityError, CapabilityTimeoutError, isNotGrantedRefusal } from '@/channel';
+import { selectIsGranted, useBoardStore } from '@/state/boardStore';
 import { useWorkflowStore } from '@/state/workflowStore';
 import { parseWorkflowDetail, parseWorkflowList } from '@/workflow/workflowView';
 import { DESKTOP_REFUSAL_MESSAGE_MAX_LENGTH, refreshSnapshots } from './actions';
@@ -18,8 +19,18 @@ import { requireVerbClient } from './connectionManager';
 export const WORKFLOW_PAUSE_FAILED_MESSAGE = 'Could not pause the workflow';
 export const WORKFLOW_RESUME_FAILED_MESSAGE = 'Could not resume the workflow';
 
+/**
+ * Whether this phone may read board tools (protocol 0.33.0). Without it the
+ * reads below send nothing and the store keeps its last list and detail, so
+ * the Workflows button can still show, dimmed, what the phone last knew.
+ */
+function boardToolReadGranted(): boolean {
+  return selectIsGranted(useBoardStore.getState(), 'board-tool-read');
+}
+
 /** A project's unfinished workflows (`list_workflows`), drafts included. */
 export function fetchProjectWorkflows(projectId: string): Promise<void> {
+  if (!boardToolReadGranted()) return Promise.resolve();
   return coalesced(`list:${projectId}`, async () => {
     useWorkflowStore.getState().markListLoading(projectId);
     try {
@@ -35,6 +46,12 @@ export function fetchProjectWorkflows(projectId: string): Promise<void> {
 
 /** One workflow's tasks, routes and links (`get_workflow`), asked of its home project. */
 export function fetchWorkflowDetail(homeProjectId: string, workflowId: string): Promise<void> {
+  if (!boardToolReadGranted()) {
+    // A screen opened on it (from a card's workflow chip) shows its retry
+    // state rather than loading forever.
+    useWorkflowStore.getState().markDetailFailed(workflowId);
+    return Promise.resolve();
+  }
   return coalesced(`detail:${workflowId}`, async () => {
     useWorkflowStore.getState().markDetailLoading(workflowId);
     try {
@@ -73,7 +90,9 @@ export async function controlWorkflow(control: WorkflowControl, homeProjectId: s
     });
   } catch (error) {
     const fallback = control === 'pause' ? WORKFLOW_PAUSE_FAILED_MESSAGE : WORKFLOW_RESUME_FAILED_MESSAGE;
-    if (error instanceof CapabilityTimeoutError) failure = null;
+    // Narrowed a moment before the tap (protocol 0.33.0): the control dims as
+    // the refusal lands, and no line says why.
+    if (error instanceof CapabilityTimeoutError || isNotGrantedRefusal(error)) failure = null;
     else if (error instanceof CapabilityError) {
       const refusalText = error.message.trim().slice(0, DESKTOP_REFUSAL_MESSAGE_MAX_LENGTH);
       failure = refusalText.length > 0 ? refusalText : fallback;

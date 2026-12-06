@@ -4,6 +4,7 @@ import {
   ChannelController,
   SubscriptionManager,
   isDialObservableTransport,
+  isNotGrantedRefusal,
   isRedialableTransport,
   type VerbClient,
 } from '@/channel';
@@ -25,11 +26,13 @@ import { DEMO_DESKTOP_STATIC, isDemoAnchor } from '@/demo/demoIdentity';
 import { setActivePushIdentityPublicKey } from '@/notifications/pushIdentity';
 import { notificationPermissionGranted, notificationPermissionStatus } from '@/notifications/permissionCache';
 import { reportHandledError } from '@/observability/crashReporting';
+import { selectBoardsOff, selectIsGranted, useBoardStore } from '@/state/boardStore';
 import { useChannelStore } from '@/state/channelStore';
 import { useSettingsStore } from '@/state/settingsStore';
 import { isTerminalRetained } from '@/state/terminalFeed';
-import { bindFeedToStores, createSnapshotSinks } from './storeFeed';
+import { bindFeedToStores, createSnapshotSinks, reconcileSessionsFromBoards } from './storeFeed';
 import { runBootstrap } from './bootstrap';
+import { watchGrant } from './grantReconcile';
 import { refreshAllHeldEarlierConversations, refreshHeldEarlierConversations } from './commandTerminalEarlier';
 import { NotConnectedError } from './connectionErrors';
 
@@ -75,6 +78,8 @@ import { NotConnectedError } from './connectionErrors';
 // stays established (see the retry comment inside openConnection).
 const BOOTSTRAP_RETRY_BASE_MS = 2000;
 const BOOTSTRAP_RETRY_MAX_MS = 30_000;
+/** The board refresh's own debounce, for the same kind of burst: a desktop that sends `grant-changed` on every project at once. */
+const GRANT_BOOTSTRAP_DEBOUNCE_MS = 300;
 
 export interface ActiveConnection {
   controller: ChannelController;
@@ -451,10 +456,54 @@ async function performOpenConnection(): Promise<void> {
     inspectStateModule.setInspectSubscriptions(subscriptions);
   }
 
+  // A `not-granted` refusal (protocol 0.33.0) drops its verb from the phone's
+  // copy of the grant, whoever sent the request, so the control that made it
+  // dims at once instead of waiting for the `grant-changed` re-read.
+  const unsubscribeNotGranted = controller.verbs.onNotGranted((verb) => {
+    useBoardStore.getState().markNotGranted(verb);
+  });
+  // A grant-changed burst (one event per project when the phone watches no
+  // board) runs one bootstrap, not one each.
+  let grantBootstrapTimer: ReturnType<typeof setTimeout> | null = null;
   const unbindFeed = bindFeedToStores(controller.feed, subscriptions, {
     // A held Earlier list (protocol 0.24.0) re-reads whenever a project's
     // terminals change, since that is when a conversation joins or leaves it.
     onCommandTerminalsChanged: (projectId) => void refreshHeldEarlierConversations(controller.verbs, projectId),
+    // With Boards off no board is watched, so the board refresh has nothing to
+    // re-read and the phone would never see Boards come back. The bootstrap's
+    // project list is the read-board that tells it.
+    onGrantChanged: () => {
+      if (!selectBoardsOff(useBoardStore.getState()) || grantBootstrapTimer !== null) return;
+      grantBootstrapTimer = setTimeout(() => {
+        grantBootstrapTimer = null;
+        if (controller.session.isEstablished) restartBootstrap();
+      }, GRANT_BOOTSTRAP_DEBOUNCE_MS);
+    },
+  });
+  // Fire-and-forget push registration (idempotent; re-hits the wire only on
+  // first run or token rotation), on every established handshake and when the
+  // grant gives Notifications back. Never fatal: registerPushWithDesktop
+  // records a status instead. Not for the demo, which has no desktop behind it,
+  // nor when the person turned notifications off.
+  const registerPushBestEffort = (): void => {
+    if (demoConnection || useSettingsStore.getState().backgroundNotificationsMode === 'off') return;
+    void import('@/notifications/pushRegistration')
+      .then(({ registerPushWithDesktop }) => registerPushWithDesktop(controller.verbs))
+      .catch(() => {
+        // Registration is best-effort; the status surface stays 'pending'.
+      });
+  };
+  const unwatchGrant = watchGrant({
+    reconcileStreams: () => reconcileSessionsFromBoards(subscriptions),
+    registerPush: registerPushBestEffort,
+    pushLost: () => {
+      void import('@/notifications/pushRegistration')
+        .then(({ markPushRegistrationNotGranted }) => markPushRegistrationNotGranted())
+        .catch(() => {
+          // Only the import can reject; the status keeps its last value.
+        });
+      retireKeepaliveWithoutNotifications();
+    },
   });
   const unsubscribeTransportState = controller.transport.onStateChange((state) => {
     useChannelStore.getState().setTransportState(state);
@@ -507,6 +556,10 @@ async function performOpenConnection(): Promise<void> {
         if (generation !== bootstrapGeneration) return;
         bootstrapInFlight = false;
         if (!controller.session.isEstablished) return;
+        // Boards is off for this phone (protocol 0.33.0): an answer, which a
+        // retry would only hear again. `grant-changed` runs it once Boards is
+        // back (onGrantChanged above).
+        if (isNotGrantedRefusal(bootstrapError)) return;
         const delayMs = Math.min(BOOTSTRAP_RETRY_MAX_MS, BOOTSTRAP_RETRY_BASE_MS * 2 ** attempt);
         if (__DEV__) {
           const reason = bootstrapError instanceof Error ? bootstrapError.message : String(bootstrapError);
@@ -535,16 +588,9 @@ async function performOpenConnection(): Promise<void> {
     useChannelStore.getState().markEstablished();
     restartBootstrap();
     if (demoConnection) return;
-    // Fire-and-forget push registration on every established handshake
-    // (idempotent; re-hits the wire only on first run or token rotation).
-    // Never fatal: registerPushWithDesktop records a status instead.
-    if (useSettingsStore.getState().backgroundNotificationsMode !== 'off') {
-      void import('@/notifications/pushRegistration')
-        .then(({ registerPushWithDesktop }) => registerPushWithDesktop(controller.verbs))
-        .catch(() => {
-          // Registration is best-effort; the status surface stays 'pending'.
-        });
-    }
+    // Not on a phone the desktop already told it may not register (protocol
+    // 0.33.0); before any snapshot the grant reads full, and a refusal says so.
+    if (selectIsGranted(useBoardStore.getState(), 'register-push')) registerPushBestEffort();
     maybeRequestNotificationPermission();
   });
 
@@ -613,6 +659,9 @@ async function performOpenConnection(): Promise<void> {
     inspectStateModule?.setInspectSubscriptions(null);
     bootstrapGeneration += 1;
     if (bootstrapRetryTimer) clearTimeout(bootstrapRetryTimer);
+    if (grantBootstrapTimer) clearTimeout(grantBootstrapTimer);
+    unsubscribeNotGranted();
+    unwatchGrant();
     unsubscribeTransportState();
     unsubscribeDial();
     unsubscribeEstablished();
@@ -879,6 +928,19 @@ function stopBackgroundKeepalive(): void {
       // the reconciler and stays owed until it lands - it is not swallowed,
       // which is how MOBILE-3 outlived this bound in the first place.
     });
+}
+
+/**
+ * The desktop took Notifications from this phone (protocol 0.33.0) while the
+ * keepalive may be holding the channel open in the background for exactly
+ * that. Stop it now rather than at the next AppState change, which is the only
+ * place the background gate is read. Stop THEN close, as the ceiling does, and
+ * only when it was running: in the foreground there is nothing to close.
+ */
+function retireKeepaliveWithoutNotifications(): void {
+  if (!backgroundKeepaliveActive) return;
+  stopBackgroundKeepalive();
+  closeConnection();
 }
 
 /**
@@ -1155,12 +1217,16 @@ function onAppStateChange(status: AppStateStatus): void {
     // had it. The persisted flag is the only record of whether we ever asked.
     const notificationsKnownDenied =
       settings.hasRequestedNotificationPermission && notificationPermissionGranted() === false;
+    // The desktop can take Notifications from this phone (protocol 0.33.0).
+    // The keepalive exists to alert, so without the grant it would hold the
+    // channel open to alert nobody. The saved mode is kept for when it returns.
     const wantsKeepalive =
       Platform.OS === 'android' &&
       settings.hydrated &&
       settings.backgroundNotificationsMode === 'foreground-service' &&
       hasEstablishedConnection &&
-      !notificationsKnownDenied;
+      !notificationsKnownDenied &&
+      selectIsGranted(useBoardStore.getState(), 'register-push');
     if (wantsKeepalive) {
       startBackgroundKeepalive();
     } else {

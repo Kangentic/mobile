@@ -11,7 +11,7 @@ import {
   type ReadDiffScope,
   type StartSessionOutcome,
 } from '@kangentic/protocol';
-import { CapabilityError, CapabilityTimeoutError, ChannelDisconnectedError, type VerbClient } from '@/channel';
+import { CapabilityError, CapabilityTimeoutError, ChannelDisconnectedError, isNotGrantedRefusal, type VerbClient } from '@/channel';
 import { collapseToSnippetText, findAwaitedToolUse, lastAssistantText, type AwaitedToolUse } from '@/conversation/pendingPromptSummary';
 import { traceConnection } from '@/devsupport/connectionTrace';
 import { reportHandledError } from '@/observability/crashReporting';
@@ -23,8 +23,9 @@ import {
   isDoneColumn,
   lowestFreeCommandTerminalSlot,
   selectCommandTerminal,
+  selectBoardsOff,
   selectCommandTerminals,
-  selectEarlierConversationsOffered,
+  selectEarlierConversationsLive,
   selectTaskRow,
   useBoardStore,
 } from '@/state/boardStore';
@@ -144,7 +145,10 @@ export const DESKTOP_REFUSAL_MESSAGE_MAX_LENGTH = 160;
  * the request left it, so a caller that closes on success (the long-press
  * sheet) can stay open to show a refusal.
  */
-export async function resumeTaskSession(taskId: string, projectId: string): Promise<ResumeAttempt> {
+/** What a Resume tap came to: the attempt it started, or `not-granted` (protocol 0.33.0), which leaves no attempt behind. */
+export type ResumeTapResult = ResumeAttempt | { phase: 'not-granted' };
+
+export async function resumeTaskSession(taskId: string, projectId: string): Promise<ResumeTapResult> {
   const inFlight = useResumeStore.getState().byTaskId[taskId];
   if (inFlight?.phase === 'resuming') return inFlight;
   const startedAt = Date.now();
@@ -156,6 +160,12 @@ export async function resumeTaskSession(taskId: string, projectId: string): Prom
     // is coming. Refresh rather than wait, so a stale paused view catches up.
     if (response.outcome === 'live') void refreshSnapshots().catch(() => undefined);
   } catch (error) {
+    // Narrowed a moment before the tap (protocol 0.33.0): the Resume dims as
+    // the refusal lands, so the attempt clears with no line, as the open's does.
+    if (isNotGrantedRefusal(error)) {
+      clearResumeAttempt(taskId, startedAt);
+      return { phase: 'not-granted' };
+    }
     // A blank refusal reads as no refusal text: null makes every surface show
     // its generic line rather than an empty one.
     const refusalText = error instanceof CapabilityError ? error.message.trim().slice(0, DESKTOP_REFUSAL_MESSAGE_MAX_LENGTH) : '';
@@ -309,7 +319,9 @@ export type PauseRequestOutcome =
    */
   | { kind: 'unconfirmed' }
   /** `message` is the desktop's own refusal text when it gave one, or null for the caller's generic line. */
-  | { kind: 'refused'; message: string | null };
+  | { kind: 'refused'; message: string | null }
+  /** Refused as not granted (protocol 0.33.0): the row dims, and nothing is said. */
+  | { kind: 'not-granted' };
 
 /**
  * The desktop task view's Pause, from the phone: pauses a task's LIVE session
@@ -335,6 +347,7 @@ export async function pauseTaskSession(taskId: string, projectId: string): Promi
       void refreshSnapshots().catch(() => undefined);
       return { kind: 'unconfirmed' };
     }
+    if (isNotGrantedRefusal(error)) return { kind: 'not-granted' };
     if (error instanceof CapabilityError) {
       void refreshSnapshots().catch(() => undefined);
       const refusalText = error.message.trim().slice(0, DESKTOP_REFUSAL_MESSAGE_MAX_LENGTH);
@@ -430,7 +443,12 @@ function beginCommandTerminalLaunch(
         connection.subscriptions.refreshBoard(projectId);
       }
     } catch (error) {
-      useCommandTerminalStore.getState().markLaunchFailed(launchId, commandTerminalStartFailureLine(error));
+      // A not-granted refusal (protocol 0.33.0, narrowed between the tap and
+      // the start) gets the failed face with no line under it: the desktop's
+      // text names a verb, and design A says nothing about why.
+      useCommandTerminalStore
+        .getState()
+        .markLaunchFailed(launchId, isNotGrantedRefusal(error) ? null : commandTerminalStartFailureLine(error));
       if (!isExpectedLaunchRefusal(error)) reportHandledError('command-terminal-launch', error);
       if (error instanceof CapabilityTimeoutError) getActiveConnection()?.subscriptions.refreshBoard(projectId);
       if (resume === null) return;
@@ -469,7 +487,7 @@ export function launchCommandTerminal(projectId: string): string {
  * older desktop refuses the action as malformed.
  */
 export function resumeCommandTerminal(projectId: string, conversation: CommandTerminalEarlierConversationWire): string | null {
-  if (!selectEarlierConversationsOffered(useBoardStore.getState(), projectId)) return null;
+  if (!selectEarlierConversationsLive(useBoardStore.getState(), projectId)) return null;
   const inFlight = selectResumeInFlight(useCommandTerminalStore.getState(), projectId, conversation.agentSessionId);
   if (inFlight !== null) return inFlight.launchId;
   return beginCommandTerminalLaunch(projectId, { agentSessionId: conversation.agentSessionId, name: conversation.name }, (verbs) =>
@@ -487,7 +505,7 @@ export function resumeCommandTerminal(projectId: string, conversation: CommandTe
  * connect re-reads.
  */
 export function fetchEarlierConversations(projectId: string): Promise<void> {
-  if (!selectEarlierConversationsOffered(useBoardStore.getState(), projectId)) return Promise.resolve();
+  if (!selectEarlierConversationsLive(useBoardStore.getState(), projectId)) return Promise.resolve();
   let verbs: VerbClient;
   try {
     verbs = requireVerbClient();
@@ -521,6 +539,12 @@ export async function stopCommandTerminal(sessionId: string): Promise<void> {
   try {
     await requireVerbClient().stopCommandTerminal(sessionId);
   } catch (error) {
+    if (isNotGrantedRefusal(error)) {
+      // Narrowed a moment before the tap (protocol 0.33.0): the terminal runs
+      // on, so the row comes back as it was, its Stop dimmed, with no line.
+      useCommandTerminalStore.getState().clearStop(sessionId);
+      return;
+    }
     if (!(error instanceof CapabilityError && error.code === UNKNOWN_SESSION_ERROR_CODE)) {
       useCommandTerminalStore.getState().markStopFailed(sessionId);
     }
@@ -689,6 +713,9 @@ export const ARCHIVED_PAGE_SIZE = 25;
 export async function loadArchivedTasks(input: { projectId: string; append?: boolean }): Promise<void> {
   const append = input.append ?? false;
   const board = useBoardStore.getState();
+  // The archive is a read-board read: with Boards off (protocol 0.33.0) it is
+  // not sent, and the rows already held stay for a regrant.
+  if (selectBoardsOff(board)) return;
   const alreadyHeld = board.archivedByProjectId[input.projectId];
   if (alreadyHeld?.loading) return;
   // Paging past the end is a no-op rather than a wasted round trip. Measured

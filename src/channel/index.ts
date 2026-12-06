@@ -112,6 +112,6 @@ export {
 export { SessionManager, type SessionManagerOptions } from './sessionManager';
 export { CapabilityClient, CapabilityTimeoutError, ChannelDisconnectedError } from './capabilityClient';
 export { FeedRouter } from './feedRouter';
-export { VerbClient, CapabilityError, type ReadDiffFileListInput, type ReadDiffFileContentInput } from './verbClient';
+export { VerbClient, CapabilityError, isNotGrantedRefusal, type ReadDiffFileListInput, type ReadDiffFileContentInput } from './verbClient';
 export { SubscriptionManager, type SubscriptionManagerOptions, type SubscriptionSnapshotSinks } from './subscriptionManager';
 export { deriveSlotId, type SlotContext } from './slot';

@@ -1,9 +1,11 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Button, Card, MonoText, Row, Screen, Stack, StatusDot, Text, useTheme } from '@/components';
 import { unpairLocally } from '@/connection/actions';
 import { revokePushRegistrationForUnpair } from '@/connection/connectionManager';
+import { permissionsSummary } from '@/lib/mobilePermissions';
+import { useBoardStore } from '@/state/boardStore';
 import { useChannelStore } from '@/state/channelStore';
 import { formatKeyFingerprint, usePairedDesktopInfo } from './usePairedDesktopInfo';
 
@@ -20,6 +22,12 @@ export function DevicesScreen(): React.JSX.Element {
   const transportState = useChannelStore((state) => state.transportState);
   const established = useChannelStore((state) => state.established);
   const relayUrl = useChannelStore((state) => state.relayUrl);
+  // The stored array itself, so the selector's answer is stable between grants.
+  const grantedCapabilities = useBoardStore((state) => state.grantedCapabilities);
+  const permissions = useMemo(
+    () => (grantedCapabilities === undefined ? null : permissionsSummary(grantedCapabilities)),
+    [grantedCapabilities],
+  );
   const [unpairArmed, setUnpairArmed] = useState(false);
   const [unpairing, setUnpairing] = useState(false);
   const [unpairError, setUnpairError] = useState<string | null>(null);
@@ -117,6 +125,21 @@ export function DevicesScreen(): React.JSX.Element {
                     {formatKeyFingerprint(pairedInfo.info.phonePublicKeyHex)}
                   </MonoText>
                 </LabeledValue>
+                {/* Design D1 (protocol 0.33.0): what the desktop lets this
+                    phone do, in the desktop's words. Absent until a desktop
+                    that sends the grant has answered. */}
+                {permissions !== null ? (
+                  <LabeledValue label="Permissions">
+                    <Text variant="caption" color="secondary" testID="devices-phone-permissions">
+                      {permissions.levelLabel}
+                    </Text>
+                    {permissions.grantedNames.length > 0 ? (
+                      <Text variant="caption" color="muted" testID="devices-phone-permissions-list">
+                        {permissions.grantedNames.join(', ')}
+                      </Text>
+                    ) : null}
+                  </LabeledValue>
+                ) : null}
               </Stack>
             </Card>
 

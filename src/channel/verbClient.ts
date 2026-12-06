@@ -50,6 +50,8 @@ import {
   type UploadAttachmentPieceResponsePayload,
   type UploadAttachmentRequestPayload,
   type UploadAttachmentStatusResponsePayload,
+  type Unsubscribe,
+  NOT_GRANTED_ERROR_CODE,
   isRecord,
 } from '@kangentic/protocol';
 import type { CapabilityClient } from './capabilityClient';
@@ -121,6 +123,17 @@ export class CapabilityError extends Error {
   }
 }
 
+/**
+ * Whether `error` is the desktop's refusal of a verb this phone's grant does
+ * not include (protocol 0.33.0's `not-granted`). It is an answer, not a
+ * failure: the person narrowed the phone on the desktop, likely a moment
+ * before the tap, and the phone shows nothing for it. The control dims when
+ * the refusal reaches the grant (`VerbClient.onNotGranted`).
+ */
+export function isNotGrantedRefusal(error: unknown): error is CapabilityError {
+  return error instanceof CapabilityError && error.code === NOT_GRANTED_ERROR_CODE;
+}
+
 export interface ReadDiffFileListInput {
   /**
    * The task whose worktree to diff, or null for the project folder against
@@ -150,9 +163,22 @@ export interface ReadDiffFileContentInput extends ReadDiffFileListInput {
  */
 export class VerbClient {
   private readonly capabilities: CapabilityClient;
+  private readonly notGrantedListeners = new Set<(verb: CapabilityVerb) => void>();
 
   constructor(capabilities: CapabilityClient) {
     this.capabilities = capabilities;
+  }
+
+  /**
+   * Tells `listener` the verb of every `not-granted` refusal, before the
+   * request rejects, so the phone's copy of its grant drops the verb whoever
+   * made the request. This layer holds no store: the connection wires it.
+   */
+  onNotGranted(listener: (verb: CapabilityVerb) => void): Unsubscribe {
+    this.notGrantedListeners.add(listener);
+    return () => {
+      this.notGrantedListeners.delete(listener);
+    };
   }
 
   /**
@@ -535,7 +561,12 @@ export class VerbClient {
     options?: { timeoutMs?: number },
   ): Promise<CapabilityResponseMessage> {
     const response = await this.capabilities.request(verb, payload, options);
-    if (!response.ok) throw new CapabilityError(verb, response.error ?? `The desktop rejected the ${verb} request`, response.code);
+    if (!response.ok) {
+      if (response.code === NOT_GRANTED_ERROR_CODE) {
+        for (const listener of this.notGrantedListeners) listener(verb);
+      }
+      throw new CapabilityError(verb, response.error ?? `The desktop rejected the ${verb} request`, response.code);
+    }
     return response;
   }
 

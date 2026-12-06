@@ -1,6 +1,7 @@
 import React from 'react';
 import { SegmentedSwitcher } from '@/components';
-import { SESSION_MODE_OPTIONS, type SessionMode } from './sessionModes';
+import { useGranted } from '@/state/boardStore';
+import { sessionModeOptions, type SessionMode } from './sessionModes';
 
 export type { SessionMode } from './sessionModes';
 
@@ -21,17 +22,20 @@ export interface SessionModeToggleProps {
  *
  * The switcher itself is the shared SegmentedSwitcher primitive, which the
  * completed-task screen also uses for its two surfaces. This wrapper is what
- * makes it THIS session's switcher: the three surfaces, and the rule that
- * only Chat can raise a needs-you dot.
+ * makes it THIS session's switcher: the three surfaces, the rule that only
+ * Chat can raise a needs-you dot, and the surfaces a narrowed phone may not
+ * show (protocol 0.33.0) drawn dimmed in place.
  */
 export function SessionModeToggle({ mode, onModeChange, chatAttention }: SessionModeToggleProps): React.JSX.Element {
+  const stream = useGranted('read-stream');
+  const diff = useGranted('read-diff');
   return (
     <SegmentedSwitcher<SessionMode>
       testIDPrefix="session-mode"
-      options={SESSION_MODE_OPTIONS}
+      options={sessionModeOptions({ stream, diff })}
       mode={mode}
       onModeChange={onModeChange}
-      attentionMode={chatAttention ? 'chat' : null}
+      attentionMode={chatAttention && stream ? 'chat' : null}
     />
   );
 }

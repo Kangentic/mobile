@@ -2,6 +2,7 @@ import {
   base64UrlDecode,
   generateX25519KeyPair,
   isRecord,
+  NOT_GRANTED_ERROR_CODE,
   parseCapabilityRequestPayload,
   UPLOAD_ATTACHMENT_MAX_BYTES,
   UPLOAD_PIECE_MAX_BYTES,
@@ -10,6 +11,7 @@ import {
   type BoardTaskWorkflowWire,
   type BridgeEvent,
   type CapabilityErrorCode,
+  type CapabilityVerb,
   type CapabilityRequestMessage,
   type CapabilityResponseMessage,
   type DiffFileContentWire,
@@ -46,6 +48,7 @@ import {
   type RecordedTerminalCapture,
   type RecordedTerminalPlayback,
 } from '@/devsupport/recordedTerminal';
+import { parseGrantCommand } from '@/devsupport/grantCommand';
 import { retentionProbeEnabled } from '@/devsupport/retentionProbe';
 import {
   linkStreamSeedFrame,
@@ -3388,6 +3391,28 @@ export interface CreateMockDesktopOptions {
    * `find_task`, which this mock answers either way.
    */
   refuseTaskReport?: boolean;
+  /**
+   * What the desktop lets this phone do (protocol 0.33.0), as a desktop that
+   * sends the grant does: on every snapshot, with the four offered flags set
+   * from it, every other verb refused `not-granted`, and the feeds a missing
+   * verb would carry left silent. Omitted, the mock sends no grant, as an
+   * older desktop and the shipped demo do, and the phone treats every verb as
+   * granted. A dev rig's `/grant` command overrides it.
+   */
+  grantedCapabilities?: readonly CapabilityVerb[];
+}
+
+/**
+ * The grant a dev rig's `/grant` command set (task #177), or undefined for
+ * none. Module state, so it outlives a reconnect as a desktop's saved grant
+ * does: backgrounding the app and coming back keeps it, so the notification
+ * rules can be checked. A reload restores Full control.
+ */
+let rigGrantOverride: readonly CapabilityVerb[] | undefined;
+
+/** Clears the `/grant` override, so one test's narrowing cannot reach the next. */
+export function resetMockGrantOverrideForTest(): void {
+  rigGrantOverride = undefined;
 }
 
 /**
@@ -4031,7 +4056,59 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
 
   function emit(event: BridgeEvent): void {
     if (!peer.isEstablished) return;
+    if (!grantCarriesEvent(event)) return;
     peer.emitEvent(event);
+  }
+
+  /** The grant this connection runs under: a rig's `/grant`, else the option, else none. */
+  function currentGrant(): readonly CapabilityVerb[] | undefined {
+    return rigGrantOverride ?? options.grantedCapabilities;
+  }
+
+  function isGranted(verb: CapabilityVerb): boolean {
+    const grant = currentGrant();
+    return grant === undefined || grant.includes(verb);
+  }
+
+  /**
+   * Whether the phone still has the feed this event rides. The desktop closes
+   * a lost verb's subscriptions (`closeSubscriptionsForLostVerbs`), so a
+   * stream event needs read-stream and a board event read-board. The one
+   * exception is `grant-changed`, which the desktop sends to a phone with no
+   * board feed left, so that one can hear Boards come back.
+   */
+  function grantCarriesEvent(event: BridgeEvent): boolean {
+    switch (event.kind) {
+      case 'board':
+        return event.payload.change === 'grant-changed' || isGranted('read-board');
+      case 'transcript':
+      case 'terminal':
+      case 'terminal-resize':
+      case 'activity':
+        return isGranted('read-stream');
+      default:
+        return true;
+    }
+  }
+
+  /** The snapshot fields a desktop that sends the grant sets from it (its `read-board.ts`); none without a grant. */
+  function grantSnapshotFields(): Record<string, JsonValue> {
+    const grant = currentGrant();
+    if (grant === undefined) return {};
+    return {
+      grantedCapabilities: [...grant],
+      commandTerminalsOffered: grant.includes('command-terminal'),
+      earlierConversationsOffered: grant.includes('command-terminal'),
+      resumeOnOpenOffered: grant.includes('start-session'),
+      attachmentsOffered: grant.includes('upload-attachment'),
+    };
+  }
+
+  /** What the desktop sends on a grant change: a `grant-changed` per project, so the phone re-reads the snapshot. */
+  function announceGrantChanged(): void {
+    for (const projectId of [MOCK_PROJECT.id, MOCK_PROJECT_2.id]) {
+      emit({ kind: 'board', projectId, payload: { change: 'grant-changed', ids: [] } });
+    }
   }
 
   /** What the codex terminal shows at subscribe: the link stream's seed while one is set, else its TUI. */
@@ -5151,6 +5228,9 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
       // look like most people's boards. The off state is covered by tests.
       showTaskPriority: true,
       showTaskLabels: true,
+      // Protocol 0.33.0: only under a grant (a test's, or a rig's `/grant`),
+      // after the flags above so the grant sets them as the desktop does.
+      ...grantSnapshotFields(),
     } as unknown as JsonValue;
   }
 
@@ -5343,6 +5423,12 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
   }
 
   peer.setRequestHandler((request) => {
+    // The desktop's capability router checks the grant before any handler
+    // runs (protocol 0.33.0), so every action of a verb the phone lost is
+    // refused, unsubscribes included.
+    if (!isGranted(request.verb)) {
+      return failWithCode(request, NOT_GRANTED_ERROR_CODE, `Device is not authorized for verb: ${request.verb}`);
+    }
     switch (request.verb) {
       case 'read-board': {
         const payload = parseCapabilityRequestPayload('read-board', request.payload);
@@ -5539,6 +5625,16 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
         }
         if (payload.text.trim() === '/fail-resume') {
           failNextResume = true;
+          return ok(request, { delivered: true });
+        }
+        // The rig's `/grant` (task #177): what the desktop's Edit phone dialog
+        // sets, from any session's composer. Dev builds only: in the shipped
+        // demo it is an ordinary message. Announced a beat later, as the
+        // desktop's change lands after the dialog's save, not inside this send.
+        const grantCommand = parseGrantCommand(payload.text);
+        if (grantCommand !== null && __DEV__) {
+          rigGrantOverride = grantCommand;
+          later(50, announceGrantChanged);
           return ok(request, { delivered: true });
         }
         // The link-scan probe's stream (task #147), from any session's

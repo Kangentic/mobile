@@ -69,6 +69,38 @@ describe('SessionInputBar', () => {
     expect(screen.queryByTestId('quick-key-esc')).toBeNull();
   });
 
+  /**
+   * Protocol 0.33.0, design A's one exception: without Messages the composer is
+   * not drawn at all (a dimmed text field would invite typing), and Chat's footer
+   * is the switcher alone.
+   */
+  describe('without send-user-message', () => {
+    afterEach(async () => {
+      await act(async () => {
+        useBoardStore.setState({ grantedCapabilities: undefined, refusedCapabilities: new Set() });
+      });
+    });
+
+    it('draws no composer in Chat and keeps the switcher', async () => {
+      await act(async () => {
+        useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-stream', 'interactive-terminal'] });
+      });
+      await renderBar('chat');
+
+      expect(screen.queryByTestId('composer-input')).toBeNull();
+      expect(screen.getByTestId('session-mode-toggle')).toBeTruthy();
+    });
+
+    it('still draws the quick keys in Terminal, which another verb governs', async () => {
+      await act(async () => {
+        useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-stream', 'interactive-terminal'] });
+      });
+      await renderBar('terminal');
+
+      expect(screen.getByTestId('quick-key-esc')).toBeTruthy();
+    });
+  });
+
   /** The switcher anchors the footer in every mode; only what sits above it changes. */
   it('renders the surface switcher in every mode', async () => {
     await renderBar('terminal');

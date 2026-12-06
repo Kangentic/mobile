@@ -1,43 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
-import { ClipboardList, FileText, MessagesSquare } from 'lucide-react-native';
-import { EmptyState, Screen, SegmentedSwitcher, useTheme, type SegmentOption } from '@/components';
+import { EmptyState, Screen, SegmentedSwitcher, useTheme } from '@/components';
 import { loadTranscriptTail } from '@/connection/actions';
 import { lastAssistantMessage } from '@/conversation/lastAssistantMessage';
 import { useReportedLens } from '@/navigation/screenTracking';
-import { findArchivedTaskById, useBoardStore } from '@/state/boardStore';
+import { findArchivedTaskById, useBoardStore, useGranted } from '@/state/boardStore';
 import { useTranscriptStore } from '@/state/transcriptStore';
+import { completedModeOptions, completedModeShown, type CompletedMode } from './completed/completedModes';
 import { DescriptionPane } from './completed/DescriptionPane';
 import { SummaryPane } from './completed/SummaryPane';
 import { useCompletedTaskReport } from './completed/useCompletedTaskReport';
 import { ConversationTab } from './task/ConversationTab';
 import { TaskHeader } from './task/TaskHeader';
-
-type CompletedMode = 'conversation' | 'summary' | 'description';
-
-/**
- * A completed task has its own three surfaces, not the session's
- * Terminal, Chat and Changes.
- *
- * Terminal is impossible - the PTY is gone, and the desktop suspends it on the
- * move to Done. Changes is deliberately absent rather than empty: archiving
- * DELETES the worktree, and read-diff falls back to the project checkout when
- * a task has none, so a Changes tab here would render the repository's current
- * state and label it as this task's work. What the task changed is in Summary,
- * read from git on the desktop by its task report.
- *
- * Description is its own segment, as the desktop's completed view gives it a
- * tab, and the usage figures sit at the end of Summary. Three segments is also
- * the most this switcher fits: "Conversation" is 71 pt at 12 pt semibold (93 pt
- * at 130% text) against 112 pt per segment on a 360 pt phone, and four wrap it
- * at large text sizes (task #130's design review).
- */
-const COMPLETED_MODE_OPTIONS: SegmentOption<CompletedMode>[] = [
-  { mode: 'conversation', label: 'Conversation', accessibilityLabel: 'Conversation view', Icon: MessagesSquare },
-  { mode: 'summary', label: 'Summary', accessibilityLabel: 'Summary view', Icon: ClipboardList },
-  { mode: 'description', label: 'Description', accessibilityLabel: 'Description view', Icon: FileText },
-];
 
 export function CompletedTaskScreen(): React.JSX.Element {
   const { taskId, projectId } = useLocalSearchParams<{ taskId?: string; projectId?: string }>();
@@ -51,8 +26,16 @@ export function CompletedTaskScreen(): React.JSX.Element {
     () => (taskId ? findArchivedTaskById({ archivedByProjectId }, taskId) : null),
     [archivedByProjectId, taskId],
   );
-  const [mode, setMode] = useState<CompletedMode>('conversation');
+  const [chosenMode, setMode] = useState<CompletedMode>('conversation');
   const onModeChange = useCallback((next: CompletedMode) => setMode(next), []);
+  // Conversation reads through read-stream and Summary through board-tool-read
+  // (protocol 0.33.0). Each dims without its verb, and the screen shows the
+  // first segment it may: derived, never written, so a regrant returns there.
+  const streamGranted = useGranted('read-stream');
+  const reportGranted = useGranted('board-tool-read');
+  const grant = useMemo(() => ({ conversation: streamGranted, summary: reportGranted }), [streamGranted, reportGranted]);
+  const mode = completedModeShown(chosenMode, grant);
+  const modeOptions = useMemo(() => completedModeOptions(grant), [grant]);
   // Which lens a crash report says this screen was on. Up here, above the
   // not-found early return below, because a hook cannot sit after one.
   useReportedLens('/completed-task', mode);
@@ -73,7 +56,9 @@ export function CompletedTaskScreen(): React.JSX.Element {
    */
   const anchorSessionId = found?.summary?.sessionId ?? null;
   useEffect(() => {
-    if (anchorSessionId === null) return;
+    // A transcript window is a read-stream read: not sent without the verb,
+    // and sent on a regrant.
+    if (anchorSessionId === null || !streamGranted) return;
     // RETAIN BEFORE FETCHING. applyWindow drops any window for a session that
     // is not retained - a memory guard so background sessions cannot pile up
     // transcripts - and retention is normally declared by openSessionScreen,
@@ -85,7 +70,7 @@ export function CompletedTaskScreen(): React.JSX.Element {
     void loadTranscriptTail(anchorSessionId).catch((error: unknown) => {
       if (__DEV__) console.warn('[completed-task] transcript unavailable:', error);
     });
-  }, [anchorSessionId]);
+  }, [anchorSessionId, streamGranted]);
 
   // The stored session slice, not a value derived inside the selector (the
   // same snapshot-caching rule as `archivedByProjectId` above).
@@ -150,7 +135,7 @@ export function CompletedTaskScreen(): React.JSX.Element {
       <View style={[styles.footer, { paddingHorizontal: theme.spacing.md, paddingBottom: theme.spacing.md }]}>
         <SegmentedSwitcher<CompletedMode>
           testIDPrefix="completed-mode"
-          options={COMPLETED_MODE_OPTIONS}
+          options={modeOptions}
           mode={mode}
           onModeChange={onModeChange}
         />

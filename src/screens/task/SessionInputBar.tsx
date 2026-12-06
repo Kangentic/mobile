@@ -7,7 +7,7 @@ import { QuickKeyBar } from '@/components/terminal/QuickKeyBar';
 import { TERMINAL_FILE_NOT_SENT } from '@/attachments/attachmentRules';
 import { sessionDraftKey, type SessionAttach } from '@/attachments/attachmentTargets';
 import { selectTerminalAttachState, useAttachmentStore } from '@/state/attachmentStore';
-import { selectAttachmentsOffered, useBoardStore } from '@/state/boardStore';
+import { selectAttachmentsOffered, useBoardStore, useGranted } from '@/state/boardStore';
 import { SessionModeToggle, type SessionMode } from './SessionModeToggle';
 
 export interface SessionInputBarProps {
@@ -113,7 +113,12 @@ export function SessionInputBar({
 }: SessionInputBarProps): React.JSX.Element {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const modeRowShown = mode !== 'changes' && !switcherOnly && !(mode === 'terminal' && quickKeysHidden);
+  // The one control a narrowed phone does not see dimmed (design A's
+  // exception, protocol 0.33.0): without Messages, Chat's footer is the
+  // switcher alone, and the transcript above it reads as before.
+  const messagesGranted = useGranted('send-user-message');
+  const modeRowShown =
+    mode !== 'changes' && !switcherOnly && !(mode === 'terminal' && quickKeysHidden) && !(mode === 'chat' && !messagesGranted);
   const modeRowInert = suspended || inputLocked;
   const modeRowSessionId = mode === 'chat' ? (composerSessionId ?? sessionId) : sessionId;
   // The paperclip (task #172): live where the desktop takes files, dimmed
@@ -163,7 +168,7 @@ export function SessionInputBar({
           pointerEvents={modeRowInert ? 'none' : 'auto'}
           accessibilityElementsHidden={modeRowInert}
           importantForAccessibility={modeRowInert ? 'no-hide-descendants' : 'auto'}
-          style={dimmed ? styles.dimmed : undefined}
+          style={dimmed ? { opacity: theme.dimmedOpacity } : undefined}
         >
           {mode === 'terminal' ? <QuickKeyBar sessionId={modeRowSessionId} attach={quickKeyAttach} /> : null}
           {mode === 'chat' ? <ComposerBar sessionId={modeRowSessionId} attach={composerAttach} /> : null}
@@ -173,11 +178,3 @@ export function SessionInputBar({
     </Stack>
   );
 }
-
-const styles = StyleSheet.create({
-  // The disabled weight the sheet rows and buttons use for a control that is
-  // there but cannot be used.
-  dimmed: {
-    opacity: 0.4,
-  },
-});

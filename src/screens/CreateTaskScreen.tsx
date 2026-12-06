@@ -8,11 +8,11 @@ import { ColumnChip } from '@/components/board/ColumnChip';
 import { AttachmentChipRow } from '@/components/composer/AttachmentChipRow';
 import { TaskSheetConfirmRow } from '@/components/composer/TaskSheetAttachButton';
 import { useTaskSheetAttachments } from '@/components/composer/useTaskSheetAttachments';
-import { CapabilityError, CapabilityTimeoutError } from '@/channel';
+import { CapabilityError, CapabilityTimeoutError, isNotGrantedRefusal } from '@/channel';
 import { createTaskDraftKey } from '@/attachments/attachmentTargets';
 import { createTask, refreshProjectBoard } from '@/connection/actions';
 import { reportHandledError } from '@/observability/crashReporting';
-import { selectAttachmentsOffered, selectColumnsOrdered, useBoardStore, type ProjectBoard } from '@/state/boardStore';
+import { selectAttachmentsOffered, selectColumnsOrdered, useBoardStore, useGranted, type ProjectBoard } from '@/state/boardStore';
 import { triggerHaptic } from '@/lib/haptics';
 import { DESKTOP_TASK_TITLE_MAX_LENGTH } from '@/lib/taskTitle';
 import {
@@ -106,6 +106,9 @@ export function CreateTaskScreen(): React.JSX.Element {
   // first, then stored on the task by create_task's uploadIds.
   const draftKey = projectId ? createTaskDraftKey(projectId) : null;
   const attachmentsOffered = useBoardStore((state) => selectAttachmentsOffered(state, projectId ?? null));
+  // Creating is a board write (protocol 0.33.0's grant). The FAB that opens
+  // this sheet dims without it; a narrowing while it is open dims Create.
+  const writeGranted = useGranted('board-tool-write');
   const {
     hasAttachments,
     blocksSubmit: attachmentsBlockCreate,
@@ -225,6 +228,9 @@ export function CreateTaskScreen(): React.JSX.Element {
           setUnconfirmedCreate(baseline);
           return;
         }
+        // Narrowed while the sheet was open (protocol 0.33.0): Create dims as
+        // the refusal lands, what was typed stays, and no line says why.
+        if (isNotGrantedRefusal(error)) return;
         setErrorMessage(error instanceof CapabilityError ? error.message : 'Create failed - check the connection');
       })
       .finally(() => setCreateInFlight(false));
@@ -324,6 +330,7 @@ export function CreateTaskScreen(): React.JSX.Element {
             label={createInFlight ? 'Creating...' : 'Create task'}
             onPress={confirm}
             disabled={title.trim().length === 0 || createInFlight || attachmentsBlockCreate}
+            dimmed={!writeGranted}
             testID="create-task-confirm"
           />
         </TaskSheetConfirmRow>

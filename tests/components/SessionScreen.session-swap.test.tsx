@@ -623,6 +623,110 @@ describe('SessionScreen session binding', () => {
     }
   });
 
+  /**
+   * Protocol 0.33.0: a phone the desktop narrowed away from `read-stream` has
+   * its subscribe refused as `not-granted`, which marks the feed rejected just
+   * as a dead session does. That refusal says nothing about the session, so the
+   * screen must never answer it with "Session ended". The test above is the
+   * control: the same sequence, with the stream granted, DOES veil.
+   */
+  describe('a phone narrowed by the desktop', () => {
+    afterEach(async () => {
+      await act(async () => {
+        useBoardStore.setState({ grantedCapabilities: undefined, refusedCapabilities: new Set() });
+      });
+    });
+
+    it('never declares a refused session over without read-stream: no veil, no wait, however long the refusal stands', async () => {
+      jest.useFakeTimers();
+      try {
+        mockParams = { taskId: 'task-1', sessionId: 'sess-a' };
+        seedBoardWithoutTask();
+        useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-diff'] });
+        useActivityStore.getState().registerSession('sess-a', 'task-1', 'project-1');
+        await renderSessionScreen();
+
+        await act(() => {
+          useActivityStore.getState().markRejected('sess-a');
+        });
+        await act(() => {
+          jest.advanceTimersByTime(1600);
+        });
+        expectNoSwapSurface();
+
+        await passQuietDeadline();
+        expectNoSwapSurface();
+        // The mechanism: this phone shows Changes (the veil only draws over
+        // Terminal), so an absent veil alone proves little. "Ended" also cuts
+        // the footer to the switcher alone, and the screen never leaves.
+        expect(screen.getByTestId('stub-session-input-bar').props.accessibilityValue).toEqual({ text: 'full' });
+        expect(mockReplace).not.toHaveBeenCalled();
+        expect(mockBack).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('shows Changes, the derived mode, without read-stream', async () => {
+      mockParams = { taskId: 'task-1', sessionId: 'sess-a' };
+      seedTaskWithSession('sess-a');
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-diff'] });
+      await renderSessionScreen();
+
+      // The default lens is Terminal, which reads the stream.
+      expect(screen.getByTestId('stub-session-input-bar').props.accessibilityLabel).toBe('changes');
+    });
+
+    it('puts the person back on Terminal once read-stream is regranted', async () => {
+      mockParams = { taskId: 'task-1', sessionId: 'sess-a' };
+      seedTaskWithSession('sess-a');
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-diff'] });
+      await renderSessionScreen();
+      expect(screen.getByTestId('stub-session-input-bar').props.accessibilityLabel).toBe('changes');
+
+      await act(() => {
+        useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-diff', 'read-stream'] });
+      });
+
+      expect(screen.getByTestId('stub-session-input-bar').props.accessibilityLabel).toBe('terminal');
+    });
+
+    it('says the output is off, and shows no swap veil, with both read-stream and read-diff missing', async () => {
+      jest.useFakeTimers();
+      try {
+        mockParams = { taskId: 'task-1', sessionId: 'sess-a' };
+        seedBoardWithoutTask();
+        useBoardStore.setState({ grantedCapabilities: ['read-board'] });
+        useActivityStore.getState().registerSession('sess-a', 'task-1', 'project-1');
+        await renderSessionScreen();
+
+        expect(screen.getByTestId('session-output-off')).toBeTruthy();
+        expectNoSwapSurface();
+
+        await act(() => {
+          useActivityStore.getState().markRejected('sess-a');
+        });
+        await act(() => {
+          jest.advanceTimersByTime(1600);
+        });
+        await passQuietDeadline();
+        expect(screen.getByTestId('session-output-off')).toBeTruthy();
+        expectNoSwapSurface();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('draws no output-off line while either surface is granted', async () => {
+      mockParams = { taskId: 'task-1', sessionId: 'sess-a' };
+      seedTaskWithSession('sess-a');
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-diff'] });
+      await renderSessionScreen();
+
+      expect(screen.queryByTestId('session-output-off')).toBeNull();
+    });
+  });
+
   it('defaults to terminal mode and honors the mode=chat entry param', async () => {
     mockParams = { taskId: 'task-1', sessionId: 'sess-a' };
     seedTaskWithSession('sess-a');

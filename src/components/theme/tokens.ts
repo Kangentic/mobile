@@ -295,6 +295,14 @@ export interface Theme {
   spacing: SpacingTokens;
   radii: RadiusTokens;
   minTouchSize: number;
+  /**
+   * A control that is there but not usable now, and not waiting on anything
+   * the person can do here: the paperclip on a desktop that takes no files,
+   * and every control a narrowed phone was not granted (protocol 0.33.0). It
+   * stays in place so the phone still shows what Kangentic can do. Below a
+   * disabled button's 0.5, which waits on input.
+   */
+  dimmedOpacity: number;
   fontFamilyMono: string;
 }
 
@@ -456,5 +464,6 @@ export const darkTerminalTheme: Theme = {
     full: 999,
   },
   minTouchSize: 44,
+  dimmedOpacity: 0.4,
   fontFamilyMono: 'monospace',
 };

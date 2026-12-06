@@ -7,10 +7,10 @@ import { Button, Stack, Text, TextField, useTheme } from '@/components';
 import { AttachmentChipRow } from '@/components/composer/AttachmentChipRow';
 import { TaskSheetConfirmRow } from '@/components/composer/TaskSheetAttachButton';
 import { useTaskSheetAttachments } from '@/components/composer/useTaskSheetAttachments';
-import { CapabilityError } from '@/channel';
+import { CapabilityError, isNotGrantedRefusal } from '@/channel';
 import { editTaskDraftKey } from '@/attachments/attachmentTargets';
 import { updateTaskFields } from '@/connection/actions';
-import { findTaskById, selectAttachmentsOffered, useBoardStore } from '@/state/boardStore';
+import { findTaskById, selectAttachmentsOffered, useBoardStore, useGranted } from '@/state/boardStore';
 import {
   alignHeightToTextLineGrid,
   ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT,
@@ -59,8 +59,13 @@ function EditTaskForm({ task }: { task: BoardTaskWire }): React.JSX.Element {
   // Files picked for the task (task #172, design 6), stored on it by
   // update_task's uploadIds. A workflow task takes none, as on the desktop.
   const draftKey = editTaskDraftKey(task.id);
+  // Design B1 (protocol 0.33.0): a phone without board-tool-write still opens
+  // the sheet, from a sessionless card's tap, to READ the task. Title and
+  // Description take no edits, and the paperclip and Save dim. A narrowing
+  // while it is open keeps what was typed.
+  const writeGranted = useGranted('board-tool-write');
   const attachmentsOffered = useBoardStore((state) => selectAttachmentsOffered(state, projectId ?? null));
-  const attachmentsAvailable = attachmentsOffered && (task.workflow === null || task.workflow === undefined);
+  const attachmentsAvailable = attachmentsOffered && writeGranted && (task.workflow === null || task.workflow === undefined);
   const {
     hasAttachments,
     readyCount: readyAttachmentCount,
@@ -134,6 +139,8 @@ function EditTaskForm({ task }: { task: BoardTaskWire }): React.JSX.Element {
         // An expired upload's files are already going up again (the hook);
         // Edit task reports no failure yet (an owed site, crash-reporting-scope.md).
         submitFailed(error);
+        // Narrowed a moment before the tap: Save dims as the refusal lands.
+        if (isNotGrantedRefusal(error)) return;
         setErrorMessage(
           error instanceof CapabilityError || error instanceof Error
             ? error.message
@@ -169,11 +176,18 @@ function EditTaskForm({ task }: { task: BoardTaskWire }): React.JSX.Element {
     >
       <Stack gap="sm">
         <Text variant="title">Edit task</Text>
-        <TextField value={title} onChangeText={setTitle} placeholder="Title" testID="edit-task-title" />
+        <TextField
+          value={title}
+          onChangeText={setTitle}
+          editable={writeGranted}
+          placeholder="Title"
+          testID="edit-task-title"
+        />
         {/* Plain TextField, not DictationTextField - see CreateTaskScreen for why. */}
         <TextField
           value={description}
           onChangeText={setDescription}
+          editable={writeGranted}
           placeholder="Description"
           multiline
           testID="edit-task-description"
@@ -203,6 +217,7 @@ function EditTaskForm({ task }: { task: BoardTaskWire }): React.JSX.Element {
             label={saveInFlight ? 'Saving...' : 'Save changes'}
             onPress={confirm}
             disabled={saveDisabled}
+            dimmed={!writeGranted}
             testID="edit-task-save"
           />
         </TaskSheetConfirmRow>

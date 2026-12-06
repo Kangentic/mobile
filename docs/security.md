@@ -224,9 +224,13 @@ The default pairing grant is **all fourteen verbs** (`DEFAULT_PAIRING_CAPABILITI
 `pause-session`, `command-terminal` or `upload-attachment` existed is re-granted on the desktop's next bridge start, with no re-pair, by
 `migrateDevicesToFullCapabilityGrant` in its `mobile-bridge-service.ts`). This is deliberate: the pairing ceremony
 proves possession of both devices, so pairing is the approval, and the per-verb allowlist in the
-desktop's Mobile Devices settings exists to NARROW a device after the fact rather than as a
-default-deny gate. The load-bearing guarantee is the previous paragraph's - the verbs a grant
+desktop's Mobile Devices settings exists to NARROW a device after the fact (View only, Full
+control or Custom) rather than as a default-deny gate. The load-bearing guarantee is the previous paragraph's - the verbs a grant
 can contain are the fourteen above, with no shell, file, or arbitrary-command verb to grant.
+Since protocol 0.33.0 the phone learns its grant (`grantedCapabilities` on the board snapshot, a
+`grant-changed` event, the `not-granted` refusal code) and dims what it may not use. That copy
+only decides what the phone draws: the desktop's router checks the grant on every request, so a
+phone that missed a narrowing, or one modified to ignore it, is refused all the same.
 `start-session` starts or resumes the agent the desktop would have started for that task anyway
 (the desktop's own Resume button, reachable from the phone), never a shell. The phone sends it only
 for a paused session the desktop marks `resumable` (protocol 0.16.0), so it only ever reaches a
@@ -814,7 +818,10 @@ configured, and `.claude/rules/crash-reporting-scope.md` is the rule that keeps 
   archived read the desktop refused, a Keychain read that fell back to "unpaired"): before it
   existed, a "Create failed" the user saw was invisible here, and every deliberate catch in the
   app swallowed. It forwards no message text, only the site, the class name, a verb and the
-  frames.
+  frames. It drops a refusal coded `not-granted` (protocol 0.33.0): a tap that raced the desktop
+  narrowing this phone is an answer, not a failure, so the door sends nothing about it. A refusal
+  no call site catches still reaches the global handler, and its message ships as on any uncaught
+  crash (the Known limitations of `.claude/rules/crash-reporting-scope.md`).
 - **Degradation:** entirely optional and entirely absent when unconfigured. There is no runtime
   dependency on it, no user-facing behaviour attached to it, and no failure mode if Sentry is
   unreachable.

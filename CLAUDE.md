@@ -217,7 +217,8 @@ src/
   components/     # Design system primitives (incl. the shared SegmentedSwitcher) + brand/ (Overseer,
                   #   Brandmark, EmptyState), motion/ (presets, Skeleton, PressScale), conversation/
                   #   cells and prompt cards, terminal/ xterm pane + quick keys, board/ cards and
-                  #   column chips, composer/, diff/ cells
+                  #   column chips, composer/, diff/ cells, and NotGrantedNotice (the "Boards are
+                  #   off" / "Agent output is off" line a narrowed phone reads, protocol 0.33.0)
   brand/          # Generated brand data (brandmark XML, Overseer frames + motion sequences,
                   #   activity mark shapes + spin/march timing, the priority meter's bar
                   #   numbers from meter.json) - syncBranding.mjs owns them
@@ -241,7 +242,9 @@ src/
                   #   the actions API screens call (accountless-core scoped), the reads the
                   #   connection itself drives (coalescedRead: one read per key in flight;
                   #   commandTerminalEarlier: the Earlier list's reads, verb client passed in so
-                  #   the lifecycle and the feed glue can call them without an import cycle), the
+                  #   the lifecycle and the feed glue can call them without an import cycle;
+                  #   grantReconcile: what the connection does when the phone's grant changes,
+                  #   protocol 0.33.0, for read-stream and register-push only), the
                   #   mockDesktop peer (dev rig via EXPO_PUBLIC_KANGENTIC_MOCK, and - since the
                   #   reviewer demo - also in PRODUCTION via a demo trust anchor, see src/demo/)
   navigation/     # The pending-navigation slot + PendingNavigationRunner: the ONLY place that
@@ -280,7 +283,10 @@ src/
                   #   snippet-warm queue depth on a LIVE queue, so the MOBILE-8 A/B happens in one
                   #   process) and the NSE probe
                   #   (EXPO_PUBLIC_KANGENTIC_NSE_PROBE: seeds known push vectors so
-                  #   `build-ios.yml -f nse_probe=true` can prove the extension decrypts).
+                  #   `build-ios.yml -f nse_probe=true` can prove the extension decrypts),
+                  #   and grantCommand.ts: the rigs' `/grant view|full|custom:<verbs>` parser
+                  #   (protocol 0.33.0; the mock honours it in dev builds only, the stub peer
+                  #   carries a copy).
                   #   NOTE: no longer dev-only in the bundling sense - the demo pulls the
                   #   loopback transport, stub peer and fixtures into release builds
   terminal/       # Pure liveTail PTY cleaner, clean-feed differ, key sequences, WebView bridge,
@@ -368,7 +374,9 @@ src/
                   #   protocol 0.28.0 card rules ported from the desktop: queuePlace, priority,
                   #   startBlocked and taskArtifacts, and protocol 0.29.0's pausedBy (who paused
                   #   a task, in the desktop's words); plus priorityMeter, the equal-bar meter's
-                  #   rules from @kangentic/branding's meter.json, kangentic #1160)
+                  #   rules from @kangentic/branding's meter.json, kangentic #1160; and
+                  #   mobilePermissions, the desktop dialog's names for each permission and
+                  #   level, protocol 0.33.0, read by the Devices screen's Permissions row)
 tests/
   unit/           # vitest (pure TS, no RN runtime) - includes the loopback-transport + stub-desktop-peer helpers
   components/     # Jest + React Native Testing Library
@@ -634,7 +642,11 @@ Full detail lives in [docs/architecture.md](docs/architecture.md) and
   **the default pairing grant is all
   fourteen** (`DEFAULT_PAIRING_CAPABILITIES` in the desktop's `pairing-service.ts` - pairing proves
   possession of both devices, so pairing is the approval). The per-verb allowlist exists to
-  NARROW a device from the desktop's devices panel, not as a default-deny gate.
+  NARROW a device from the desktop's devices panel (View only, Full control or Custom), not as a
+  default-deny gate. Since protocol 0.33.0 the snapshot carries the phone's
+  `grantedCapabilities` and the phone DIMS what it was not granted, in place and without saying
+  why; it hides only the message composer (task #177, `docs/architecture.md`'s "A narrowed
+  phone").
   **There is no shell, file, or arbitrary-command verb in the protocol - absent, not filtered.**
 - **Session view (three surfaces):** a task's screen is one SESSION with a full-width segmented
   switcher as its primary navigation - Terminal (the raw mirror, the default), Chat (the

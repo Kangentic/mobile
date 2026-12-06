@@ -7,13 +7,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   generateX25519KeyPair,
+  type CapabilityErrorCode,
   type CapabilityRequestMessage,
   type CapabilityResponseMessage,
   type JsonValue,
 } from '@kangentic/protocol';
 import { SessionManager } from '@/channel/sessionManager';
 import { CapabilityClient, CapabilityTimeoutError } from '@/channel/capabilityClient';
-import { COMMAND_TERMINAL_START_TIMEOUT_MS, CapabilityError, VerbClient } from '@/channel/verbClient';
+import { COMMAND_TERMINAL_START_TIMEOUT_MS, CapabilityError, VerbClient, isNotGrantedRefusal } from '@/channel/verbClient';
 import { createLoopbackPair } from '@/devsupport/loopbackTransport';
 import { StubSessionInitiator } from '@/devsupport/stubDesktopPeer';
 import { boardSnapshotFixture, diffFileListFixture, streamSnapshotFixture } from '@/devsupport/desktopFixtures';
@@ -116,6 +117,92 @@ describe('VerbClient', () => {
     const codeless = await verbs.readStreamSubscribe('sess-ghost').catch((error: unknown) => error);
     expect(codeless).toBeInstanceOf(CapabilityError);
     expect((codeless as CapabilityError).code).toBeUndefined();
+  });
+
+  /**
+   * Protocol 0.33.0: a `not-granted` refusal tells the listener WHICH verb was
+   * refused, whoever made the request, and still throws. Any other code (or none)
+   * must not reach it, or an ordinary refusal would dim a control.
+   *
+   * Mutation: dropping the `NOT_GRANTED_ERROR_CODE` check so every refusal notifies.
+   */
+  describe('onNotGranted', () => {
+    const refuse = (code?: CapabilityErrorCode) =>
+      establishedHarness((request) => ({
+        type: 'capability-response',
+        requestId: request.requestId,
+        ok: false,
+        error: 'refused',
+        ...(code === undefined ? {} : { code }),
+      }));
+
+    it('tells the listener the refused verb, and the request still throws the CapabilityError', async () => {
+      const { verbs } = await refuse('not-granted');
+      const listener = vi.fn();
+      verbs.onNotGranted(listener);
+
+      const error = await verbs.readStreamSubscribe('sess-1').catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(CapabilityError);
+      expect((error as CapabilityError).code).toBe('not-granted');
+      expect(isNotGrantedRefusal(error)).toBe(true);
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(listener).toHaveBeenCalledWith('read-stream');
+    });
+
+    it('notifies before the request rejects', async () => {
+      const { verbs } = await refuse('not-granted');
+      let notifiedBeforeRejection = false;
+      let rejected = false;
+      verbs.onNotGranted(() => {
+        notifiedBeforeRejection = !rejected;
+      });
+
+      await verbs.readStreamSubscribe('sess-1').catch(() => {
+        rejected = true;
+      });
+
+      expect(notifiedBeforeRejection).toBe(true);
+    });
+
+    it.each([
+      ['another code', 'response-too-large'],
+      ['no code', undefined],
+    ] as const)('stays silent for a refusal with %s, and the error is not a not-granted refusal', async (_label, code) => {
+      const { verbs } = await refuse(code);
+      const listener = vi.fn();
+      verbs.onNotGranted(listener);
+
+      const error = await verbs.readStreamSubscribe('sess-1').catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(CapabilityError);
+      expect(isNotGrantedRefusal(error)).toBe(false);
+      expect(listener).not.toHaveBeenCalled();
+    });
+
+    it('stops notifying a listener once it unsubscribes, and keeps notifying the others', async () => {
+      const { verbs } = await refuse('not-granted');
+      const removed = vi.fn();
+      const kept = vi.fn();
+      const unsubscribe = verbs.onNotGranted(removed);
+      verbs.onNotGranted(kept);
+      unsubscribe();
+
+      await verbs.readStreamSubscribe('sess-1').catch(() => undefined);
+
+      expect(removed).not.toHaveBeenCalled();
+      expect(kept).toHaveBeenCalledWith('read-stream');
+    });
+  });
+
+  describe('isNotGrantedRefusal', () => {
+    it('is true only for a CapabilityError coded not-granted', () => {
+      expect(isNotGrantedRefusal(new CapabilityError('move-task', 'No', 'not-granted'))).toBe(true);
+      expect(isNotGrantedRefusal(new CapabilityError('move-task', 'No', 'unknown-session'))).toBe(false);
+      expect(isNotGrantedRefusal(new CapabilityError('move-task', 'No'))).toBe(false);
+      expect(isNotGrantedRefusal(new Error('not-granted'))).toBe(false);
+      expect(isNotGrantedRefusal('not-granted')).toBe(false);
+    });
   });
 
   it('throws CapabilityError when a response payload fails its parse guard', async () => {

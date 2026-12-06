@@ -3,6 +3,7 @@ import { Dimensions, StyleSheet } from 'react-native';
 import type { BoardTaskWire } from '@kangentic/protocol';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { CapabilityError } from '@/channel';
 import { ThemeProvider } from '@/components';
 import { darkTerminalTheme } from '@/components/theme/tokens';
 import { EditTaskScreen } from '@/screens/EditTaskScreen';
@@ -490,5 +491,91 @@ describe('EditTaskScreen description height cap', () => {
       const style = StyleSheet.flatten(screen.getByTestId('edit-task-description').props.style);
       expect(style.maxHeight).toBe(expectedWithExtras(extraHeight));
     });
+  });
+});
+
+/**
+ * Protocol 0.33.0, design B1: a phone without `board-tool-write` still opens
+ * Edit task (a sessionless card's tap lands here) to READ the task. Title and
+ * Description take no edits, and Save and the paperclip dim.
+ */
+describe('EditTaskScreen on a phone without board-tool-write', () => {
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    mockParams = { taskId: 'task-1', projectId: 'project-1' };
+    useBoardStore.getState().reset();
+    seedBoard();
+    useAttachmentStore.getState().reset();
+    await act(async () => {
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-stream'] });
+    });
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      useBoardStore.setState({ grantedCapabilities: undefined, refusedCapabilities: new Set() });
+    });
+  });
+
+  it('shows the task with both fields read-only', async () => {
+    await renderEditTaskScreen();
+
+    expect(screen.getByTestId('edit-task-title').props.value).toBe('Original title');
+    expect(screen.getByTestId('edit-task-description').props.value).toBe('Original description');
+    expect(screen.getByTestId('edit-task-title').props.editable).toBe(false);
+    expect(screen.getByTestId('edit-task-description').props.editable).toBe(false);
+  });
+
+  it('dims Save and sends nothing on a press', async () => {
+    await renderEditTaskScreen();
+
+    const save = screen.getByTestId('edit-task-save');
+    expect(save.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+    expect((StyleSheet.flatten(save.props.style) as { opacity?: number }).opacity).toBe(0.4);
+    await fireEvent.press(save);
+    expect(mockUpdateTaskFields).not.toHaveBeenCalled();
+  });
+
+  it('dims the paperclip even where the desktop takes files', async () => {
+    await act(async () => {
+      useBoardStore.setState((state) => {
+        const board = state.boardsByProjectId['project-1'];
+        return { boardsByProjectId: { 'project-1': { ...board, attachmentsOffered: true } } };
+      });
+    });
+    await renderEditTaskScreen();
+
+    const paperclip = screen.getByTestId('edit-task-attach');
+    expect(paperclip.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+    await fireEvent.press(paperclip);
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it('keeps both fields editable with board-tool-write granted', async () => {
+    await act(async () => {
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'board-tool-write'] });
+    });
+    await renderEditTaskScreen();
+
+    expect(screen.getByTestId('edit-task-title').props.editable).not.toBe(false);
+    expect(screen.getByTestId('edit-task-description').props.editable).not.toBe(false);
+  });
+
+  it('shows no error line when the desktop refuses the save as not-granted', async () => {
+    await act(async () => {
+      useBoardStore.setState({ grantedCapabilities: undefined });
+    });
+    mockUpdateTaskFields.mockRejectedValueOnce(new CapabilityError('board-tool-write', 'This phone may not do that', 'not-granted'));
+    await renderEditTaskScreen();
+
+    await fireEvent.changeText(screen.getByTestId('edit-task-title'), 'Renamed title');
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('edit-task-save'));
+    });
+
+    expect(mockUpdateTaskFields).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('This phone may not do that')).toBeNull();
+    expect(screen.getByTestId('edit-task-title').props.value).toBe('Renamed title');
+    expect(mockBack).not.toHaveBeenCalled();
   });
 });

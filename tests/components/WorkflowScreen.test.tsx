@@ -1,4 +1,5 @@
 import React from 'react';
+import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import type { BoardTaskWire } from '@kangentic/protocol';
 import { ThemeProvider } from '@/components';
@@ -524,6 +525,26 @@ describe('WorkflowScreen', () => {
 
       expect(mockControlWorkflow).toHaveBeenCalledTimes(1);
       expect(mockControlWorkflow).toHaveBeenCalledWith('pause', HOME_PROJECT_ID, WORKFLOW_ID);
+    });
+
+    /**
+     * A phone the desktop narrowed (protocol 0.33.0, design A): Pause is a board
+     * write, so without board-tool-write it stays in place, dimmed and inert.
+     *
+     * Mutation seen failing: reading `writeGranted` as always true in
+     * WorkflowControlButton (the press reached controlWorkflow).
+     */
+    it('dims Pause without board-tool-write, and a press pauses nothing', async () => {
+      seedBoard('running');
+      useWorkflowStore.getState().setDetail(WORKFLOW_ID, shippingDetail());
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'board-tool-read'] });
+      await renderWorkflow();
+
+      const pause = screen.getByTestId('workflow-pause');
+      expect(pause.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+      expect((StyleSheet.flatten(pause.props.style as StyleProp<ViewStyle>) as ViewStyle).opacity).toBe(0.4);
+      await fireEvent.press(pause);
+      expect(mockControlWorkflow).not.toHaveBeenCalled();
     });
 
     it('offers Resume while the workflow is paused, and resumes it', async () => {

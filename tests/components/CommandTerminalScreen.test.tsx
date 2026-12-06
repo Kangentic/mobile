@@ -999,6 +999,73 @@ describe('CommandTerminalScreen', () => {
     });
   });
 
+  /**
+   * Protocol 0.33.0: a phone the desktop narrowed keeps the whole screen. Stop
+   * dims without `command-terminal`, the pane stops taking typing without
+   * `interactive-terminal`, the lens follows what may be read, and with neither
+   * surface granted one line stands in for the panes.
+   */
+  describe('a phone narrowed by the desktop', () => {
+    beforeEach(() => {
+      mockParams = { sessionId: SESSION_ID, projectId: PROJECT_ID };
+      seedListedTerminal();
+      useActivityStore.getState().registerCommandTerminal(SESSION_ID, PROJECT_ID);
+      classifyAgent();
+    });
+
+    afterEach(async () => {
+      await act(async () => {
+        useBoardStore.setState({ grantedCapabilities: undefined, refusedCapabilities: new Set() });
+      });
+    });
+
+    it('dims Stop without command-terminal, and a press stops nothing and leaves nothing', async () => {
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-stream', 'interactive-terminal'] });
+      await renderScreen();
+
+      const stop = screen.getByTestId('command-terminal-stop');
+      expect(stop.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+      expect((StyleSheet.flatten(stop.props.style) as { opacity?: number }).opacity).toBe(0.4);
+      await fireEvent.press(stop);
+      expect(mockStopCommandTerminal).not.toHaveBeenCalled();
+      expect(mockBack).not.toHaveBeenCalled();
+    });
+
+    it('keeps Stop live with command-terminal granted', async () => {
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-stream', 'command-terminal'] });
+      await renderScreen();
+
+      expect(screen.getByTestId('command-terminal-stop').props.accessibilityState).toEqual(expect.objectContaining({ disabled: false }));
+    });
+
+    it('holds the pane\'s input without interactive-terminal even once the agent is classified, and opens it with the verb', async () => {
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-stream'] });
+      await renderScreen();
+      expect(mockTerminalTabProps.current?.inputEnabled).toBe(false);
+
+      await act(async () => {
+        useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-stream', 'interactive-terminal'] });
+      });
+      expect(mockTerminalTabProps.current?.inputEnabled).toBe(true);
+    });
+
+    it('shows Changes, the derived lens, without read-stream', async () => {
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-diff'] });
+      await renderScreen();
+
+      expect(mockChangesTabProps.current?.isActive).toBe(true);
+      expect(mockTerminalTabProps.current?.active).toBe(false);
+      expect(screen.queryByTestId('command-terminal-output-off')).toBeNull();
+    });
+
+    it('says the output is off, over the panes, with neither read-stream nor read-diff', async () => {
+      useBoardStore.setState({ grantedCapabilities: ['read-board'] });
+      await renderScreen();
+
+      expect(screen.getByTestId('command-terminal-output-off')).toBeTruthy();
+    });
+  });
+
   describe('the header marks', () => {
     beforeEach(() => {
       mockParams = { sessionId: SESSION_ID, projectId: PROJECT_ID };

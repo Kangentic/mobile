@@ -16,10 +16,10 @@ export interface IconButtonProps {
   disabled?: boolean;
   /**
    * Shown but unavailable for a reason the person cannot fix from here (the
-   * paperclip on a desktop that takes no files, task #172): inert like
-   * `disabled`, at the 0.4 the quick keys' dimmed slot uses rather than a
-   * disabled button's 0.5, so a control that is never coming back this
-   * session reads apart from one waiting on input.
+   * paperclip on a desktop that takes no files, task #172; a control this
+   * phone was not granted, #177): inert like `disabled`, at
+   * `theme.dimmedOpacity` rather than a disabled button's 0.5, so it reads
+   * apart from one waiting on input.
    */
   dimmed?: boolean;
   /** The glyph's colour role on a plain or raised button (the fab always uses onAccent). */
@@ -33,9 +33,7 @@ export interface IconButtonProps {
 }
 
 const FAB_ICON_SIZE = 24;
-/** A control there but never coming back this session (`dimmed`), at the quick keys' dimmed weight. */
-const DIMMED_OPACITY = 0.4;
-/** A control waiting on input (`disabled`). */
+/** A control waiting on input (`disabled`). A `dimmed` one takes `theme.dimmedOpacity`. */
 const DISABLED_OPACITY = 0.5;
 const BADGE_INSET = 4;
 
@@ -83,7 +81,7 @@ export function IconButton({
         {
           minHeight: theme.minTouchSize,
           minWidth: theme.minTouchSize,
-          opacity: dimmed ? DIMMED_OPACITY : disabled ? DISABLED_OPACITY : 1,
+          opacity: dimmed ? theme.dimmedOpacity : disabled ? DISABLED_OPACITY : 1,
         },
         isRaised && {
           backgroundColor: theme.colors.surfaceRaised,

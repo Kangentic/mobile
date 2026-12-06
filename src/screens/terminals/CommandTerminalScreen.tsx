@@ -3,7 +3,18 @@ import { KeyboardAvoidingView, Pressable, StyleSheet, View } from 'react-native'
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useReducedMotion } from 'react-native-reanimated';
-import { ActivityMarkIcon, ConnectionBanner, IconButton, Row, Screen, Stack, Text, useTheme } from '@/components';
+import {
+  ActivityMarkIcon,
+  ConnectionBanner,
+  IconButton,
+  NotGrantedNotice,
+  Row,
+  SESSION_OUTPUT_OFF_MESSAGE,
+  Screen,
+  Stack,
+  Text,
+  useTheme,
+} from '@/components';
 import { CommandTerminalPill } from '@/components/board/CommandTerminalPill';
 import { useScreenMotionActive } from '@/components/motion/ScreenMotion';
 import { WaitCursor } from '@/components/motion/WaitCursor';
@@ -11,7 +22,7 @@ import { closeSessionScreen, openSessionScreen, stopCommandTerminal } from '@/co
 import { useReportedLens } from '@/navigation/screenTracking';
 import { openNotificationSurface } from '@/notifications/notificationSignals';
 import { selectSessionEnded, useActivityStore } from '@/state/activityStore';
-import { COMMAND_TERMINAL_FALLBACK_NAME, selectCommandTerminal, useBoardStore } from '@/state/boardStore';
+import { COMMAND_TERMINAL_FALLBACK_NAME, selectCommandTerminal, useBoardStore, useGranted } from '@/state/boardStore';
 import { selectLaunch, useCommandTerminalStore } from '@/state/commandTerminalStore';
 import { selectTerminalPainted, useTerminalUiStore } from '@/state/terminalUiStore';
 import { selectChatLens, useTranscriptStore } from '@/state/transcriptStore';
@@ -19,6 +30,7 @@ import { ChangesTab } from '../task/ChangesTab';
 import { ChatPane } from '../task/ChatPane';
 import { SessionInputBar } from '../task/SessionInputBar';
 import type { SessionMode } from '../task/SessionModeToggle';
+import { grantedSessionMode } from '../task/sessionModes';
 import { TerminalTab } from '../task/TerminalTab';
 import { commandTerminalTone } from './terminalDisplay';
 
@@ -92,6 +104,7 @@ function nonEmpty(value: string | undefined): string | null {
 export function CommandTerminalScreen(): React.JSX.Element {
   const params = useLocalSearchParams<CommandTerminalRouteParams>();
   const router = useRouter();
+  const theme = useTheme();
   // Typed here because expo-router's default param list is empty, which leaves
   // `setParams` accepting only undefined.
   const navigation = useNavigation<{ setParams(written: CommandTerminalRouteParams): void }>();
@@ -205,12 +218,21 @@ export function CommandTerminalScreen(): React.JSX.Element {
   const painted = useTerminalUiStore((state) => selectTerminalPainted(state, boundSessionId));
   const chatFallbackActive = useTranscriptStore((state) => selectChatLens(state, boundSessionId) === 'reading-view');
 
-  const [mode, setMode] = useState<SessionMode>('terminal');
+  const [chosenMode, setMode] = useState<SessionMode>('terminal');
+  // The lens shown follows the grant (protocol 0.33.0), as on the task session
+  // screen: derived, never written into the choice, so a regrant puts the
+  // person back on the lens they picked.
+  const streamGranted = useGranted('read-stream');
+  const diffGranted = useGranted('read-diff');
+  const mode = grantedSessionMode(chosenMode, { stream: streamGranted, diff: diffGranted });
+  const outputOff = !streamGranted && !diffGranted;
+  const terminalInputGranted = useGranted('interactive-terminal');
+  const stopGranted = useGranted('command-terminal');
   // Which lens a crash report says this screen was on (see SessionScreen).
   useReportedLens('/command-terminal', mode);
   const title = terminal?.name ?? launch?.name ?? COMMAND_TERMINAL_FALLBACK_NAME;
   const named = terminal?.named === true;
-  const startingFaceShown = !startFailed && mode === 'terminal' && (boundSessionId === null || !painted);
+  const startingFaceShown = !startFailed && !outputOff && mode === 'terminal' && (boundSessionId === null || !painted);
 
   return (
     <Screen testID="command-terminal-screen">
@@ -220,6 +242,7 @@ export function CommandTerminalScreen(): React.JSX.Element {
         starting={!activityObserved}
         tone={tone}
         stopEnabled={boundSessionId !== null && !startFailed && !stopTapped}
+        stopDimmed={!stopGranted}
         onStop={onStop}
       />
       <KeyboardAvoidingView style={styles.flex} behavior="padding">
@@ -238,7 +261,7 @@ export function CommandTerminalScreen(): React.JSX.Element {
                 sessionId={boundSessionId}
                 active={mode === 'terminal'}
                 cleanFeedEnabled={chatFallbackActive}
-                inputEnabled={inputEnabled}
+                inputEnabled={inputEnabled && terminalInputGranted}
                 emptyMessage=""
               />
             </View>
@@ -267,6 +290,10 @@ export function CommandTerminalScreen(): React.JSX.Element {
           </View>
           {startFailed ? (
             <StartFailedFace title={resuming ? RESUME_FAILED_TITLE : START_FAILED_TITLE} message={launch?.failureMessage ?? null} />
+          ) : outputOff ? (
+            <View style={[styles.overlay, { backgroundColor: theme.colors.background }]}>
+              <NotGrantedNotice testID="command-terminal-output-off" message={SESSION_OUTPUT_OFF_MESSAGE} />
+            </View>
           ) : startingFaceShown ? (
             <StartingFace caption={resuming ? RESUMING_CONVERSATION_CAPTION : STARTING_COMMAND_TERMINAL_CAPTION} />
           ) : null}
@@ -298,6 +325,7 @@ function CommandTerminalHeader({
   starting,
   tone,
   stopEnabled,
+  stopDimmed,
   onStop,
 }: {
   title: string;
@@ -305,6 +333,8 @@ function CommandTerminalHeader({
   starting: boolean;
   tone: 'working' | 'needs-you';
   stopEnabled: boolean;
+  /** True on a phone without `command-terminal` (protocol 0.33.0): the Stop stays, dimmed and inert. */
+  stopDimmed: boolean;
   onStop: () => void;
 }): React.JSX.Element {
   const theme = useTheme();
@@ -335,8 +365,8 @@ function CommandTerminalHeader({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Stop terminal"
-          accessibilityState={{ disabled: !stopEnabled }}
-          disabled={!stopEnabled}
+          accessibilityState={{ disabled: !stopEnabled || stopDimmed }}
+          disabled={!stopEnabled || stopDimmed}
           onPress={onStop}
           testID="command-terminal-stop"
           style={({ pressed }) => [
@@ -347,7 +377,7 @@ function CommandTerminalHeader({
               borderRadius: theme.minTouchSize / 2,
               backgroundColor: theme.colors.surfaceRaised,
               borderColor: theme.colors.border,
-              opacity: pressed ? 0.7 : 1,
+              opacity: stopDimmed ? theme.dimmedOpacity : pressed ? 0.7 : 1,
             },
           ]}
         >

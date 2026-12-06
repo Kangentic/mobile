@@ -1,7 +1,10 @@
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { ThemeProvider } from '@/components';
+import { MOBILE_CONTROL_VERBS, MOBILE_VIEW_VERBS } from '@kangentic/protocol';
+import { MOBILE_PERMISSION_NAMES } from '@/lib/mobilePermissions';
 import { DevicesScreen } from '@/screens/DevicesScreen';
+import { useBoardStore } from '@/state/boardStore';
 import { useChannelStore } from '@/state/channelStore';
 import type { PairedDesktopInfoState } from '@/screens/usePairedDesktopInfo';
 // Type-only, so it is erased before jest hoists the factory below and can be
@@ -78,6 +81,69 @@ describe('DevicesScreen', () => {
     expect(screen.getByTestId('devices-desktop-fingerprint').props.children).toBe('a1b2 c3d4 e5f6 0718');
     expect(screen.getByTestId('devices-phone-fingerprint').props.children).toBe('1122 3344 5566 7788');
     expect(screen.getByTestId('devices-connection-dot')).toBeTruthy();
+  });
+
+  /**
+   * Design D1 (protocol 0.33.0): what the desktop lets this phone do, in the
+   * desktop's own words (its Settings > Mobile Devices names). A desktop that
+   * sends no grant (older than 0.33.0) draws no row at all.
+   */
+  describe('the Permissions row', () => {
+    afterEach(async () => {
+      await act(async () => {
+        useBoardStore.setState({ grantedCapabilities: undefined, refusedCapabilities: new Set() });
+      });
+    });
+
+    it('reads "View only" for a view grant, and lists the view permissions in the desktop dialog order', async () => {
+      useBoardStore.setState({ grantedCapabilities: [...MOBILE_VIEW_VERBS] });
+      await renderDevices();
+
+      expect(screen.getByTestId('devices-phone-permissions')).toHaveTextContent('View only');
+      const expectedNames = MOBILE_VIEW_VERBS.map((verb) => MOBILE_PERMISSION_NAMES[verb]).join(', ');
+      expect(screen.getByTestId('devices-phone-permissions-list')).toHaveTextContent(expectedNames);
+    });
+
+    it('lists the names in the dialog order whatever order the desktop sent them in', async () => {
+      useBoardStore.setState({ grantedCapabilities: [...MOBILE_VIEW_VERBS].reverse() });
+      await renderDevices();
+
+      const expectedNames = MOBILE_VIEW_VERBS.map((verb) => MOBILE_PERMISSION_NAMES[verb]).join(', ');
+      expect(screen.getByTestId('devices-phone-permissions-list').props.children).toBe(expectedNames);
+    });
+
+    it('reads "Full control" with no list, since a full grant is everything a later update adds too', async () => {
+      useBoardStore.setState({ grantedCapabilities: [...MOBILE_VIEW_VERBS, ...MOBILE_CONTROL_VERBS] });
+      await renderDevices();
+
+      expect(screen.getByTestId('devices-phone-permissions')).toHaveTextContent('Full control');
+      expect(screen.queryByTestId('devices-phone-permissions-list')).toBeNull();
+    });
+
+    it('reads "Custom" for a grant between the two, listing only what is on', async () => {
+      useBoardStore.setState({ grantedCapabilities: [...MOBILE_VIEW_VERBS, MOBILE_CONTROL_VERBS[0]] });
+      await renderDevices();
+
+      expect(screen.getByTestId('devices-phone-permissions')).toHaveTextContent('Custom');
+      const list = screen.getByTestId('devices-phone-permissions-list').props.children as string;
+      expect(list).toContain(MOBILE_PERMISSION_NAMES[MOBILE_CONTROL_VERBS[0]]);
+      expect(list.split(', ')).toHaveLength(MOBILE_VIEW_VERBS.length + 1);
+    });
+
+    it('draws no row against a desktop that sent no grant', async () => {
+      useBoardStore.setState({ grantedCapabilities: undefined });
+      await renderDevices();
+
+      expect(screen.queryByTestId('devices-phone-permissions')).toBeNull();
+      expect(screen.queryByTestId('devices-phone-permissions-list')).toBeNull();
+    });
+
+    it('is not the same as no permissions: a grant narrowed to nothing still draws the row', async () => {
+      useBoardStore.setState({ grantedCapabilities: [] });
+      await renderDevices();
+
+      expect(screen.getByTestId('devices-phone-permissions')).toBeTruthy();
+    });
   });
 
   it('unpairs only after the two-step confirm, announcing the departure', async () => {

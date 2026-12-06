@@ -1,9 +1,10 @@
 import React from 'react';
-import { AppState, Platform, type AppStateStatus, type NativeEventSubscription } from 'react-native';
+import { AppState, Platform, StyleSheet, type AppStateStatus, type NativeEventSubscription, type StyleProp, type ViewStyle } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { ThemeProvider } from '@/components';
 import type { BackgroundPushTaskStatus, PushRegistrationStatus } from '@/notifications';
 import { SettingsScreen } from '@/screens/SettingsScreen';
+import { useBoardStore } from '@/state/boardStore';
 import { useChannelStore } from '@/state/channelStore';
 import { useSettingsStore } from '@/state/settingsStore';
 
@@ -42,6 +43,9 @@ const mockGetPushRegistrationStatus = jest.fn<PushRegistrationStatus, []>().mock
 const mockGetBackgroundPushTaskStatus = jest.fn<BackgroundPushTaskStatus, []>().mockReturnValue('registered');
 jest.mock('@/notifications', () => ({
   getPushRegistrationStatus: () => mockGetPushRegistrationStatus(),
+  // The status line observes the registration (protocol 0.33.0); a test that
+  // changes the mocked status re-renders the screen itself.
+  subscribePushRegistrationStatus: () => () => undefined,
   getBackgroundPushTaskStatus: () => mockGetBackgroundPushTaskStatus(),
   notificationPermissionStatus: () => mockNotificationPermissionStatus(),
   openSystemNotificationSettings: () => mockOpenSystemNotificationSettings(),
@@ -555,6 +559,61 @@ describe('SettingsScreen', () => {
     await fireEvent.press(screen.getByTestId('settings-category-spawn-stalled'));
     expect(useSettingsStore.getState().pushCategoriesEnabled['spawn-stalled']).toBe(false);
     expect(screen.getByTestId('settings-category-spawn-stalled').props.accessibilityState.checked).toBe(false);
+  });
+
+  /**
+   * Design E1 (protocol 0.33.0): without `register-push` the notification
+   * controls stay in place, dimmed and inert, and the saved choice is kept (a
+   * regrant restores it, and the switches read as they were saved).
+   */
+  describe('on a phone without register-push', () => {
+    afterEach(async () => {
+      await act(async () => {
+        useBoardStore.setState({ grantedCapabilities: undefined, refusedCapabilities: new Set() });
+      });
+    });
+
+    function opacityOf(testID: string): number | undefined {
+      return (StyleSheet.flatten(screen.getByTestId(testID).props.style as StyleProp<ViewStyle>) as ViewStyle).opacity;
+    }
+
+    it('dims every mode radio, keeps the saved mode selected, and ignores a press', async () => {
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-stream'] });
+      await renderSettings();
+
+      const selectedTestID = Platform.OS === 'android' ? 'settings-notifications-foreground-service' : 'settings-notifications-push-only';
+      expect(screen.getByTestId(selectedTestID).props.accessibilityState).toEqual(expect.objectContaining({ selected: true, disabled: true }));
+      expect(opacityOf(selectedTestID)).toBe(0.4);
+      expect(opacityOf('settings-notifications-push-only')).toBe(0.4);
+
+      await fireEvent.press(screen.getByTestId('settings-notifications-push-only'));
+      expect(useSettingsStore.getState().backgroundNotificationsMode).toBe('foreground-service');
+    });
+
+    it('dims the Alert me for switches, keeps them as saved, and ignores a press', async () => {
+      mockResyncPushRegistrationCategories.mockClear();
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-stream'] });
+      await renderSettings();
+
+      const stalled = screen.getByTestId('settings-category-spawn-stalled');
+      expect(stalled.props.accessibilityState).toEqual(expect.objectContaining({ checked: false, disabled: true }));
+      expect(opacityOf('settings-category-spawn-stalled')).toBe(0.4);
+      expect(screen.getByTestId('settings-category-workflow-complete').props.accessibilityState).toEqual(
+        expect.objectContaining({ checked: true, disabled: true }),
+      );
+
+      await fireEvent.press(stalled);
+      expect(useSettingsStore.getState().pushCategoriesEnabled['spawn-stalled']).toBe(false);
+      expect(mockResyncPushRegistrationCategories).not.toHaveBeenCalled();
+    });
+
+    it('leaves them live with register-push granted', async () => {
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'register-push'] });
+      await renderSettings();
+
+      expect(screen.getByTestId('settings-category-spawn-stalled').props.accessibilityState).toEqual(expect.objectContaining({ disabled: false }));
+      expect(screen.getByTestId('settings-notifications-push-only').props.accessibilityState).toEqual(expect.objectContaining({ disabled: false }));
+    });
   });
 
   it('hides the crash-test section by default', async () => {

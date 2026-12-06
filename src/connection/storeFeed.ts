@@ -14,6 +14,7 @@ import {
 import {
   findTaskById,
   selectCommandTerminalSessionIds,
+  selectIsGranted,
   selectLiveSessionIds,
   sessionlessTaskStatus,
   useBoardStore,
@@ -230,7 +231,11 @@ export function reconcileSessionsFromBoards(subscriptions: SubscriptionManager):
     useActivityStore.getState().removeSession(sessionId);
   }
 
-  subscriptions.setDesiredStreams(liveSessionIds);
+  // Without Agent output (protocol 0.33.0's grant) no stream is asked for:
+  // each would be refused, a running row's would be refused again on every
+  // reconcile, and the rows still draw from the board. Getting it back runs
+  // this again (grantReconcile), which asks for every live one.
+  subscriptions.setDesiredStreams(selectIsGranted(boardState, 'read-stream') ? liveSessionIds : new Set());
 }
 
 export function createSnapshotSinks(getSubscriptions: () => SubscriptionManager): SubscriptionSnapshotSinks {
@@ -335,6 +340,13 @@ export interface FeedBindingHooks {
    * while that list loads (task #160 design change 2).
    */
   onCommandTerminalsChanged?: (projectId: string) => void;
+  /**
+   * The desktop changed this phone's grant (protocol 0.33.0's
+   * `grant-changed`). The board refresh below re-reads a watched board, which
+   * carries the new grant. A phone with Boards off watches none, so the
+   * connection re-runs its bootstrap instead.
+   */
+  onGrantChanged?: () => void;
 }
 
 export function bindFeedToStores(feed: FeedRouter, subscriptions: SubscriptionManager, hooks: FeedBindingHooks = {}): Unsubscribe {
@@ -522,6 +534,7 @@ export function bindFeedToStores(feed: FeedRouter, subscriptions: SubscriptionMa
     }),
     feed.on('board', (event) => {
       if (event.payload.change === 'command-terminals-changed') hooks.onCommandTerminalsChanged?.(event.projectId);
+      if (event.payload.change === 'grant-changed') hooks.onGrantChanged?.();
       // BoardEvents carry ids only; reconciliation is a debounced re-snapshot.
       subscriptions.refreshBoard(event.projectId);
     }),

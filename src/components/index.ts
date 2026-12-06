@@ -33,6 +33,7 @@ export {
 } from './brand/Overseer';
 export { Brandmark, type BrandmarkProps, type BrandmarkVariant } from './brand/Brandmark';
 export { EmptyState, type EmptyStateProps } from './brand/EmptyState';
+export { BOARDS_OFF_MESSAGE, NotGrantedNotice, SESSION_OUTPUT_OFF_MESSAGE, type NotGrantedNoticeProps } from './NotGrantedNotice';
 export { useMotionPresets, type MotionPresets } from './motion/presets';
 export { Skeleton, SkeletonRow, SkeletonCard, type SkeletonProps, type SkeletonRowProps, type SkeletonCardProps } from './motion/Skeleton';
 export { PressScale, type PressScaleProps } from './motion/PressScale';

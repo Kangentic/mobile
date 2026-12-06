@@ -9,7 +9,7 @@ import { AgentStatusIcon, agentStatusKindFor, ConnectionBanner, IconButton, Mono
 import { cardSessionDisplay, toCardSession, toCardTaskRow } from '@/components/board/cardSessionDisplay';
 import { getColumnIcon } from '@/components/board/columnIcons';
 import { selectTaskRespawn, useActivityStore } from '@/state/activityStore';
-import { findTaskById, selectTaskColumn, selectTaskRow, useBoardStore } from '@/state/boardStore';
+import { findTaskById, selectTaskColumn, selectTaskRow, useBoardStore, useGranted } from '@/state/boardStore';
 import { resumeTaskSession } from '@/connection/actions';
 import { useResumeOffer } from './useResumeOffer';
 
@@ -63,6 +63,10 @@ export function TaskHeader({ taskTitle, sessionId, displayId = null, taskId = nu
   const locatedProjectId = useBoardStore((state) => (taskId ? (findTaskById(state, taskId)?.projectId ?? null) : null));
   const showColumnChip = column !== null && locatedProjectId !== null;
   const resumeOffer = useResumeOffer(taskId, sessionId);
+  // What a phone the desktop narrowed (protocol 0.33.0) may not do dims in
+  // place, and nothing says why (design A).
+  const moveGranted = useGranted('move-task');
+  const resumeGranted = useGranted('start-session');
 
   const openMoveSheet = useCallback(() => {
     if (!taskId || !locatedProjectId) return;
@@ -101,6 +105,7 @@ export function TaskHeader({ taskTitle, sessionId, displayId = null, taskId = nu
         {resumeOffer.offered && taskId !== null && locatedProjectId !== null ? (
           <HeaderResumeButton
             resuming={resumeOffer.attempt?.phase === 'resuming'}
+            dimmed={!resumeGranted}
             onPress={() => void resumeTaskSession(taskId, locatedProjectId)}
           />
         ) : sessionDisplay.kind === 'queued' ? (
@@ -129,7 +134,7 @@ export function TaskHeader({ taskTitle, sessionId, displayId = null, taskId = nu
           </MonoText>
         ) : null}
         {column && locatedProjectId ? (
-          <ColumnChip column={column} onPress={openMoveSheet} onLongPress={openActionsSheet} />
+          <ColumnChip column={column} moveGranted={moveGranted} onPress={openMoveSheet} onLongPress={openActionsSheet} />
         ) : null}
         {onOpenChanges ? (
           // Icon-only with a full touch target: the title keeps its room and
@@ -163,16 +168,27 @@ export function TaskHeader({ taskTitle, sessionId, displayId = null, taskId = nu
  * The desktop task header's Resume control for a paused session
  * (TaskDetailHeader.tsx 309-333): a muted play circle, and the muted spinner
  * while the resume runs, when it cannot be pressed again. Drawn in a hairline
- * ring so the tap target is visible, inside the 44pt touch box.
+ * ring so the tap target is visible, inside the 44pt touch box. `dimmed` (a
+ * phone without `start-session`, protocol 0.33.0) keeps it in place, faded and
+ * inert.
  */
-function HeaderResumeButton({ resuming, onPress }: { resuming: boolean; onPress: () => void }): React.JSX.Element {
+function HeaderResumeButton({
+  resuming,
+  dimmed,
+  onPress,
+}: {
+  resuming: boolean;
+  dimmed: boolean;
+  onPress: () => void;
+}): React.JSX.Element {
   const theme = useTheme();
+  const inert = resuming || dimmed;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={resuming ? 'Resuming session' : 'Resume session'}
-      accessibilityState={{ disabled: resuming, busy: resuming }}
-      disabled={resuming}
+      accessibilityState={{ disabled: inert, busy: resuming }}
+      disabled={inert}
       onPress={onPress}
       testID="task-header-resume"
       style={[styles.resumeTarget, { minWidth: theme.minTouchSize, minHeight: theme.minTouchSize }]}
@@ -185,7 +201,7 @@ function HeaderResumeButton({ resuming, onPress }: { resuming: boolean; onPress:
               borderRadius: theme.radii.full,
               borderColor: theme.colors.border,
               padding: RESUME_RING_PADDING,
-              opacity: pressed ? 0.7 : 1,
+              opacity: dimmed ? theme.dimmedOpacity : pressed ? 0.7 : 1,
             },
           ]}
         >
@@ -209,13 +225,20 @@ function HeaderResumeButton({ resuming, onPress }: { resuming: boolean; onPress:
  * #N. The 44pt touch box lives on the invisible Pressable around the pill,
  * and the width cap keeps a long column name from squeezing the flex title
  * past its ellipsis.
+ *
+ * A phone without `move-task` (protocol 0.33.0) draws the chip at
+ * `theme.dimmedOpacity` and its tap does nothing, while the long-press still
+ * opens the hub: the hub holds rows that need no move. One Pressable keeps
+ * both, so a screen reader is offered the hub as the chip's one action.
  */
 function ColumnChip({
   column,
+  moveGranted,
   onPress,
   onLongPress,
 }: {
   column: BoardColumnWire;
+  moveGranted: boolean;
   onPress: () => void;
   onLongPress: () => void;
 }): React.JSX.Element {
@@ -224,9 +247,11 @@ function ColumnChip({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`Move task, currently in ${column.name}`}
+      accessibilityLabel={moveGranted ? `Move task, currently in ${column.name}` : `Task actions, currently in ${column.name}`}
+      accessibilityActions={moveGranted ? undefined : [{ name: 'activate', label: 'Task actions' }]}
+      onAccessibilityAction={moveGranted ? undefined : () => onLongPress()}
       testID="task-header-column"
-      onPress={onPress}
+      onPress={moveGranted ? onPress : undefined}
       onLongPress={onLongPress}
       style={[styles.columnChipTarget, { minHeight: theme.minTouchSize, marginRight: theme.spacing.sm }]}
     >
@@ -240,7 +265,7 @@ function ColumnChip({
               paddingHorizontal: theme.spacing.sm,
               paddingVertical: theme.spacing.xs,
               backgroundColor: theme.colors.surfaceRaised,
-              opacity: pressed ? 0.7 : 1,
+              opacity: !moveGranted ? theme.dimmedOpacity : pressed ? 0.7 : 1,
             },
           ]}
         >

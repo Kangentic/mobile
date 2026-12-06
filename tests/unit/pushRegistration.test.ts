@@ -169,6 +169,47 @@ describe('registerPushWithDesktop', () => {
     expect(pushRegistration.getPushRegistrationStatus()).toBe('capability-denied');
   });
 
+  /**
+   * The Settings status line follows a grant change at once (protocol 0.33.0),
+   * so a status change notifies subscribers, an unchanged one does not, and an
+   * unsubscribed listener hears nothing.
+   */
+  it('notifies a status subscriber on a change only, and stops after it unsubscribes', async () => {
+    const { pushRegistration } = await loadHarness();
+    const listener = vi.fn();
+    const unsubscribe = pushRegistration.subscribePushRegistrationStatus(listener);
+
+    await pushRegistration.registerPushWithDesktop(null);
+    expect(pushRegistration.getPushRegistrationStatus()).toBe('not-connected');
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    await pushRegistration.registerPushWithDesktop(null);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    unsubscribe();
+    pushRegistration.markPushRegistrationNotGranted();
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('markPushRegistrationNotGranted sets capability-denied, notifies, and lets a later grant register afresh', async () => {
+    expoNotificationsState.getExpoPushTokenAsync.mockResolvedValue({ type: 'expo', data: 'ExponentPushToken[alpha]' });
+    const { pushRegistration, registerPush, verbs } = await loadHarness();
+    registerPush.mockResolvedValue({ registered: true });
+    await pushRegistration.registerPushWithDesktop(verbs);
+    expect(pushRegistration.getPushRegistrationStatus()).toBe('registered');
+    const listener = vi.fn();
+    pushRegistration.subscribePushRegistrationStatus(listener);
+
+    pushRegistration.markPushRegistrationNotGranted();
+
+    expect(pushRegistration.getPushRegistrationStatus()).toBe('capability-denied');
+    expect(listener).toHaveBeenCalledTimes(1);
+    // The desktop dropped the registration, so the same token must be sent again, not skipped as idempotent.
+    await pushRegistration.registerPushWithDesktop(verbs);
+    expect(registerPush).toHaveBeenCalledTimes(2);
+    expect(pushRegistration.getPushRegistrationStatus()).toBe('registered');
+  });
+
   it('is idempotent for an unchanged token but re-registers after rotation', async () => {
     expoNotificationsState.getExpoPushTokenAsync.mockResolvedValue({ type: 'expo', data: 'ExponentPushToken[alpha]' });
     const { pushRegistration, registerPush, verbs } = await loadHarness();

@@ -5,6 +5,7 @@ import { triggerHaptic } from '@/lib/haptics';
 import type { PendingPromptDescriptor } from '@/conversation/transcriptCells';
 import { parseAskUserQuestionInput } from '@/conversation/pendingPromptSummary';
 import { askUserQuestionOptionKeystrokes } from '@/conversation/promptKeystrokes';
+import { useGranted } from '@/state/boardStore';
 import { useTerminalUiStore } from '@/state/terminalUiStore';
 import { PermissionPromptCard } from './PermissionPromptCard';
 import { PromptOptionRow } from './PromptOptionRow';
@@ -27,6 +28,9 @@ const MAX_SELECTABLE_OPTION_INDEX = 8;
 export function AskUserQuestionCard({ sessionId, prompt }: AskUserQuestionCardProps): React.JSX.Element {
   const theme = useTheme();
   const { answering, answeredNote, errorNote, submit } = usePromptAnswer(sessionId, prompt.promptId, 'question');
+  // Before the early return, so the hook order is the same on both branches.
+  const answerGranted = useGranted('answer-permission-prompt');
+  const terminalInputGranted = useGranted('interactive-terminal');
 
   const parsedInput = prompt.input === null ? null : parseAskUserQuestionInput(prompt.input);
   if (parsedInput === null) {
@@ -62,6 +66,7 @@ export function AskUserQuestionCard({ sessionId, prompt }: AskUserQuestionCardPr
                   description={option.description ?? undefined}
                   testID={`ask-option-0-${optionIndex}`}
                   disabled={optionsDisabled || !selectable}
+                  dimmed={!answerGranted}
                   onPress={() => {
                     triggerHaptic('promptAnswered');
                     submit(askUserQuestionOptionKeystrokes(optionIndex));
@@ -85,6 +90,7 @@ export function AskUserQuestionCard({ sessionId, prompt }: AskUserQuestionCardPr
             muted
             testID="ask-answer-in-terminal"
             disabled={optionsDisabled}
+            dimmed={!terminalInputGranted}
             onPress={() => useTerminalUiStore.getState().requestSessionMode(sessionId, 'terminal', { focusKeyboard: true })}
           />
           {answeredNote !== null ? (

@@ -4,12 +4,21 @@
  * selector the bootstrap keys on.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { ReadBoardProjectSummary } from '@kangentic/protocol';
+import type { CapabilityVerb, ReadBoardProjectSummary } from '@kangentic/protocol';
 import {
   findTaskById,
   selectColumnsOrdered,
+  selectAttachmentsOffered,
   selectBoardListsLiveSession,
+  selectBoardsOff,
   selectColumnTaskCount,
+  selectCommandTerminalsLive,
+  selectCommandTerminalsOffered,
+  selectEarlierConversationsLive,
+  selectEarlierConversationsOffered,
+  selectGrantKnown,
+  selectIsGranted,
+  selectResumeOnOpenOffered,
   selectLiveSessionIds,
   selectProjectAccentColor,
   selectTaskColumn,
@@ -439,6 +448,194 @@ describe('boardStore', () => {
       const task = boardTaskFixture({ session_id: null, ...overrides });
 
       expect(sessionlessTaskStatus(task)).toBe(expected);
+    });
+  });
+});
+
+/**
+ * The grant (protocol 0.33.0): absent means an older desktop, which grants
+ * every verb; an empty array means a desktop that granted nothing. Those two
+ * must never read alike.
+ */
+describe('boardStore - the capability grant', () => {
+  const state = () => useBoardStore.getState();
+
+  beforeEach(() => {
+    useBoardStore.getState().reset();
+  });
+
+  it('starts unknown: every verb reads as granted and boards are on', () => {
+    expect(state().grantedCapabilities).toBeUndefined();
+    expect(selectGrantKnown(state())).toBe(false);
+    expect(selectIsGranted(state(), 'move-task')).toBe(true);
+    expect(selectBoardsOff(state())).toBe(false);
+  });
+
+  it('reads a snapshot with no grant as unknown, and an empty grant as nothing granted', () => {
+    state().applyBoardSnapshot(boardSnapshotFixture({ projectId: 'project-1' }));
+    expect(selectGrantKnown(state())).toBe(false);
+    expect(selectIsGranted(state(), 'read-board')).toBe(true);
+
+    state().applyBoardSnapshot(boardSnapshotFixture({ projectId: 'project-1', grantedCapabilities: [] }));
+    expect(state().grantedCapabilities).toEqual([]);
+    expect(selectGrantKnown(state())).toBe(true);
+    expect(selectIsGranted(state(), 'read-board')).toBe(false);
+    expect(selectBoardsOff(state())).toBe(true);
+  });
+
+  it('reads only the verbs a snapshot names as granted', () => {
+    state().applyBoardSnapshot(boardSnapshotFixture({ projectId: 'project-1', grantedCapabilities: ['read-board', 'read-stream'] }));
+
+    expect(selectIsGranted(state(), 'read-stream')).toBe(true);
+    expect(selectIsGranted(state(), 'move-task')).toBe(false);
+    expect(selectBoardsOff(state())).toBe(false);
+  });
+
+  it('goes back to unknown when a later snapshot carries no grant', () => {
+    state().applyBoardSnapshot(boardSnapshotFixture({ projectId: 'project-1', grantedCapabilities: ['read-board'] }));
+    state().applyBoardSnapshot(boardSnapshotFixture({ projectId: 'project-1' }));
+
+    expect(state().grantedCapabilities).toBeUndefined();
+    expect(selectIsGranted(state(), 'move-task')).toBe(true);
+  });
+
+  it('keeps the stored array when a snapshot repeats the same verbs, in any order', () => {
+    state().applyBoardSnapshot(boardSnapshotFixture({ projectId: 'project-1', grantedCapabilities: ['read-board', 'read-stream'] }));
+    const stored = state().grantedCapabilities;
+
+    state().applyBoardSnapshot(boardSnapshotFixture({ projectId: 'project-1', grantedCapabilities: ['read-stream', 'read-board'] }));
+
+    expect(state().grantedCapabilities).toBe(stored);
+  });
+
+  it('replaces the stored array when the verbs change', () => {
+    state().applyBoardSnapshot(boardSnapshotFixture({ projectId: 'project-1', grantedCapabilities: ['read-board'] }));
+    const stored = state().grantedCapabilities;
+
+    state().applyBoardSnapshot(boardSnapshotFixture({ projectId: 'project-1', grantedCapabilities: ['read-board', 'move-task'] }));
+
+    expect(state().grantedCapabilities).not.toBe(stored);
+    expect(selectIsGranted(state(), 'move-task')).toBe(true);
+  });
+
+  it('markNotGranted dims one verb at once, even with the grant unknown, and leaves the others', () => {
+    state().markNotGranted('move-task');
+
+    expect(selectIsGranted(state(), 'move-task')).toBe(false);
+    expect(selectIsGranted(state(), 'read-board')).toBe(true);
+    expect(selectGrantKnown(state())).toBe(false);
+  });
+
+  it('markNotGranted of an already refused verb keeps the same set (no wasted re-render)', () => {
+    state().markNotGranted('move-task');
+    const refused = state().refusedCapabilities;
+
+    state().markNotGranted('move-task');
+
+    expect(state().refusedCapabilities).toBe(refused);
+  });
+
+  it('a refusal outranks a snapshot grant that still names the verb, until the next snapshot clears it', () => {
+    state().applyBoardSnapshot(boardSnapshotFixture({ projectId: 'project-1', grantedCapabilities: ['read-board', 'move-task'] }));
+    state().markNotGranted('move-task');
+    expect(selectIsGranted(state(), 'move-task')).toBe(false);
+
+    state().applyBoardSnapshot(boardSnapshotFixture({ projectId: 'project-1', grantedCapabilities: ['read-board', 'move-task'] }));
+
+    expect(state().refusedCapabilities.size).toBe(0);
+    expect(selectIsGranted(state(), 'move-task')).toBe(true);
+  });
+
+  it('reads boards as off after a read-board refusal', () => {
+    state().markNotGranted('read-board');
+
+    expect(selectBoardsOff(state())).toBe(true);
+  });
+
+  it('reset clears both the grant and the refused set', () => {
+    state().applyBoardSnapshot(boardSnapshotFixture({ projectId: 'project-1', grantedCapabilities: [] }));
+    state().markNotGranted('move-task');
+
+    state().reset();
+
+    expect(state().grantedCapabilities).toBeUndefined();
+    expect(state().refusedCapabilities.size).toBe(0);
+    expect(selectIsGranted(state(), 'move-task')).toBe(true);
+  });
+
+  describe('the shown and live feature selectors', () => {
+    const PROJECT = 'project-1';
+    const flagsOff = { commandTerminalsOffered: false, earlierConversationsOffered: false, resumeOnOpenOffered: false, attachmentsOffered: false };
+    const flagsOn = { commandTerminalsOffered: true, earlierConversationsOffered: true, resumeOnOpenOffered: true, attachmentsOffered: true };
+
+    const seed = (flags: typeof flagsOn, grantedCapabilities?: CapabilityVerb[]): void => {
+      state().applyBoardSnapshot(boardSnapshotFixture({ projectId: PROJECT, ...flags, grantedCapabilities }));
+    };
+
+    it('with the grant unknown, the snapshot flag decides both shown and live', () => {
+      seed(flagsOff);
+      expect(selectCommandTerminalsOffered(state(), PROJECT)).toBe(false);
+      expect(selectCommandTerminalsLive(state(), PROJECT)).toBe(false);
+      expect(selectEarlierConversationsOffered(state(), PROJECT)).toBe(false);
+      expect(selectEarlierConversationsLive(state(), PROJECT)).toBe(false);
+      expect(selectAttachmentsOffered(state(), PROJECT)).toBe(false);
+
+      seed(flagsOn);
+      expect(selectCommandTerminalsOffered(state(), PROJECT)).toBe(true);
+      expect(selectCommandTerminalsLive(state(), PROJECT)).toBe(true);
+      expect(selectEarlierConversationsOffered(state(), PROJECT)).toBe(true);
+      expect(selectEarlierConversationsLive(state(), PROJECT)).toBe(true);
+      expect(selectAttachmentsOffered(state(), PROJECT)).toBe(true);
+    });
+
+    it('with the grant known, a false flag still counts as shown, but is live only if granted', () => {
+      seed(flagsOff, ['read-board', 'command-terminal', 'upload-attachment']);
+
+      expect(selectCommandTerminalsOffered(state(), PROJECT)).toBe(true);
+      expect(selectEarlierConversationsOffered(state(), PROJECT)).toBe(true);
+      // A desktop that sends the grant serves every one of these, so the flag no
+      // longer decides: live is shown AND granted.
+      expect(selectCommandTerminalsLive(state(), PROJECT)).toBe(true);
+      expect(selectEarlierConversationsLive(state(), PROJECT)).toBe(true);
+      expect(selectAttachmentsOffered(state(), PROJECT)).toBe(true);
+    });
+
+    it('with the grant known and the verb not granted, the feature is shown and dimmed', () => {
+      seed(flagsOn, ['read-board']);
+
+      expect(selectCommandTerminalsOffered(state(), PROJECT)).toBe(true);
+      expect(selectCommandTerminalsLive(state(), PROJECT)).toBe(false);
+      expect(selectEarlierConversationsOffered(state(), PROJECT)).toBe(true);
+      expect(selectEarlierConversationsLive(state(), PROJECT)).toBe(false);
+      expect(selectAttachmentsOffered(state(), PROJECT)).toBe(false);
+    });
+
+    it('with the grant unknown, a refusal dims a feature the flag offers', () => {
+      seed(flagsOn);
+      state().markNotGranted('command-terminal');
+
+      expect(selectCommandTerminalsOffered(state(), PROJECT)).toBe(true);
+      expect(selectCommandTerminalsLive(state(), PROJECT)).toBe(false);
+    });
+
+    it('resume on open needs both the flag and start-session', () => {
+      seed(flagsOn);
+      expect(selectResumeOnOpenOffered(state(), PROJECT)).toBe(true);
+
+      seed(flagsOn, ['read-board']);
+      expect(selectResumeOnOpenOffered(state(), PROJECT)).toBe(false);
+
+      seed(flagsOff, ['read-board', 'start-session']);
+      expect(selectResumeOnOpenOffered(state(), PROJECT)).toBe(false);
+    });
+
+    it('reads nothing for an unknown project or a null one', () => {
+      seed(flagsOn, ['command-terminal']);
+
+      expect(selectCommandTerminalsOffered(state(), 'project-unknown')).toBe(false);
+      expect(selectCommandTerminalsLive(state(), 'project-unknown')).toBe(false);
+      expect(selectCommandTerminalsOffered(state(), null)).toBe(false);
+      expect(selectResumeOnOpenOffered(state(), null)).toBe(false);
     });
   });
 });

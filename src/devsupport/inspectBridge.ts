@@ -101,6 +101,12 @@ export async function buildInspectPayload(request: Pick<InspectRequest, 'kind' |
         board: {
           projects: boards.projects.map((project) => project.id),
           pendingMoves: boards.pendingMoves.length,
+          // This phone's grant (protocol 0.33.0): the last snapshot's set,
+          // null for a desktop that sends none (every verb granted), and the
+          // verbs refused `not-granted` since, which is how a phone with
+          // Boards off learns what else it lost.
+          grantedCapabilities: boards.grantedCapabilities ?? null,
+          refusedCapabilities: [...boards.refusedCapabilities],
           tasksByProject: Object.fromEntries(
             Object.entries(boards.boardsByProjectId).map(([projectId, board]) => [
               projectId,

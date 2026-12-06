@@ -27,6 +27,7 @@ import { join } from 'node:path';
 import {
   base64UrlDecode,
   bytesToHex,
+  capabilitiesForLevel,
   createKKHandshake,
   createPairingResponderHandshake,
   decodeMessage,
@@ -39,7 +40,9 @@ import {
   FrameTag,
   generateX25519KeyPair,
   hexToBytes,
+  isCapabilityVerb,
   MAX_FRAME_LENGTH,
+  NOT_GRANTED_ERROR_CODE,
   openPairingConfirm,
   PROTOCOL_VERSION,
   randomBytes,
@@ -474,6 +477,27 @@ function projectBoardSnapshot(snapshot, view) {
   };
 }
 
+/**
+ * The `/grant` magic command (task #177, protocol 0.33.0): what the desktop's
+ * Edit phone dialog sets, typed into the composer. `/grant view` and
+ * `/grant full` are its two levels; `/grant custom:<verb>,<verb>` names the
+ * set outright. Returns the verbs, or null when the text is not the command.
+ *
+ * A copy of src/devsupport/grantCommand.ts's parser (this script cannot import
+ * TypeScript), so change the two together.
+ */
+function parseGrantCommand(text) {
+  const match = /^\/grant\s+(view|full|custom:([a-z,-]*))$/.exec(text.trim());
+  if (match === null) return null;
+  if (match[1] === 'view' || match[1] === 'full') return capabilitiesForLevel(match[1]);
+  const verbs = [];
+  for (const verb of (match[2] ?? '').split(',').filter((named) => named.length > 0)) {
+    if (!isCapabilityVerb(verb)) return null;
+    if (!verbs.includes(verb)) verbs.push(verb);
+  }
+  return verbs;
+}
+
 function stubTranscript() {
   return [
     { kind: 'user', uuid: 'stub-user-1', ts: Date.now() - 60000, text: 'Fix the login redirect bug and add a regression test.' },
@@ -728,6 +752,13 @@ function runSession(relayUrl, desktopStatic, phoneStaticPublicKey, scale) {
     let refuseStreamSubscribes = false;
     let refusedStreamSubscribeCount = 0;
     let recoveryMarkerPending = false;
+    // The /grant magic command (task #177, protocol 0.33.0): the verbs this
+    // phone may use, or null for no grant sent, which is what an older desktop
+    // sends and what every other flow runs under. Set, the stub does what a
+    // desktop that narrowed the phone does: the snapshot carries the grant,
+    // every other verb is refused `not-granted`, and a lost verb's feed goes
+    // quiet. Per session, so the next flow's launchApp restores Full control.
+    let grantedVerbs = null;
     // Board statefulness: mutations from board-tool-write / move-task overlay
     // the canned snapshot so Maestro can assert create/edit/move/delete.
     const boardMutations = { patches: new Map(), deleted: new Set(), created: [] };
@@ -760,6 +791,9 @@ function runSession(relayUrl, desktopStatic, phoneStaticPublicKey, scale) {
       refuseStreamSubscribes = false;
       refusedStreamSubscribeCount = 0;
       recoveryMarkerPending = false;
+      // A flow that narrowed the phone would leave every later flow without
+      // the controls it taps (grant-narrowed.yaml ends under View only).
+      grantedVerbs = null;
       // A prompt left pending by a flow that ends without resolving it
       // (launchApp force-stops rather than answering) must not carry into
       // the next flow's fixture - same cross-flow-contamination class as the
@@ -806,7 +840,31 @@ function runSession(relayUrl, desktopStatic, phoneStaticPublicKey, scale) {
     }
 
     function sendEvent(event) {
+      if (!grantCarriesEvent(event)) return;
       sendSafe({ type: 'event', event }, 'an event send');
+    }
+
+    function isGranted(verb) {
+      return grantedVerbs === null || grantedVerbs.includes(verb);
+    }
+
+    /**
+     * Whether the phone still has the feed this event rides: the desktop closes
+     * a lost verb's subscriptions. `grant-changed` always goes, since the
+     * desktop sends it to a phone with no board feed left.
+     */
+    function grantCarriesEvent(event) {
+      if (event.kind === 'board') return event.payload.change === 'grant-changed' || isGranted('read-board');
+      if (event.kind === 'transcript' || event.kind === 'terminal' || event.kind === 'terminal-resize' || event.kind === 'activity') {
+        return isGranted('read-stream');
+      }
+      return true;
+    }
+
+    /** The grant on a board snapshot, with the one offered flag the stub sends set from it, as the desktop's read-board does. */
+    function withGrant(snapshot) {
+      if (grantedVerbs === null) return snapshot;
+      return { ...snapshot, grantedCapabilities: [...grantedVerbs], attachmentsOffered: grantedVerbs.includes('upload-attachment') };
     }
 
     function emitPtyResize() {
@@ -1053,6 +1111,13 @@ function runSession(relayUrl, desktopStatic, phoneStaticPublicKey, scale) {
         return null;
       };
 
+      // The desktop's capability router checks the grant before any handler
+      // runs (protocol 0.33.0), unsubscribes included.
+      if (!isGranted(verb)) {
+        console.log(`[grant] refused ${verb}: not granted`);
+        return failWithCode(NOT_GRANTED_ERROR_CODE, `Device is not authorized for verb: ${verb}`);
+      }
+
       switch (verb) {
         case 'read-board': {
           if (!payload.projectId) return ok({ projects: [STUB_PROJECT, ...scaleProjects(scale)] });
@@ -1063,7 +1128,7 @@ function runSession(relayUrl, desktopStatic, phoneStaticPublicKey, scale) {
             if (payload.action === 'archived') {
               return ok({ projectId: payload.projectId, archivedTasks: [], archivedTotalCount: 0, summariesByTaskId: {} });
             }
-            return ok(projectBoardSnapshot(scaleBoardSnapshot(payload.projectId, scale), payload.view));
+            return ok(withGrant(projectBoardSnapshot(scaleBoardSnapshot(payload.projectId, scale), payload.view)));
           }
           if (payload.action === 'archived') {
             // One page, newest-archived first, honouring limit/offset so the
@@ -1078,7 +1143,7 @@ function runSession(relayUrl, desktopStatic, phoneStaticPublicKey, scale) {
               summariesByTaskId: stubArchivedSummaries(),
             });
           }
-          return ok(projectBoardSnapshot(applyBoardMutations(stubBoardSnapshot(activeSessionId)), payload.view));
+          return ok(withGrant(projectBoardSnapshot(applyBoardMutations(stubBoardSnapshot(activeSessionId)), payload.view)));
         }
         case 'read-stream': {
           if (payload.action === 'unsubscribe') {
@@ -1188,6 +1253,26 @@ function runSession(relayUrl, desktopStatic, phoneStaticPublicKey, scale) {
             const refusal = uploadRefusal(payload.uploadIds);
             if (refusal !== null) return refusal();
             console.log(`[message] with ${payload.uploadIds.length} file(s) pasted ahead of the text`);
+          }
+          {
+            const grantCommand = parseGrantCommand(payload.text);
+            if (grantCommand !== null) {
+              grantedVerbs = grantCommand;
+              console.log(`[grant] now ${grantCommand.length === 0 ? 'nothing' : grantCommand.join(',')}`);
+              // The desktop closes the feeds a lost verb opened.
+              if (!isGranted('read-stream')) {
+                streamSubscribed = false;
+                codexStreamSubscribed = false;
+              }
+              // Announced a beat later, as the desktop's lands after the dialog's
+              // save: to every project, as it does when no board is watched.
+              setTimeout(() => {
+                for (const project of [STUB_PROJECT, ...scaleProjects(scale)]) {
+                  sendEvent({ kind: 'board', projectId: project.id, payload: { change: 'grant-changed', ids: [] } });
+                }
+              }, 50);
+              return ok({ delivered: true });
+            }
           }
           if (payload.text.trim() === '/respawn') {
             respawnActiveSession();

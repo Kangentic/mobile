@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type {
   BoardColumnWire,
   BoardTaskWire,
+  CapabilityVerb,
   CommandTerminalWire,
   PriorityLevelWire,
   ReadBoardArchivedResponsePayload,
@@ -55,9 +56,11 @@ export interface ProjectBoard {
   commandTerminals: CommandTerminalWire[];
   /**
    * Whether this desktop serves `command-terminal` AND this phone holds it
-   * (protocol 0.20.0). The phone keeps no grant list, so this one flag decides
-   * whether the Board header offers Terminals at all, the way `pausable` gates
-   * Pause. Absent on the wire (an older desktop) reads false.
+   * (protocol 0.20.0). Against a desktop that sends no grant (pre-0.33.0) this
+   * one flag decides whether the Board header offers Terminals at all, the
+   * way `pausable` gates Pause. Absent on the wire (an older desktop) reads
+   * false. Read it through `selectCommandTerminalsOffered` /
+   * `selectCommandTerminalsLive`, which weigh it against the grant.
    */
   commandTerminalsOffered: boolean;
   /**
@@ -156,7 +159,28 @@ export interface PendingTaskRemoval {
   removedTask: BoardTaskWire;
 }
 
-interface BoardStoreState {
+/**
+ * What this phone may do, as far as it knows (protocol 0.33.0). Device-wide,
+ * so it sits beside the boards rather than on each one.
+ */
+export interface GrantState {
+  /**
+   * The verbs the desktop granted this phone, from the latest board snapshot.
+   * `undefined` means the desktop sends no grant (pre-0.33.0), where every
+   * phone holds every verb, and is never the same as `[]`, a phone narrowed to
+   * nothing. While Boards is off no snapshot can arrive, so this stays at its
+   * last value and `refusedCapabilities` corrects it verb by verb.
+   */
+  grantedCapabilities: readonly CapabilityVerb[] | undefined;
+  /**
+   * Verbs a `not-granted` refusal has named since the last snapshot: the
+   * desktop narrowed the phone and the phone heard of it from a tap before
+   * the `grant-changed` re-read landed. A snapshot clears it, being newer.
+   */
+  refusedCapabilities: ReadonlySet<CapabilityVerb>;
+}
+
+interface BoardStoreState extends GrantState {
   projects: ReadBoardProjectSummary[];
   boardsByProjectId: Record<string, ProjectBoard>;
   /**
@@ -207,8 +231,13 @@ interface BoardStoreState {
   applyOptimisticRemoval: (removal: { projectId: string; taskId: string }) => string | null;
   commitRemoval: (removalId: string) => void;
   rollbackRemoval: (removalId: string) => void;
+  /** Records a `not-granted` refusal of `verb`, so its controls dim before the next snapshot says so. */
+  markNotGranted: (verb: CapabilityVerb) => void;
   reset: () => void;
 }
+
+/** Shared empty value, so a store with no refusals hands selectors a stable set. */
+const NO_REFUSED_CAPABILITIES: ReadonlySet<CapabilityVerb> = new Set();
 
 /** Shared empty value, so a project with no page yet still has a shape to read. */
 const EMPTY_ARCHIVED: ArchivedTasks = { tasks: [], totalCount: 0, summariesByTaskId: {}, nextOffset: 0, loading: false };
@@ -285,8 +314,16 @@ export const useBoardStore = create<BoardStoreState>((set, get) => ({
   archivedByProjectId: {},
   archivedProjectOrder: [],
   projectGroups: [],
+  grantedCapabilities: undefined,
+  refusedCapabilities: NO_REFUSED_CAPABILITIES,
 
   applyProjectList: (projects, groups) => set({ projects, projectGroups: groups ?? [] }),
+
+  markNotGranted: (verb) =>
+    set((state) => {
+      if (state.refusedCapabilities.has(verb)) return state;
+      return { refusedCapabilities: new Set([...state.refusedCapabilities, verb]) };
+    }),
 
   selectProject: (projectId) => set({ selectedProjectId: projectId }),
 
@@ -444,6 +481,15 @@ export const useBoardStore = create<BoardStoreState>((set, get) => ({
       return {
         boardsByProjectId: { ...state.boardsByProjectId, [snapshot.projectId]: board },
         hasHydratedSnapshot: true,
+        // Device-wide, so the latest snapshot of any project wins. Absent means
+        // a desktop that sends no grant, so it goes back to undefined rather
+        // than keeping a narrowing that desktop no longer reports. The stored
+        // array is kept when the verbs did not change, so a subscriber to it
+        // does not re-run on every board refresh.
+        grantedCapabilities: sameGrant(state.grantedCapabilities, snapshot.grantedCapabilities)
+          ? state.grantedCapabilities
+          : snapshot.grantedCapabilities,
+        refusedCapabilities: NO_REFUSED_CAPABILITIES,
       };
     }),
 
@@ -580,8 +626,51 @@ export const useBoardStore = create<BoardStoreState>((set, get) => ({
       archivedByProjectId: {},
       archivedProjectOrder: [],
       projectGroups: [],
+      // Unpair or a new pairing: the next desktop says its own grant. A
+      // reconnect to the same desktop never comes here, so its controls do not
+      // flash live while the first snapshot is in flight.
+      grantedCapabilities: undefined,
+      refusedCapabilities: NO_REFUSED_CAPABILITIES,
     }),
 }));
+
+/**
+ * Whether two grants hold the same verbs, as sets. Inclusion both ways, not a
+ * length check: the protocol's parser drops unknown verbs but never removes a
+ * repeat, so `['a', 'a']` then `['a', 'b']` is the same length yet a new grant.
+ */
+function sameGrant(
+  previous: readonly CapabilityVerb[] | undefined,
+  next: readonly CapabilityVerb[] | undefined,
+): boolean {
+  if (previous === undefined || next === undefined) return previous === next;
+  return previous.every((verb) => next.includes(verb)) && next.every((verb) => previous.includes(verb));
+}
+
+/**
+ * Whether this phone may use `verb`, as far as it knows: not refused since the
+ * last snapshot, and in the snapshot's grant, or no grant was sent at all (an
+ * older desktop grants every verb).
+ */
+export function selectIsGranted(state: GrantState, verb: CapabilityVerb): boolean {
+  if (state.refusedCapabilities.has(verb)) return false;
+  return state.grantedCapabilities === undefined || state.grantedCapabilities.includes(verb);
+}
+
+/** Whether the desktop told this phone its grant (protocol 0.33.0). */
+export function selectGrantKnown(state: GrantState): boolean {
+  return state.grantedCapabilities !== undefined;
+}
+
+/** Whether this phone may not read boards, so the Agents feed and the Board say so instead of loading. */
+export function selectBoardsOff(state: GrantState): boolean {
+  return !selectIsGranted(state, 'read-board');
+}
+
+/** Whether this phone may use `verb`; re-renders only when that answer changes. */
+export function useGranted(verb: CapabilityVerb): boolean {
+  return useBoardStore((state) => selectIsGranted(state, verb));
+}
 
 /**
  * Visible columns in board order (archived and ghost columns are
@@ -746,40 +835,68 @@ export function selectCommandTerminals(
   return state.boardsByProjectId[projectId]?.commandTerminals ?? NO_COMMAND_TERMINALS;
 }
 
-/** Whether the project's desktop offers Command Terminals to this phone (protocol 0.20.0); false until a snapshot says so. */
-export function selectCommandTerminalsOffered(
-  state: { boardsByProjectId: Record<string, ProjectBoard> },
-  projectId: string | null,
-): boolean {
+type OfferState = GrantState & { boardsByProjectId: Record<string, ProjectBoard> };
+
+type OfferFlag = 'commandTerminalsOffered' | 'earlierConversationsOffered' | 'resumeOnOpenOffered' | 'attachmentsOffered';
+
+/**
+ * Whether a feature behind a snapshot flag is there to draw. Each flag is
+ * "the desktop serves it AND this phone holds the verb", so against a desktop
+ * that sends no grant a false flag cannot say which, and the feature stays
+ * hidden as it always has. A desktop that sends the grant serves every one of
+ * them (they all predate 0.33.0), so there the feature is drawn, and its
+ * control dims on the grant instead (`offerLive`). False until the project's
+ * first snapshot.
+ */
+function offerShown(state: OfferState, projectId: string | null, flag: OfferFlag): boolean {
   if (projectId === null) return false;
-  return state.boardsByProjectId[projectId]?.commandTerminalsOffered ?? false;
+  const board = state.boardsByProjectId[projectId];
+  if (board === undefined) return false;
+  return selectGrantKnown(state) || board[flag];
 }
 
-/** Whether the project's desktop offers the Earlier list and its resume (protocol 0.24.0); false until a snapshot says so. */
-export function selectEarlierConversationsOffered(
-  state: { boardsByProjectId: Record<string, ProjectBoard> },
-  projectId: string | null,
-): boolean {
-  if (projectId === null) return false;
-  return state.boardsByProjectId[projectId]?.earlierConversationsOffered ?? false;
+/** Whether a feature behind a snapshot flag may be used now: drawn, and its verb granted. */
+function offerLive(state: OfferState, projectId: string | null, flag: OfferFlag, verb: CapabilityVerb): boolean {
+  return offerShown(state, projectId, flag) && selectIsGranted(state, verb);
 }
 
-/** Whether the project's desktop offers the resume on open (protocol 0.28.0); false until a snapshot says so. */
-export function selectResumeOnOpenOffered(
-  state: { boardsByProjectId: Record<string, ProjectBoard> },
-  projectId: string | null,
-): boolean {
-  if (projectId === null) return false;
-  return state.boardsByProjectId[projectId]?.resumeOnOpenOffered ?? false;
+/**
+ * Whether the Board header draws Terminals (protocol 0.20.0). On a narrowed
+ * phone it is drawn and dimmed (`selectCommandTerminalsLive`), so the phone
+ * still shows what Kangentic can do.
+ */
+export function selectCommandTerminalsOffered(state: OfferState, projectId: string | null): boolean {
+  return offerShown(state, projectId, 'commandTerminalsOffered');
 }
 
-/** Whether the project's desktop takes files from this phone (protocol 0.32.0); false until a snapshot says so. */
-export function selectAttachmentsOffered(
-  state: { boardsByProjectId: Record<string, ProjectBoard> },
-  projectId: string | null,
-): boolean {
+/** Whether Terminals may be used: drawn, and `command-terminal` granted. */
+export function selectCommandTerminalsLive(state: OfferState, projectId: string | null): boolean {
+  return offerLive(state, projectId, 'commandTerminalsOffered', 'command-terminal');
+}
+
+/** Whether the Terminals sheet draws its Earlier list (protocol 0.24.0). */
+export function selectEarlierConversationsOffered(state: OfferState, projectId: string | null): boolean {
+  return offerShown(state, projectId, 'earlierConversationsOffered');
+}
+
+/** Whether the Earlier list may be read and resumed from: drawn, and `command-terminal` granted. Gates the reads too. */
+export function selectEarlierConversationsLive(state: OfferState, projectId: string | null): boolean {
+  return offerLive(state, projectId, 'earlierConversationsOffered', 'command-terminal');
+}
+
+/** Whether the resume on open may be sent (protocol 0.28.0): the desktop offers it and `start-session` is granted. Nothing draws it. */
+export function selectResumeOnOpenOffered(state: OfferState, projectId: string | null): boolean {
   if (projectId === null) return false;
-  return state.boardsByProjectId[projectId]?.attachmentsOffered ?? false;
+  return (state.boardsByProjectId[projectId]?.resumeOnOpenOffered ?? false) && selectIsGranted(state, 'start-session');
+}
+
+/**
+ * Whether the paperclip is live (protocol 0.32.0): the desktop takes files and
+ * `upload-attachment` is granted. The paperclip is drawn either way, dimmed
+ * when this is false, so the quick keys keep their seven slots.
+ */
+export function selectAttachmentsOffered(state: OfferState, projectId: string | null): boolean {
+  return offerLive(state, projectId, 'attachmentsOffered', 'upload-attachment');
 }
 
 /** The project's priority scale (protocol 0.28.0), the stored array itself, or null when no snapshot carried one. */

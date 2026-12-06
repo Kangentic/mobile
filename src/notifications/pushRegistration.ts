@@ -79,6 +79,37 @@ export function getPushRegistrationStatus(): PushRegistrationStatus {
   return registrationStatus;
 }
 
+const statusListeners = new Set<() => void>();
+
+/**
+ * Calls `listener` whenever the status changes, so the Settings status line
+ * (useSyncExternalStore) follows a grant change at once rather than at the
+ * next screen focus.
+ */
+export function subscribePushRegistrationStatus(listener: () => void): () => void {
+  statusListeners.add(listener);
+  return () => {
+    statusListeners.delete(listener);
+  };
+}
+
+function setRegistrationStatus(nextStatus: PushRegistrationStatus): void {
+  if (registrationStatus === nextStatus) return;
+  registrationStatus = nextStatus;
+  for (const listener of statusListeners) listener();
+}
+
+/**
+ * The desktop took Notifications from this phone (protocol 0.33.0's grant):
+ * it has already removed the registration on its side, so this process stops
+ * believing it is registered, and a later grant registers afresh.
+ */
+export function markPushRegistrationNotGranted(): void {
+  registeredThisProcess = false;
+  lastRegisteredCategories = null;
+  setRegistrationStatus('capability-denied');
+}
+
 /** The categories the user currently wants pushed, in PUSH_CATEGORIES order. */
 function enabledCategories(): PushCategory[] {
   const enabledMap = useSettingsStore.getState().pushCategoriesEnabled;
@@ -161,7 +192,7 @@ async function registerOnce(verbs: PushRegistrarVerbs | null, unregisterGenerati
   const unregisteredSinceQueued = (): boolean => unregisterGeneration !== unregisterGenerationAtQueue;
   try {
     if (!verbs) {
-      registrationStatus = 'not-connected';
+      setRegistrationStatus('not-connected');
       return;
     }
 
@@ -173,7 +204,7 @@ async function registerOnce(verbs: PushRegistrarVerbs | null, unregisterGenerati
     } catch {
       // On Android without google-services.json this throws; treat remote
       // push as unavailable and keep booting.
-      registrationStatus = 'unavailable-no-fcm';
+      setRegistrationStatus('unavailable-no-fcm');
       return;
     }
 
@@ -217,7 +248,7 @@ async function registerOnce(verbs: PushRegistrarVerbs | null, unregisterGenerati
       // re-pair in this process registers afresh.
       if (unregisteredSinceQueued()) return;
       if (response.registered) {
-        registrationStatus = 'registered';
+        setRegistrationStatus('registered');
         registeredThisProcess = true;
         lastRegisteredCategories = categories;
         await setLastRegisteredExpoToken(expoPushToken);
@@ -228,12 +259,12 @@ async function registerOnce(verbs: PushRegistrarVerbs | null, unregisterGenerati
         const identityPublicKey = await getPushIdentityPublicKey();
         if (identityPublicKey) await persistNsePushIdentityPublicKey(identityPublicKey);
       } else {
-        registrationStatus = 'capability-denied';
+        setRegistrationStatus('capability-denied');
       }
     } catch (error) {
       // An old desktop (no register-push verb) or a revoked grant answers
       // with a CapabilityError; anything else is a transport-level failure.
-      registrationStatus = error instanceof CapabilityError ? 'capability-denied' : 'not-connected';
+      setRegistrationStatus(error instanceof CapabilityError ? 'capability-denied' : 'not-connected');
     }
   } catch {
     // A SecureStore failure loading/persisting the key or token cache:
@@ -250,7 +281,7 @@ async function registerOnce(verbs: PushRegistrarVerbs | null, unregisterGenerati
  * registration with the new one until the next app restart.
  */
 export function resetPushRegistrationProcessState(): void {
-  registrationStatus = 'pending';
+  setRegistrationStatus('pending');
   registeredThisProcess = false;
   lastRegisteredCategories = null;
 }
