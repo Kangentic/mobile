@@ -36,7 +36,7 @@ const config: ExpoConfig = {
   name: 'Kangentic',
   slug: 'mobile',
   owner: 'kangentic',
-  version: '1.8.0',
+  version: '1.9.0',
   orientation: 'portrait',
   scheme: ['kangentic-pair', 'kangentic'],
   userInterfaceStyle: 'dark',
@@ -337,7 +337,16 @@ const config: ExpoConfig = {
     // create-task timeout that re-reads the board instead of reading as
     // "Create failed" (Sentry MOBILE-P). App Privacy declares Coarse Location
     // from this release on, published 2026-12-06 before this build was cut.
-    buildNumber: '29',
+    //
+    // 30 is the v1.9.0 release cut 2026-12-07, for an App Store submission. 29
+    // is spent, tagged ios-b29. 1.8.0 was still in App Review when this was cut,
+    // so this build goes to the App Store once 1.8.0 is live. No native
+    // dependency moved. The rest is cross-platform: the controls a phone was not
+    // granted are dimmed (protocol 0.33.0's grantedCapabilities, task #177), and
+    // usage analytics send first_launch once per install (task #178). No App
+    // Privacy change: first_launch falls inside Product Interaction, already
+    // declared.
+    buildNumber: '30',
     infoPlist: {
       // US export-compliance declaration. `false` asserts the app uses only
       // EXEMPT encryption, which is what App Store Connect stops asking about.
@@ -667,13 +676,19 @@ const config: ExpoConfig = {
     // above. Data safety declares Approximate location, and deletion by
     // request, from this release on (sent for review 2026-12-06).
     //
+    // 27 is the v1.9.0 release cut 2026-12-07, going to the PRODUCTION track as
+    // a full release. 26 is spent, tagged android-vc26. Nothing in it is
+    // Android-only; it is the cross-platform list on ios.buildNumber's 30
+    // above. No Data safety change: first_launch falls inside App interactions,
+    // already declared.
+    //
     // Keep this list current on the way OUT of a release, not the way in. The
     // iOS half of this file carried a stale "1 and 2 are spent, hence 3" note
     // into 2026-07-28 and cost a failed release run, because build 3 had in
     // fact already been uploaded. scripts/checkPlayVersionCode.mjs catches a
     // duplicate, but only in the submit job, which is after the ~25 minute
     // build AND after the approval gate.
-    versionCode: 26,
+    versionCode: 27,
     adaptiveIcon: {
       foregroundImage: './assets/brand/adaptive-icon-foreground.png',
       backgroundImage: './assets/brand/adaptive-icon-background.png',
