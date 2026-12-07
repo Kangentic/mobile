@@ -610,7 +610,8 @@ describe('settingsStore - usage analytics', () => {
 
     expect(useSettingsStore.getState().hydrated).toBe(true);
     expect(useSettingsStore.getState().analyticsId).toBeNull();
-    // A fresh install whose ID was not kept is not counted: the next launch makes the ID, and that one is its first.
+    // A fresh install whose ID was not kept is not counted now: the launch that stores one is its first,
+    // unless a setting was saved in between.
     expect(useSettingsStore.getState().isFirstLaunch).toBe(false);
   });
 

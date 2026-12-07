@@ -259,6 +259,21 @@ describe('the install\'s first launch', () => {
     expect(firstLaunches[0].payload.data).toBeUndefined();
   });
 
+  it('holds first_launch for a pairing still unknown at start, then sends it once the phone reads as unpaired', async () => {
+    const loaded = await loadDoor();
+    // No seedState: the channel store is still 'unknown', as it is while the trust anchor loads.
+    loaded.useSettingsStore.setState({ hydrated: true, analyticsId: ANALYTICS_ID, usageAnalyticsEnabled: true, isFirstLaunch: true });
+
+    // The screen tracker reports before settings hydrate, so before start.
+    loaded.door.reportAnalyticsScreen(['(tabs)']);
+    loaded.door.startAnalytics();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    loaded.useChannelStore.getState().setPairedState('unpaired');
+
+    expect(sentEventNames()).toEqual([undefined, 'first_launch', 'app_launch']);
+  });
+
   it('never sends first_launch on a launch that read its ID back', async () => {
     const loaded = await loadDoor();
     seedState(loaded, { firstLaunch: false });
