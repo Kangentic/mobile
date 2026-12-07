@@ -1,6 +1,6 @@
 # Kangentic Privacy Policy
 
-Last updated: 2026-12-04
+Last updated: 2026-12-06
 
 Kangentic Mobile is a remote-control companion for agent sessions running in the desktop
 Kangentic app. This policy explains what the app accesses and why.
@@ -113,11 +113,12 @@ entirely and send nothing.
 ## Usage analytics
 
 Official builds send usage analytics to Kangentic's own server, which runs Umami, an open-source
-analytics platform. They say which screens you open and when you answer a prompt, send a message,
-send a photo or file, create or move a task, pair with a desktop (and whether through our relay or
-your own), or open a notification (and which kind of alert it was, such as input required), with
-the app version, your phone's OS version and screen size, and your language. Never what you type,
-what your agents do, or which task, project or desktop.
+analytics platform. They say which screens you open, that the app is newly installed (once, on its
+first launch), and when you answer a prompt, send a message, send a photo or file, create
+or move a task, pair with a desktop (and whether through our relay or your own), or open a
+notification (and which kind of alert it was, such as input required), with the app version, your
+phone's OS version and screen size, and your language. Never what you type, what your agents do,
+or which task, project or desktop.
 
 No cookies. Your IP address gives the country, region and city it points to, and is never stored.
 A random analytics ID, made on your phone and not linked to your name, email or any account, is

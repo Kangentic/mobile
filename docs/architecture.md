@@ -280,13 +280,13 @@ src/
   analytics/       # Usage analytics to Kangentic's own Umami (task #173). analytics.ts is the
                   #   one door call sites import and the only code that posts; umamiClient
                   #   (pure: when a payload may leave), umamiPayload (pure: the body and the
-                  #   frozen User-Agents) and analyticsVocabulary (pure: the eight events, their
+                  #   frozen User-Agents) and analyticsVocabulary (pure: the nine events, their
                   #   closed data, the format pins and the page for each screen and lens).
                   #   Banned from the same directories as Sentry (usage-analytics-scope.md)
   lib/             # Shared pure utilities (crypto polyfills, randomUuid)
 ```
 
-**Usage analytics (task #173).** Store builds send a page view per screen and eight named
+**Usage analytics (task #173).** Store builds send a page view per screen and nine named
 events to `https://analytics.kangentic.com/api/send`, Umami's web payload with a random
 analytics ID as its `id`. The client sends nothing until the ID and the Settings switch are read,
 the pairing is known (nothing at all while it is the reviewer demo) and a first page exists; up
@@ -298,9 +298,12 @@ the action succeeded: `message_sent` and `prompt_answered` once the desktop acce
 `attachment_sent` once the file was delivered (pasted into a session, or carried by the task it
 rode), `task_created` and `task_moved` in their sheets' success paths, `paired` on the confirm
 screen, `notification_opened` in the pending-navigation runner, and `app_launch` queued by
-`startAnalytics()` after the settings hydrate. The directories banned from the crash reporter are
-banned from this door too, so they pass plain data out instead. Full detail: the Usage analytics
-section of [docs/security.md](security.md) and `.claude/rules/usage-analytics-scope.md`.
+`startAnalytics()` after the settings hydrate. `first_launch` (task #178) is queued there too, on
+the install's first launch only: the settings store marks it when hydrate makes and stores a new
+analytics ID and finds no other saved setting, and the boards count new users by it. The
+directories banned from the crash reporter are banned from this door too, so they pass plain data
+out instead. Full detail: the Usage analytics section of [docs/security.md](security.md) and
+`.claude/rules/usage-analytics-scope.md`.
 
 Route files under `app/` are thin wrappers that render the matching `src/screens/` implementation
 (e.g. `app/pair.tsx` renders `PairingScanScreen`); this keeps the documented `src/` layout as the

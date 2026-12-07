@@ -336,7 +336,7 @@ only change in Publishing overview.
 The app collects four kinds of thing - crash diagnostics, a per-install device identifier the
 crash SDK attaches on its own, (from task #152) the names of the screens opened before a failure,
 which ride the crash report, and (from task #173) usage analytics sent to Kangentic's own Umami
-server: a page view per screen and eight named events, under a random analytics ID, with the
+server: a page view per screen and nine named events, under a random analytics ID, with the
 approximate location the server reads from the IP address - so the declarations stay short. The
 two stores slice those into a different number of boxes: Play takes four entries, App Store
 Connect takes six, because Apple splits Diagnostics into three types and `app.config.ts`'s iOS
@@ -394,10 +394,10 @@ privacy manifest declares all three. Source of truth for the wording is
   breadcrumbs, `src/observability/reportContext.ts`). Never which task, and nothing on a screen.
 
   Since task #173 it also covers **usage analytics**, which are sent while the app works: a page
-  view per screen (the route template plus the lens, never a task ID) and eight named events
-  (`app_launch`, `paired`, `notification_opened`, `prompt_answered`, `message_sent`,
-  `attachment_sent`, `task_created`, `task_moved`), each with a few closed-set values and never
-  any content (`src/analytics/analyticsVocabulary.ts`, `.claude/rules/usage-analytics-scope.md`).
+  view per screen (the route template plus the lens, never a task ID) and nine named events
+  (`app_launch`, `first_launch`, `paired`, `notification_opened`, `prompt_answered`,
+  `message_sent`, `attachment_sent`, `task_created`, `task_moved`), each with a few closed-set
+  values or none, and never any content (`src/analytics/analyticsVocabulary.ts`, `.claude/rules/usage-analytics-scope.md`).
   They go to Kangentic's own Umami server, not to a third party. Same Analytics and App
   functionality purposes. Still **required**: the screen trail rides every crash report with no
   switch, even though the Usage analytics switch stops the analytics events.
@@ -538,9 +538,14 @@ that finding.
 
 Neither store's answer changes as long as the `Sentry.init()` options stay as configured, the
 app-added list in `.claude/rules/crash-reporting-scope.md` stays at its five items, AND the usage
-analytics vocabulary in `.claude/rules/usage-analytics-scope.md` (eight events, their closed data,
+analytics vocabulary in `.claude/rules/usage-analytics-scope.md` (nine events, their closed data,
 and its list of format-pinned values) stays as it is. Turning on session tracking, tracing, or
 Session Replay would each widen the Play answer beyond crash logs and the Apple answer beyond
 Crash Data, and so would a sixth thing the app chose to record or a new analytics field: the
 screen trail above is the worked example of an addition that needed a new entry, and the memory
 breadcrumb is the example of one that did not.
+
+`first_launch` (task #178, the ninth event) was checked against this and is the second kind. It
+is an app interaction with no data, sent under the analytics ID that is already declared, so it
+falls inside the App interactions entry on Play and Product Interaction on the App Store. Neither
+store's answer changed, and the manifest in `app.config.ts` did not either.

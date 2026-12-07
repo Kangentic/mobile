@@ -182,7 +182,7 @@ export function pageFor(screen: ScreenName, lens: ScreenLens): AnalyticsPage | n
 }
 
 // ---------------------------------------------------------------------------
-// Events: eight names, each with its closed data
+// Events: nine names, each with its closed data
 // ---------------------------------------------------------------------------
 
 export type AnalyticsPairedTo = 'desktop' | 'none';
@@ -201,6 +201,8 @@ export interface AnalyticsEventDataByName {
     paired: AnalyticsPairedTo;
     notifications: BackgroundNotificationsMode;
   };
+  /** Once per install, on its first launch (task #178): what the boards count as a new user. */
+  first_launch: Record<string, never>;
   paired: { relay: AnalyticsRelayKind };
   notification_opened: { category?: PushCategory };
   prompt_answered: { kind: AnalyticsPromptKind };
@@ -259,6 +261,7 @@ const EVENT_SPECS = {
     paired: { check: memberOf(PAIRED_TO) },
     notifications: { check: memberOf(NOTIFICATION_MODES) },
   },
+  first_launch: {},
   paired: { relay: { check: memberOf(RELAY_KINDS) } },
   notification_opened: { category: { check: memberOf(PUSH_CATEGORY_SET), optional: true } },
   prompt_answered: { kind: { check: memberOf(PROMPT_KINDS) } },
