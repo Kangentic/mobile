@@ -63,36 +63,48 @@ function analyticsIdStorageOptions(): SecureStore.SecureStoreOptions {
   return { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 }
 
+interface AnalyticsIdRead {
+  /** Null when the Keychain could neither read nor store one. */
+  analyticsId: string | null;
+  /** True only when this call made a new ID AND stored it. A read-back ID is never new. */
+  created: boolean;
+}
+
+const NO_ANALYTICS_ID: AnalyticsIdRead = { analyticsId: null, created: false };
+
 /**
- * Reads the analytics ID, makes one if there is none, and returns null when
- * neither can be done.
+ * Reads the analytics ID, makes one if there is none, and returns a null ID
+ * when neither can be done.
  *
  * A read that THROWS is not "no ID": it returns null and writes nothing, so a
  * Keychain hiccup at launch can never replace an install's ID with a new one
  * (which would count it as a new visitor). A new ID is kept only once it is
  * stored: an ID that lived in memory alone would be a new visitor every launch,
- * so a failed write sends nothing this launch instead. Null means the client
- * never starts (src/analytics/analytics.ts).
+ * so a failed write sends nothing this launch instead. A null ID means the
+ * client never starts (src/analytics/analytics.ts).
+ *
+ * `created` feeds `isFirstLaunch` (task #178), so it is true on the one path
+ * that made and stored a new ID, and on no other.
  */
-async function readOrCreateAnalyticsId(): Promise<string | null> {
+async function readOrCreateAnalyticsId(): Promise<AnalyticsIdRead> {
   let stored: string | null;
   try {
     // Read with no options, as TrustAnchorStore.load reads its device-bound
     // items: the accessibility is an attribute of the stored item, set on write.
     stored = await SecureStore.getItemAsync(ANALYTICS_ID_STORAGE_KEY);
   } catch {
-    return null;
+    return NO_ANALYTICS_ID;
   }
-  if (isRandomUuid(stored)) return stored;
+  if (isRandomUuid(stored)) return { analyticsId: stored, created: false };
   // The generator sits inside the try too: a CSPRNG that throws must fail this
   // one setting, not reject hydrate's Promise.all and leave every setting
   // unhydrated.
   try {
     const created = randomUuid();
     await SecureStore.setItemAsync(ANALYTICS_ID_STORAGE_KEY, created, analyticsIdStorageOptions());
-    return created;
+    return { analyticsId: created, created: true };
   } catch {
-    return null;
+    return NO_ANALYTICS_ID;
   }
 }
 
@@ -131,11 +143,16 @@ const PREFERRED_SESSION_LENS_CAP = 50;
  *
  * `async` rather than a bare `.catch()` so a synchronous throw out of
  * SecureStore is caught too, matching what the enclosing try/catch used to do.
+ *
+ * `onReadFailed` hears of a read that threw, which the null it returns cannot
+ * say: hydrate must not take an unreadable key for an unsaved one when it
+ * decides `isFirstLaunch`.
  */
-async function readSetting(storageKey: string): Promise<string | null> {
+async function readSetting(storageKey: string, onReadFailed?: () => void): Promise<string | null> {
   try {
     return await SecureStore.getItemAsync(storageKey);
   } catch {
+    onReadFailed?.();
     return null;
   }
 }
@@ -322,6 +339,27 @@ interface SettingsStoreState {
    * Kept across an unpair: it identifies the install, not the pairing.
    */
   analyticsId: string | null;
+  /**
+   * This launch is the install's first (task #178): hydrate made and stored a
+   * new analytics ID AND read every other setting as unsaved (a read that
+   * threw rules it out, since it cannot say). Usage analytics sends
+   * `first_launch` once when this is true, which is how the Umami boards count
+   * new users. In memory only, never stored, and once true it stays true for
+   * the process.
+   *
+   * The ID alone is not enough. v1.8.0 was the first build to make one, so an
+   * install that updated past it without opening it makes its first ID later,
+   * and is not new. Any saved setting says the install ran before: an install
+   * that ever paired has the notification-prompt flag, written when its first
+   * session asks, and a changed setting leaves a key. An upgrade that never
+   * paired and never changed a setting still reads as new, once.
+   *
+   * An Android reinstall clears the Keystore, so it is new. On iOS the
+   * Keychain outlives an uninstall, so a reinstall keeps its ID and is not; an
+   * iPhone restored from a backup carries its settings but not the
+   * device-bound ID, so it is not new either.
+   */
+  isFirstLaunch: boolean;
   hydrated: boolean;
   hydrate: () => Promise<void>;
   setDictationMode: (mode: DictationMode) => Promise<void>;
@@ -356,6 +394,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
   hasRequestedNotificationPermission: false,
   usageAnalyticsEnabled: true,
   analyticsId: null,
+  isFirstLaunch: false,
   hydrated: false,
 
   /**
@@ -371,10 +410,26 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
    * notification permission request for the entire lifetime of that install,
    * which is precisely the bug those gates were added to fix.
    *
-   * Each key is read through readSetting, which fails alone: see its comment
-   * for why one failure must not default the others.
+   * Each key is read through readSavedSetting, a wrapper over readSetting,
+   * which fails alone: see readSetting's comment for why one failure must not
+   * default the others.
    */
   hydrate: async () => {
+    // Whether any setting was saved before, for isFirstLaunch. Recorded by a
+    // wrapper rather than a list of keys, so a key added below counts with no
+    // second place to update; the legacy keys count too, since they also say
+    // the install ran before. The analytics ID is not read through it. A read
+    // that throws says nothing either way, so it rules a first launch out, as
+    // a thrown ID read never makes a new ID.
+    let savedSettingFound = false;
+    let settingReadFailed = false;
+    const readSavedSetting = async (storageKey: string): Promise<string | null> => {
+      const value = await readSetting(storageKey, () => {
+        settingReadFailed = true;
+      });
+      if (value !== null) savedSettingFound = true;
+      return value;
+    };
     const [
       storedDictationMode,
       storedHapticsEnabled,
@@ -387,19 +442,19 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
       storedHiddenTriageSections,
       storedNotificationPermissionRequested,
       storedUsageAnalyticsEnabled,
-      analyticsId,
+      analyticsIdRead,
     ] = await Promise.all([
-      readSetting(DICTATION_MODE_STORAGE_KEY),
-      readSetting(HAPTICS_ENABLED_STORAGE_KEY),
-      readSetting(BACKGROUND_NOTIFICATIONS_MODE_STORAGE_KEY),
-      readSetting(PREFERRED_SESSION_LENS_STORAGE_KEY),
-      readSetting(PUSH_CATEGORIES_ENABLED_STORAGE_KEY),
-      readSetting(PUSH_CATEGORIES_ENABLED_LEGACY_STORAGE_KEY),
-      readSetting(COLLAPSED_TRIAGE_SECTIONS_STORAGE_KEY),
-      readSetting(COLLAPSED_TRIAGE_SECTION_LEGACY_STORAGE_KEY),
-      readSetting(HIDDEN_TRIAGE_SECTIONS_STORAGE_KEY),
-      readSetting(NOTIFICATION_PERMISSION_REQUESTED_STORAGE_KEY),
-      readSetting(USAGE_ANALYTICS_ENABLED_STORAGE_KEY),
+      readSavedSetting(DICTATION_MODE_STORAGE_KEY),
+      readSavedSetting(HAPTICS_ENABLED_STORAGE_KEY),
+      readSavedSetting(BACKGROUND_NOTIFICATIONS_MODE_STORAGE_KEY),
+      readSavedSetting(PREFERRED_SESSION_LENS_STORAGE_KEY),
+      readSavedSetting(PUSH_CATEGORIES_ENABLED_STORAGE_KEY),
+      readSavedSetting(PUSH_CATEGORIES_ENABLED_LEGACY_STORAGE_KEY),
+      readSavedSetting(COLLAPSED_TRIAGE_SECTIONS_STORAGE_KEY),
+      readSavedSetting(COLLAPSED_TRIAGE_SECTION_LEGACY_STORAGE_KEY),
+      readSavedSetting(HIDDEN_TRIAGE_SECTIONS_STORAGE_KEY),
+      readSavedSetting(NOTIFICATION_PERMISSION_REQUESTED_STORAGE_KEY),
+      readSavedSetting(USAGE_ANALYTICS_ENABLED_STORAGE_KEY),
       // Fails alone, like readSetting: see its own comment.
       readOrCreateAnalyticsId(),
     ]);
@@ -430,7 +485,10 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
       hiddenTriageSections: parseHiddenTriageSections(storedHiddenTriageSections),
       hasRequestedNotificationPermission: storedNotificationPermissionRequested === 'true',
       usageAnalyticsEnabled: storedUsageAnalyticsEnabled !== 'false',
-      analyticsId,
+      analyticsId: analyticsIdRead.analyticsId,
+      // Kept once true, so a second hydrate (which reads the ID back) cannot
+      // clear it before startAnalytics has read it.
+      isFirstLaunch: get().isFirstLaunch || (analyticsIdRead.created && !savedSettingFound && !settingReadFailed),
       hydrated: true,
     });
   },

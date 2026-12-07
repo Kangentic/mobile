@@ -155,6 +155,10 @@ function activeClient(): UmamiClient | null {
  * not sent later because they said yes afterwards. Turning the switch on sends
  * the current page instead (`UmamiClient.setEnabled`), which is what counts the
  * day.
+ *
+ * Its once-per-INSTALL sibling, `first_launch`, is tracked by `startAnalytics`
+ * and spent the same way: dropped for good if the switch is off at that launch
+ * or the pairing turns out to be the demo.
  */
 function trackLaunchOnce(activeClientInstance: UmamiClient, pairing: AnalyticsPairing): void {
   if (launchTracked) return;
@@ -204,6 +208,11 @@ export function startAnalytics(): void {
     settings.usageAnalyticsEnabled,
   );
   if (!didStart) return;
+  // The install's first launch (task #178), sent once: this function runs once
+  // per process, and the next launch reads the stored ID back, so hydrate never
+  // marks it again. The client holds it for the first page and the pairing, and
+  // drops it for good with the switch off or the demo paired, as app_launch.
+  if (settings.isFirstLaunch) activeClientInstance.track('first_launch', {});
   activeClientInstance.setForeground(isForeground(AppState.currentState));
   useSettingsStore.subscribe((state) => activeClientInstance.setEnabled(state.usageAnalyticsEnabled));
   useChannelStore.subscribe(() => applyPairing(activeClientInstance));

@@ -56,11 +56,25 @@ async function loadDoor(options: { flag?: boolean; dev?: boolean } = {}) {
 
 type Loaded = Awaited<ReturnType<typeof loadDoor>>;
 
+interface SeededState {
+  analyticsId?: string | null;
+  demo?: boolean;
+  paired?: boolean;
+  /** hydrate made the ID this launch on an install with nothing saved (task #178). */
+  firstLaunch?: boolean;
+  /** The Usage analytics switch as hydrate read it. */
+  enabled?: boolean;
+}
+
 /** Settings as hydrate leaves them, and the pairing as the trust anchor check leaves it. */
-function seedState(loaded: Loaded, state: { analyticsId?: string | null; demo?: boolean; paired?: boolean } = {}): void {
-  const { analyticsId = ANALYTICS_ID, demo = false, paired = true } = state;
-  loaded.useSettingsStore.setState({ hydrated: true, analyticsId, usageAnalyticsEnabled: true });
+function seedState(loaded: Loaded, state: SeededState = {}): void {
+  const { analyticsId = ANALYTICS_ID, demo = false, paired = true, firstLaunch = false, enabled = true } = state;
+  loaded.useSettingsStore.setState({ hydrated: true, analyticsId, usageAnalyticsEnabled: enabled, isFirstLaunch: firstLaunch });
   loaded.useChannelStore.getState().setPairedState(paired ? 'paired' : 'unpaired', demo);
+}
+
+function sentEventNames(): (string | undefined)[] {
+  return sentBodies().map((body) => body.payload.name as string | undefined);
 }
 
 beforeEach(() => {
@@ -217,6 +231,71 @@ describe('a started door', () => {
     loaded.useSettingsStore.setState({ usageAnalyticsEnabled: true });
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(sentBodies()[2].payload).toMatchObject({ url: '/board', title: 'Board' });
+  });
+});
+
+/**
+ * `first_launch` (task #178): once per install, the event the boards count new
+ * users by. Its once has to hold whatever the launch does next, or a Goal on it
+ * would count one install twice.
+ */
+describe('the install\'s first launch', () => {
+  it('sends first_launch once, with no data, after the first view and ahead of app_launch', async () => {
+    const loaded = await loadDoor();
+    seedState(loaded, { firstLaunch: true });
+
+    loaded.door.startAnalytics();
+    loaded.door.reportAnalyticsScreen(['(tabs)']);
+    loaded.useChannelStore.getState().setPairedState('unpaired');
+    loaded.useChannelStore.getState().setPairedState('paired');
+    loaded.door.reportAnalyticsScreen(['board']);
+    loaded.useSettingsStore.setState({ usageAnalyticsEnabled: false });
+    loaded.useSettingsStore.setState({ usageAnalyticsEnabled: true });
+
+    expect(sentEventNames().slice(0, 3)).toEqual([undefined, 'first_launch', 'app_launch']);
+    const firstLaunches = sentBodies().filter((body) => body.payload.name === 'first_launch');
+    expect(firstLaunches).toHaveLength(1);
+    expect(firstLaunches[0].payload).toMatchObject({ id: ANALYTICS_ID, url: '/', title: 'Agents' });
+    expect(firstLaunches[0].payload.data).toBeUndefined();
+  });
+
+  it('never sends first_launch on a launch that read its ID back', async () => {
+    const loaded = await loadDoor();
+    seedState(loaded, { firstLaunch: false });
+
+    loaded.door.startAnalytics();
+    loaded.door.reportAnalyticsScreen(['(tabs)']);
+
+    expect(sentEventNames()).toEqual([undefined, 'app_launch']);
+  });
+
+  it('drops first_launch for good when the switch is off at that launch, and turning it on does not send it', async () => {
+    const loaded = await loadDoor();
+    seedState(loaded, { firstLaunch: true, enabled: false });
+
+    loaded.door.startAnalytics();
+    loaded.door.reportAnalyticsScreen(['(tabs)']);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    loaded.useSettingsStore.setState({ usageAnalyticsEnabled: true });
+    loaded.door.reportAnalyticsScreen(['board']);
+
+    // The switch coming on re-sends the current page, and that is all: the launch it missed stays missed.
+    expect(sentEventNames()).toEqual([undefined, undefined]);
+    expect(sentBodies().map((body) => body.payload.url)).toEqual(['/', '/board']);
+  });
+
+  it('sends no first_launch while the pairing is the demo, nor once it leaves the demo', async () => {
+    const loaded = await loadDoor();
+    seedState(loaded, { firstLaunch: true, demo: true });
+
+    loaded.door.startAnalytics();
+    loaded.door.reportAnalyticsScreen(['(tabs)']);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    loaded.useChannelStore.getState().setPairedState('unpaired');
+
+    expect(sentEventNames()).not.toContain('first_launch');
   });
 });
 

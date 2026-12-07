@@ -24,11 +24,12 @@ import {
 } from '@/analytics/analyticsVocabulary';
 import { ROUTE_SCREEN_NAME_LIST, isLensScreenName, screenNameFromSegments } from '@/observability/reportVocabulary';
 
-describe('the eight events', () => {
+describe('the nine events', () => {
   it('names exactly the signed-off events', () => {
     expect([...ANALYTICS_EVENT_NAME_LIST].sort()).toEqual(
       [
         'app_launch',
+        'first_launch',
         'paired',
         'notification_opened',
         'prompt_answered',
@@ -46,6 +47,7 @@ describe('the eight events', () => {
     expect(
       isValidEventData('app_launch', { appVersion: '1.7.0', build: '28', osVersion: '26.1', paired: 'desktop', notifications: 'push-only' }),
     ).toBe(true);
+    expect(isValidEventData('first_launch', {})).toBe(true);
     expect(isValidEventData('paired', { relay: 'hosted' })).toBe(true);
     expect(isValidEventData('notification_opened', {})).toBe(true);
     expect(isValidEventData('notification_opened', { category: PUSH_CATEGORIES[0] })).toBe(true);
@@ -60,6 +62,8 @@ describe('the eight events', () => {
     expect(isValidEventData('task_created', { taskId: 'a81f0c2e' })).toBe(false);
     expect(isValidEventData('message_sent', { dictated: false, attachments: 0, text: 'fix the login bug' })).toBe(false);
     expect(isValidEventData('task_moved', { column: 'Code Review' })).toBe(false);
+    // first_launch carries nothing at all: not even a version, which app_launch already sends.
+    expect(isValidEventData('first_launch', { appVersion: '1.9.0' })).toBe(false);
   });
 
   it('drops an event whose value is outside its closed set, whatever the caller cast it to', () => {

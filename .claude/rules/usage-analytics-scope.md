@@ -11,6 +11,7 @@ paths:
   - "src/screens/MoveTaskScreen.tsx"
   - "src/screens/PairingConfirmScreen.tsx"
   - "src/screens/SettingsScreen.tsx"
+  - "src/state/settingsStore.ts"
   - "app.config.ts"
   - ".github/workflows/build-android.yml"
   - ".github/workflows/build-ios.yml"
@@ -19,18 +20,18 @@ paths:
 # Rule: usage analytics count screens and actions, never content
 
 Since task #173 (signed off 2026-12-04) the app sends usage analytics to Kangentic's own Umami
-server: a page view per screen and eight named events. The privacy policy promises that these
-never say what was typed, what an agent did, or which task, project or desktop, and that the
-Usage analytics switch in Settings stops them. A door that passed strings through would keep
-that promise only while every caller behaved, so the promise is held at the door instead, the
-way `crash-reporting-scope.md` holds the crash reporter's.
+server: a page view per screen and nine named events (task #178 added `first_launch`). The
+privacy policy promises that these never say what was typed, what an agent did, or which task,
+project or desktop, and that the Usage analytics switch in Settings stops them. A door that
+passed strings through would keep that promise only while every caller behaved, so the promise
+is held at the door instead, the way `crash-reporting-scope.md` holds the crash reporter's.
 
 ## The rule
 
 - **One door.** `src/analytics/analytics.ts` is the only module call sites import, and the only
   one that posts to the server. Nothing else knows the endpoint, the server address or the
   website ID (`tests/unit/analyticsConfinement.test.ts`).
-- **Closed names, closed data, checked at runtime.** The eight event names and each event's data
+- **Closed names, closed data, checked at runtime.** The nine event names and each event's data
   live in `src/analytics/analyticsVocabulary.ts`; `umamiClient.ts` checks every value against
   them whatever the type system was told, and drops an event that carries anything else, whole.
   Pages are the route TEMPLATE from `useSegments()` plus the lens, never the resolved path.
@@ -48,6 +49,13 @@ way `crash-reporting-scope.md` holds the crash reporter's.
   under `settings.analyticsId`, written `WHEN_UNLOCKED_THIS_DEVICE_ONLY` (`secure-storage.md`),
   is kept across an unpair, and is shown in Settings as selectable text. A read that throws never
   makes a new one.
+- **`first_launch` is sent once per install, and carries no data** (task #178, what the Umami
+  boards count as new users). The settings store marks `isFirstLaunch` only when hydrate made and
+  stored a new ID AND read no other setting as saved (a read that throws rules it out), since an
+  install that skipped opening v1.8.0 makes its first ID later and is not new. The flag is in
+  memory only, and the store never imports the door: `startAnalytics` reads it and tracks the
+  event once. It is spent like `app_launch`, so the switch being off, or the demo being paired,
+  at that launch drops it for good.
 - **Separate from crash reporting.** The switch stops usage analytics only; crash reports have no
   switch. The door never imports Sentry or the observability door, a failed POST is dropped and
   never reported, and Sentry never carries usage data (`enableAutoSessionTracking` and tracing

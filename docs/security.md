@@ -851,11 +851,11 @@ prebuild respectively.
 
 Since task #173 the store builds send usage analytics to Kangentic's own Umami server
 (`https://analytics.kangentic.com/api/send`, website `e19c12ef-3990-42d6-b835-98ea37a5fdec`,
-hostname `mobile.kangentic.com`): a page view per screen and eight named events. The rules live
+hostname `mobile.kangentic.com`): a page view per screen and nine named events. The rules live
 in `.claude/rules/usage-analytics-scope.md`; this is what they mean for the threat model.
 
 - **What leaves.** The route TEMPLATE plus the lens (`/task/[taskId]/chat`, never a task ID), an
-  event name from a closed set of eight, and event data whose every value is a closed-set string,
+  event name from a closed set of nine, and event data whose every value is a closed-set string,
   a boolean or a small count, checked at runtime by `src/analytics/umamiClient.ts` against
   `src/analytics/analyticsVocabulary.ts` whatever the caller's types said. The only values outside
   a closed set are format-pinned: app version, build, OS version, language, screen size and the
@@ -867,7 +867,10 @@ in `.claude/rules/usage-analytics-scope.md`; this is what they mean for the thre
   `notification_opened`, which carries the tapped alert's CATEGORY when it had one. The category
   comes from the decrypted push envelope (or the local alert's data) and is one of the protocol's
   `PUSH_CATEGORIES` (for example `input-required`), checked against that closed set at the door,
-  so the analytics server learns which kind of alert was opened, never its text.
+  so the analytics server learns which kind of alert was opened, never its text. `first_launch`
+  (task #178) carries no data at all and is sent once per install, when hydrate made a new ID on
+  a phone with no other saved setting. The server could already see the first event under a new
+  ID, so the event adds one bit: that this install had no saved settings.
 - **The identifier.** A random version 4 UUID made on the phone (`src/lib/randomUuid.ts`, from
   the polyfilled CSPRNG), sent only as Umami's `id` and never inside event data, stored as
   described under Key storage. It is unrelated to the crash reporter's per-install ID, the device

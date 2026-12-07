@@ -3205,7 +3205,7 @@ fix did not hold.
 
 ## Usage analytics (Umami)
 
-Since task #173 the store builds send a page view per screen and eight named events to Kangentic's
+Since task #173 the store builds send a page view per screen and nine named events to Kangentic's
 own Umami server (`https://analytics.kangentic.com/api/send`, website
 `e19c12ef-3990-42d6-b835-98ea37a5fdec`, hostname `mobile.kangentic.com`; the server is
 `kangentic-relay` #26 and its `analytics/README.md` runbook). What may leave, and why, is in
@@ -3236,6 +3236,36 @@ Keychain call fails with -34018 ("Client has neither application-identifier nor
 keychain-access-groups entitlements"). The first iOS proof run for task #173 built that way and
 its sink received nothing from the app. A simulator build that is meant to send has to be ad-hoc
 signed, which `build-ios.yml` does with `SIGN_AD_HOC` for its screenshot and probe runs.
+
+**New users: `first_launch` (task #178).** Umami has no new-users figure a board can show, and
+its visitor count runs high on phones: Umami 3.5.1's session id hashes the IP address, the
+User-Agent, a salt and the distinct id, so a phone moving between Wi-Fi and cellular counts as a
+new visitor ([distinct IDs](https://docs.umami.is/docs/distinct-ids)). A Goal on an event each
+install sends exactly once counts new installs however Umami splits them, so the app sends
+`first_launch`, with no data, once per install:
+
+- **When.** `hydrate` in `src/state/settingsStore.ts` sets the in-memory `isFirstLaunch` only when
+  it made and stored a new analytics ID AND found no other saved setting, and `startAnalytics()`
+  tracks the event once if it is set. A read-back ID never fires it, and neither does a failed
+  write (no ID, so the client never starts) or a setting read that throws (it cannot say whether
+  that setting was saved, so it is not taken for unsaved).
+- **Why the saved-setting check.** v1.8.0 was the first build to make an ID, and it went to the
+  stores on 2026-12-06. An install that updated past it without opening it makes its first ID on a
+  later build, and is not new. Any saved setting says the install ran before: an install that
+  ever paired has `settings.hasRequestedNotificationPermission`, written when its first session
+  asks, and a changed setting leaves its key. hydrate reads every key anyway, so this costs no
+  read. **Known overcount:** an upgrade that never paired and never changed a setting still
+  counts as new once.
+- **Reinstalls.** Android clears the Keystore on uninstall, so a reinstall makes a new ID and
+  counts as new. On iOS the Keychain outlives an uninstall, so a reinstall keeps its ID and is not
+  new. An iPhone restored from a backup onto another phone carries its settings but not the
+  device-bound ID, so it makes a new ID and is not new either. The owner accepted the first two
+  for task #173; the privacy policy says them.
+- **Spent like `app_launch`.** If the Usage analytics switch is off at that launch, or the pairing
+  is the reviewer demo, the client drops it and nothing sends it later.
+- **The Goal.** `kangentic-relay` adds a "New users" Goal on `first_launch` to the Mobile and
+  Overview boards in `analytics/scripts/setup.mjs`. Counting starts with the first store build
+  that carries the event, so earlier installs are never counted.
 
 **Pointing a build at a local sink.** `EXPO_PUBLIC_KANGENTIC_UMAMI_URL` replaces the server
 (trailing slashes trimmed; the app appends `/api/send`), as the desktop's `KANGENTIC_UMAMI_URL`

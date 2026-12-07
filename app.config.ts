@@ -451,7 +451,7 @@ const config: ExpoConfig = {
           // trail is declared. The maintainer's decision, on the standing rule
           // that over-declaring is allowed and under-declaring is the
           // violation. Since task #173 the app also sends usage analytics (a
-          // page view per screen and eight named events, to Kangentic's own
+          // page view per screen and nine named events, to Kangentic's own
           // Umami server), which this type covers squarely. App Store
           // Connect's App Privacy answers must carry the same entry
           // (docs/store-listing.md), since Apple cross-checks the

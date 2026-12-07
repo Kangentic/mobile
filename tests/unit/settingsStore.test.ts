@@ -519,25 +519,29 @@ describe('settingsStore - clearDesktopScopedPreferences', () => {
   });
 });
 
+const ANALYTICS_ID_KEY = 'settings.analyticsId';
+const STORED_ID = '3f2b8c4e-9a1d-4e7f-b2c5-6d8e0f1a2b3c';
+
+/** An empty fake Keychain with no failures, and the analytics fields back at their defaults. */
+function resetAnalyticsSettings(): void {
+  storedValues.clear();
+  writeOptions.clear();
+  writeFailure.keys.clear();
+  readFailure.active = false;
+  readFailure.onlyKeys = null;
+  useSettingsStore.setState({ hydrated: false, usageAnalyticsEnabled: true, analyticsId: null, isFirstLaunch: false });
+}
+
 /**
  * Usage analytics (task #173): the switch defaults on and persists, and the
  * analytics ID is made once, stored device-bound, and never replaced because a
  * read failed.
  */
 describe('settingsStore - usage analytics', () => {
-  const ANALYTICS_ID_KEY = 'settings.analyticsId';
   const SWITCH_KEY = 'settings.usageAnalyticsEnabled';
-  const STORED_ID = '3f2b8c4e-9a1d-4e7f-b2c5-6d8e0f1a2b3c';
   const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-  beforeEach(() => {
-    storedValues.clear();
-    writeOptions.clear();
-    writeFailure.keys.clear();
-    readFailure.active = false;
-    readFailure.onlyKeys = null;
-    useSettingsStore.setState({ hydrated: false, usageAnalyticsEnabled: true, analyticsId: null });
-  });
+  beforeEach(resetAnalyticsSettings);
 
   it('defaults the switch on for a fresh install', async () => {
     await useSettingsStore.getState().hydrate();
@@ -595,6 +599,8 @@ describe('settingsStore - usage analytics', () => {
     expect(useSettingsStore.getState().analyticsId).toBeNull();
     expect(storedValues.get(ANALYTICS_ID_KEY)).toBe(STORED_ID);
     expect(writeOptions.has(ANALYTICS_ID_KEY)).toBe(false);
+    // Nothing else is saved, so only the read failing keeps this from reading as a first launch.
+    expect(useSettingsStore.getState().isFirstLaunch).toBe(false);
   });
 
   it('keeps no ID in memory when the new one cannot be stored, so a launch never counts a made-up visitor', async () => {
@@ -604,6 +610,8 @@ describe('settingsStore - usage analytics', () => {
 
     expect(useSettingsStore.getState().hydrated).toBe(true);
     expect(useSettingsStore.getState().analyticsId).toBeNull();
+    // A fresh install whose ID was not kept is not counted: the next launch makes the ID, and that one is its first.
+    expect(useSettingsStore.getState().isFirstLaunch).toBe(false);
   });
 
   it('a generator that throws fails only the ID: hydrate still resolves, hydrated, every other setting read', async () => {
@@ -624,6 +632,94 @@ describe('settingsStore - usage analytics', () => {
     expect(state.hapticsEnabled).toBe(false);
     expect(state.backgroundNotificationsMode).toBe('push-only');
     expect(writeOptions.has(ANALYTICS_ID_KEY)).toBe(false);
+  });
+});
+
+/**
+ * The install's first launch (task #178), which usage analytics reports once
+ * as `first_launch`. Marked only when hydrate made and stored a new analytics
+ * ID AND found no other saved setting: v1.8.0 was the first build to make an
+ * ID, so an install that updated past it without opening it makes its first ID
+ * later, and its saved settings are what say it is not new.
+ */
+describe('settingsStore - first launch', () => {
+  beforeEach(resetAnalyticsSettings);
+
+  it('marks a fresh install, with nothing saved, when it makes and stores the ID', async () => {
+    await useSettingsStore.getState().hydrate();
+
+    const state = useSettingsStore.getState();
+    expect(state.analyticsId).not.toBeNull();
+    expect(storedValues.get(ANALYTICS_ID_KEY)).toBe(state.analyticsId);
+    expect(state.isFirstLaunch).toBe(true);
+  });
+
+  it('never marks a launch that reads its ID back', async () => {
+    storedValues.set(ANALYTICS_ID_KEY, STORED_ID);
+
+    await useSettingsStore.getState().hydrate();
+    expect(useSettingsStore.getState().isFirstLaunch).toBe(false);
+    await useSettingsStore.getState().hydrate();
+    expect(useSettingsStore.getState().isFirstLaunch).toBe(false);
+  });
+
+  it('never marks an install that paired before it had an ID, though it makes the ID now', async () => {
+    // Every install that ever paired has this flag: the prompt fires on the first established session.
+    storedValues.set('settings.hasRequestedNotificationPermission', 'true');
+
+    await useSettingsStore.getState().hydrate();
+
+    const state = useSettingsStore.getState();
+    expect(state.analyticsId).not.toBeNull();
+    expect(storedValues.get(ANALYTICS_ID_KEY)).toBe(state.analyticsId);
+    expect(state.isFirstLaunch).toBe(false);
+  });
+
+  it('never marks a launch whose setting read threw, since that setting may be saved', async () => {
+    // An install that ran before, whose saved flag will not read this launch,
+    // beside an ID it never made: one failed read must not count it as new.
+    storedValues.set('settings.hasRequestedNotificationPermission', 'true');
+    readFailure.active = true;
+    readFailure.onlyKeys = new Set(['settings.hasRequestedNotificationPermission']);
+
+    await useSettingsStore.getState().hydrate();
+
+    const state = useSettingsStore.getState();
+    expect(state.analyticsId).not.toBeNull();
+    expect(storedValues.get(ANALYTICS_ID_KEY)).toBe(state.analyticsId);
+    expect(state.isFirstLaunch).toBe(false);
+  });
+
+  // Every key hydrate reads, the legacy ones included, says the install ran
+  // before. Hand-kept: a key added to hydrate gets its row here too.
+  it.each([
+    'settings.dictationMode',
+    'settings.hapticsEnabled',
+    'settings.backgroundNotificationsMode',
+    'settings.preferredSessionLensByTaskId',
+    'settings.pushCategoriesEnabled.v2',
+    'settings.pushCategoriesEnabled',
+    'settings.collapsedTriageSections',
+    'settings.collapsedTriageSection',
+    'settings.hiddenTriageSections',
+    'settings.hasRequestedNotificationPermission',
+    'settings.usageAnalyticsEnabled',
+  ])('reads a saved %s as an install that ran before', async (storageKey) => {
+    storedValues.set(storageKey, 'false');
+
+    await useSettingsStore.getState().hydrate();
+
+    expect(useSettingsStore.getState().analyticsId).not.toBeNull();
+    expect(useSettingsStore.getState().isFirstLaunch).toBe(false);
+  });
+
+  it('keeps the mark through a later hydrate in the same process, which reads the ID back', async () => {
+    await useSettingsStore.getState().hydrate();
+    expect(useSettingsStore.getState().isFirstLaunch).toBe(true);
+
+    await useSettingsStore.getState().hydrate();
+
+    expect(useSettingsStore.getState().isFirstLaunch).toBe(true);
   });
 });
 

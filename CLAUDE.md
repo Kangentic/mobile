@@ -334,9 +334,11 @@ src/
                   #   board cannot spend the trail)
   voice/          # Dictation hook over the OS speech engines (expo-speech-recognition)
   analytics/      # Usage analytics to Kangentic's own Umami (task #173): a page view per screen
-                  #   and eight named events, store builds only (EXPO_PUBLIC_KANGENTIC_ANALYTICS,
-                  #   exported by build-android.yml's production profile and build-ios.yml's
-                  #   device job alone), under the Settings Usage analytics switch, nothing while
+                  #   and nine named events (first_launch, once per install, is task #178's;
+                  #   the settings store marks it), store builds only
+                  #   (EXPO_PUBLIC_KANGENTIC_ANALYTICS, exported by build-android.yml's
+                  #   production profile and build-ios.yml's device job alone), under the
+                  #   Settings Usage analytics switch, nothing while
                   #   the demo is paired. analytics.ts is the ONE DOOR call sites import and the
                   #   only code that posts; umamiClient (pure: when a payload may leave),
                   #   umamiPayload (pure: the body, the frozen User-Agents) and
@@ -798,8 +800,8 @@ names its enforcement (live now, or planned where mechanical coverage does not e
   the format-pinned values listed exhaustively, never content; the analytics ID only as Umami's
   `id`; separate from crash reporting; store builds only; nothing from the demo; any change also
   updates the privacy policy, the store answers and the manifest (`src/analytics/`, the screen
-  tracker, the pending-navigation runner, the event call sites, the two build workflows,
-  `app.config.ts`, `docs/privacy-policy.md`).
+  tracker, the pending-navigation runner, the event call sites, the settings store, the two build
+  workflows, `app.config.ts`, `docs/privacy-policy.md`).
 - `expo-cng.md` - no hand-edited `ios/`/`android/`; native config via config plugins; SDK-resolved
   dependency installs via `expo install` (`app.json`, `app.config.*`, `eas.json`, `plugins/`,
   `ios/`, `android/`, `package.json`, `package-lock.json`).
