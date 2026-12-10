@@ -181,13 +181,20 @@ function RootStack(): React.JSX.Element {
             with the animation on, the sheet kept its shrunk height and the
             Earlier list sat below the screen, identically with the animator
             duration scale at 0 (so not two animations overlapping); with it
-            off, the same flow passed. READ from source: the switch selects
-            Screen.kt's updateSheetContentHeightWithoutAnimation, which also
-            pushes the new size into the shadow tree, where the animated
-            expand path only lays out the native view. That this is WHY the
-            animated path fails is inferred. Other sheets keep the default:
-            none was observed failing, so none is changed unmeasured. Pinned
-            by tests/unit/formSheetBackground.test.ts. */}
+            off, the same flow passed. WHY it failed is not known. (This
+            comment used to infer that the animated path never pushes the new
+            size into the shadow tree. It does, when its animation ends: read
+            from source at 4.30.1 and 4.31.0.)
+
+            4.31.0 (task #181) rewrote the animated path, in
+            SheetAnimationCoordinator.kt, to start from where the sheet is
+            drawn. MEASURED there on a release build: the three sheets that
+            turn the animation off still grow. NOT measured there: those
+            three with it on, so run the flow above before dropping
+            `sheetResizeAnimationEnabled: false`. Other sheets keep the
+            default: none was observed failing (Task actions grows with it on
+            4.31.0), so none is changed unmeasured. Pinned by
+            tests/unit/formSheetBackground.test.ts. */}
         <Stack.Screen name="command-terminals" options={{ ...formSheetOptions, sheetResizeAnimationEnabled: false }} />
         <Stack.Screen name="command-terminal-actions" options={formSheetOptions} />
         <Stack.Screen name="command-terminal" options={{ headerShown: false, title: 'Command Terminal' }} />
