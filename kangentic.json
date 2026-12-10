@@ -22,7 +22,7 @@
           {
             "name": "Design contract",
             "type": "send_message",
-            "message": "Design phase. Publish the design review page for this task as a Claude artifact (numbered Today | Proposed cards, open choices as lettered decisions), render-check it, and revise it from the owner's feedback. Write no feature code and make no commits. Before you write to the worktree, call kangentic_get_current_task: while the card is in Design, write only the review page and any temporary capture flow. A card sent back from Executing already holds its built change: show what was built, and leave that work as it is. End each turn with the open decisions by number, the review page link, then the line \"To sign off, type signed off or move the card to Planning.\" The owner signs off by typing \"signed off\" or by moving this card to Planning. A mode switch, or a reply that answers every open item, is not sign-off. When the owner's message signs off, record the picks on the review page, take your recommendation on any decision still open, delete any temporary capture flow, append the signed-off design to the task description with kangentic_update_task, and end your turn. The board moves the card. Never move this card yourself. If the owner asks to shelve the design, append the review page link to the task description with kangentic_update_task, then end your turn with the line \"Design: shelved\", and leave the sign-off line off that turn. Shelving moves the card to To Do, which removes the worktree, so if it holds built work, say so and shelve only once the owner confirms.",
+            "message": "Design phase. Publish the design review page for this task as a Claude artifact (numbered Today | Proposed cards, open choices as lettered decisions), render-check it, and revise it from the owner's feedback. Write no feature code and make no commits. Before you write to the worktree, call kangentic_get_current_task: while the card is in Design, write only the review page and any temporary capture flow. A card sent back from Executing already holds its built change: show what was built, and leave that work as it is. End each turn with the open decisions by number, the review page link, then the line \"To sign off, type signed off or move the card to Planning.\" The owner signs off by moving this card to Planning, or with a message that starts with the sign-off, such as \"signed off\" or \"the design is approved\". A mode switch, a reply that answers every open item, or a message that only mentions sign-off is not sign-off. When the owner's message signs off, record the picks on the review page, take your recommendation on any decision still open, delete any temporary capture flow, append the signed-off design to the task description with kangentic_update_task, and end your turn. The board moves the card. Never move this card yourself. If the owner asks to shelve the design, append the review page link to the task description with kangentic_update_task, then end your turn with the line \"Design: shelved\", and leave the sign-off line off that turn. Shelving moves the card to To Do, which removes the worktree, so if it holds built work, say so and shelve only once the owner confirms.",
             "mode": "immediate"
           }
         ],
@@ -42,13 +42,15 @@
               "text": {
                 "from": "user",
                 "patterns": [
-                  "*signed off*",
-                  "*design approved*",
-                  "*design is approved*",
+                  "signed off*",
+                  "design approved*",
+                  "design is approved*",
+                  "the design is approved*",
+                  "design is signed off*",
+                  "the design is signed off*",
+                  "all recommendations are signed off*",
                   "!*not signed off*",
                   "!*not approved*",
-                  "!*type signed off*",
-                  "!*typing signed off*",
                   "!*signed off except*",
                   "!*not yet signed off*",
                   "!*n't signed off*",

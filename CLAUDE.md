@@ -855,7 +855,8 @@ in a gitignored `CLAUDE.local.md` at the project root.
   on the last line of the agent's final message (a Text match: the whole line, ignoring case,
   punctuation and markdown, checked in code at no cost). **Design** is the one exception and a
   person's gate: its agent publishes the review page and ends each turn on the sign-off hint, and
-  On to Planning moves the card when the OWNER's message says "signed off" (Kangentic #1078),
+  On to Planning moves the card when the OWNER's message STARTS with "signed off" or one of that
+  row's other sign-off phrases (Kangentic #1078; a message that only mentions one does not count),
   never on a line the agent writes. A drag is a sign-off too; `Design: shelved` sends it back to To
   Do. **Executing** moves on to Code Review on `Findings: applied`, and sends the card BACK to
   Design on `Design: waiting on you` when the work changed something a person sees that the owner

@@ -298,7 +298,19 @@ describe('board turn-end contracts: Design', () => {
 
   it('reads a plain sign-off as one, and the owner\'s other replies as not', () => {
     const onToPlanning = turnEndRow('Design', 'On to Planning');
-    const signOffs = ['signed off', 'Signed off.', '**Design approved**', 'The design is approved', 'agreed, design is signed off with recommendations'];
+    // Only a message that STARTS with the sign-off is one (Kangentic f5567eb87).
+    const signOffs = [
+      'signed off',
+      'Signed off.',
+      'signed off with recommendations',
+      'signed off\n\nand keep the header as it is',
+      '**Design approved**',
+      'design is approved',
+      'The design is approved',
+      'design is signed off',
+      'the design is signed off, lets plan it',
+      'all recommendations are signed off',
+    ];
     for (const message of signOffs) {
       expect(rowMatches(onToPlanning, message), `"${message}" must move the card`).toBe(true);
     }
@@ -319,6 +331,13 @@ describe('board turn-end contracts: Design', () => {
       'it isn\'t yet signed off',
       'this hasn\'t been signed off',
       'it has not been signed off',
+      // Messages that only mention a sign-off. Catching one after other words takes a leading
+      // wildcard, which moved a desktop card on a question (Kangentic #1402).
+      'is 13 signed off yet?',
+      'what about "approved" and "signed off", should either of those work?',
+      'agreed, design is signed off with recommendations',
+      // It starts with a sign-off, so only a `!` pattern keeps the card.
+      'design approved, no wait, not approved',
     ];
     for (const message of notSignOffs) {
       expect(rowMatches(onToPlanning, message), `"${message}" must not move the card`).toBe(false);
