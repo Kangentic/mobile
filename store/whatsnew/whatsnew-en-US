@@ -1,2 +1,5 @@
-- If your desktop has limited what this phone may do, the controls it can't use are now dimmed, and Devices shows this phone's permissions.
-- Usage analytics now note once, on first launch, that the app is newly installed. Switch them off in Settings > Privacy.
+- Cards show their project, pull request, links and the agent's last message.
+- New task and Edit task are full screens, with priority and labels.
+- In a task: usage and details, search and copy in Chat, and comments on diffs.
+- Long-press a finished card to move or delete it.
+- With the next Kangentic desktop version: pull request checks, and a warning before a move deletes unsaved work.

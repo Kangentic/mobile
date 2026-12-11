@@ -36,7 +36,7 @@ const config: ExpoConfig = {
   name: 'Kangentic',
   slug: 'mobile',
   owner: 'kangentic',
-  version: '1.9.0',
+  version: '1.10.0',
   orientation: 'portrait',
   scheme: ['kangentic-pair', 'kangentic'],
   userInterfaceStyle: 'dark',
@@ -346,7 +346,22 @@ const config: ExpoConfig = {
     // usage analytics send first_launch once per install (task #178). No App
     // Privacy change: first_launch falls inside Product Interaction, already
     // declared.
-    buildNumber: '30',
+    //
+    // 31 is the v1.10.0 release cut 2026-12-11, for an App Store submission. 30
+    // is spent, tagged ios-b30, and 1.9.0 is live. Native dependencies moved
+    // with Expo's SDK 58.1.2 list: expo 58.1.2, expo-router 58.0.35,
+    // expo-file-system 58.0.17, expo-secure-store 58.0.4, expo-status-bar
+    // 58.0.6, react-native 0.88.2 and react-native-screens 4.31.0. The last
+    // changes iOS form sheets, read from source and not yet seen on a physical
+    // iPhone. The rest is cross-platform (task #180): cards link their pull
+    // request and artifacts and show what the agent said last, New task and Edit
+    // task are full screens with priority and labels, a session gains the usage
+    // strip, a details sheet, Chat search and comments on a diff, and a finished
+    // card's menu moves or deletes it. Protocol 0.34.0's pull request checks,
+    // and its question before a move deletes work, wait for the next desktop:
+    // v0.72.0 does neither, so To Do stays closed there to a finished card and
+    // to a paused workflow's card (task #182). No App Privacy change.
+    buildNumber: '31',
     infoPlist: {
       // US export-compliance declaration. `false` asserts the app uses only
       // EXEMPT encryption, which is what App Store Connect stops asking about.
@@ -682,13 +697,18 @@ const config: ExpoConfig = {
     // above. No Data safety change: first_launch falls inside App interactions,
     // already declared.
     //
+    // 28 is the v1.10.0 release cut 2026-12-11, going to the PRODUCTION track as
+    // a full release. 27 is spent, tagged android-vc27. Nothing in it is
+    // Android-only; it is the cross-platform list on ios.buildNumber's 31
+    // above. No Data safety change.
+    //
     // Keep this list current on the way OUT of a release, not the way in. The
     // iOS half of this file carried a stale "1 and 2 are spent, hence 3" note
     // into 2026-07-28 and cost a failed release run, because build 3 had in
     // fact already been uploaded. scripts/checkPlayVersionCode.mjs catches a
     // duplicate, but only in the submit job, which is after the ~25 minute
     // build AND after the approval gate.
-    versionCode: 27,
+    versionCode: 28,
     adaptiveIcon: {
       foregroundImage: './assets/brand/adaptive-icon-foreground.png',
       backgroundImage: './assets/brand/adaptive-icon-background.png',
