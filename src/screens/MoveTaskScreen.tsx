@@ -9,7 +9,14 @@ import { UnsavedWorkAsk } from '@/components/board/UnsavedWorkAsk';
 import { CapabilityError, isNotGrantedRefusal, unsavedWorkRefusal } from '@/channel';
 import { moveTaskOptimistic } from '@/connection/actions';
 import { reportHandledError } from '@/observability/crashReporting';
-import { isDoneColumn, selectColumnsOrdered, selectColumnTaskCount, useBoardStore, useGranted } from '@/state/boardStore';
+import {
+  desktopAsksBeforeDeletingWork,
+  isDoneColumn,
+  selectColumnsOrdered,
+  selectColumnTaskCount,
+  useBoardStore,
+  useGranted,
+} from '@/state/boardStore';
 import { triggerHaptic } from '@/lib/haptics';
 import { unsavedWorkQuestion } from '@/lib/unsavedWork';
 import { workflowMoveTargetIds } from '@/workflow/workflowMove';
@@ -65,23 +72,31 @@ export function MoveTaskScreen(): React.JSX.Element {
   // selector that returns a fresh array every render loops useSyncExternalStore.
   const board = useBoardStore((state) => (projectId ? (state.boardsByProjectId[projectId] ?? null) : null));
   // A finished task's row is in the archive, not on the board, and it moves
-  // back out of Done from here as any other card moves (design item 3).
+  // back out of Done from here as any other card moves (design item 3), To Do
+  // aside on a desktop that cannot ask first.
   const task = useLiveOrArchivedTask(taskId ?? null);
   const columns = useMemo(() => (board ? selectColumnsOrdered(board) : []), [board]);
 
   // The columns a hand may move this task to (protocol 0.21.0): every other
   // column for an ordinary task; for a workflow task, the desktop's rule
-  // (workflowAllowsMove). A refused column stays listed and disabled, with no
-  // reason, as the desktop's menu keeps it (design sign-off, screens 3 to 5).
-  const allowedColumnIds = useMemo(() => (task ? workflowMoveTargetIds(task, columns) : new Set<string>()), [task, columns]);
+  // (workflowAllowsMove). To Do also needs a desktop that asks before it
+  // deletes work, for a finished task or a paused workflow's. A refused column
+  // stays listed and disabled, with no reason, as the desktop's menu keeps it
+  // (design sign-off, screens 3 to 5).
+  const desktopAsksFirst = desktopAsksBeforeDeletingWork(board);
+  const allowedColumnIds = useMemo(
+    () => (task ? workflowMoveTargetIds(task, columns, desktopAsksFirst) : new Set<string>()),
+    [task, columns, desktopAsksFirst],
+  );
 
   const [chosenColumnId, setChosenColumnId] = useState<string | null>(null);
   // A running workflow's `gate_target_id` is chosen already (screen 4): on a
   // current desktop the next column on a stopped card's route, the move a
   // person is most likely waiting to make; before v0.55.0 a human gate's one
   // open column. Keyed on that column itself, never on "one column open": a
-  // paused card on a three-column board has only Done open, and pre-choosing
-  // it would put the archive the hub refuses one tap away. A pick a newer row
+  // paused card can have only Done open (To Do is refused on a desktop that
+  // cannot ask first), and pre-choosing it would put the archive the hub
+  // refuses one tap away. A pick a newer row
   // has since refused falls back to it, or to nothing. A held card (its own
   // automations paused, which only a desktop before v0.55.0 sends) gets none
   // either: that desktop names no next step for one, since the person moves

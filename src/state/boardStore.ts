@@ -95,7 +95,9 @@ export interface ProjectBoard {
    * Whether this desktop lists a pull request's checks and sends its problems
    * to the agent (protocol 0.34.0): Changes' Pull request section. Unlike the
    * flags around it, it says only what the DESKTOP serves, whatever this phone
-   * was granted. Absent on the wire (an older desktop) reads false.
+   * was granted. Absent on the wire (an older desktop) reads false. It also
+   * stands for that desktop's other 0.34.0 promise, the unsaved-work refusal:
+   * read it for that through `desktopAsksBeforeDeletingWork`.
    */
   pullRequestChecksOffered: boolean;
   /**
@@ -945,6 +947,24 @@ export function selectResumeOnOpenOffered(state: OfferState, projectId: string |
 export function selectPullRequestChecksOffered(state: OfferState, projectId: string | null): boolean {
   if (projectId === null) return false;
   return (state.boardsByProjectId[projectId]?.pullRequestChecksOffered ?? false) && selectIsGranted(state, 'read-diff');
+}
+
+/**
+ * Whether the desktop asks before a move deletes work: it refuses a move into
+ * To Do or Done `unsaved-work` (protocol 0.34.0) until the person has agreed.
+ * An older desktop deletes the work unasked, and drops the phone's
+ * `confirmUnsavedWork` unread. False with no board, so that a desktop nothing
+ * is known about is never trusted to ask.
+ *
+ * This has nothing to do with pull requests. The snapshot has no flag for the
+ * refusal, and `pullRequestChecksOffered` is the only mark of 0.34.0 it does
+ * carry. No desktop has that flag without the refusal: the refusal landed
+ * first (desktop b0a6222b4, then 39065025b), with no desktop release between. So
+ * the flag is read raw, never through `selectPullRequestChecksOffered`, which
+ * also wants `read-diff` and would say no for a phone that was not granted it.
+ */
+export function desktopAsksBeforeDeletingWork(board: ProjectBoard | null): boolean {
+  return board !== null && board.pullRequestChecksOffered;
 }
 
 /**
