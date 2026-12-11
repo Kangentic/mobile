@@ -61,6 +61,7 @@ const ROUTE_SCREEN_NAMES = {
   '/move-task': true,
   '/task-actions': true,
   '/task-artifacts': true,
+  '/task-details': true,
   '/project-picker': true,
   '/attach-source': true,
   '/section-filter': true,

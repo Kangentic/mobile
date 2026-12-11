@@ -133,6 +133,16 @@ describe('IconButton glyph ink', () => {
 
     expect(glyphInk()).toBe(colors.onAccent);
   });
+
+  it('inks the accent variant\'s glyph onAccent, on a raised button\'s circle filled with accent', async () => {
+    await renderInk({ variant: 'accent', iconColor: 'secondary' });
+
+    expect(glyphInk()).toBe(colors.onAccent);
+    const surface = iconButtonSurfaceStyle();
+    expect(surface.backgroundColor).toBe(colors.accent);
+    expect(surface.minWidth).toBe(darkTerminalTheme.minTouchSize);
+    expect(surface.borderRadius).toBe(darkTerminalTheme.minTouchSize / 2);
+  });
 });
 
 describe('IconButton badge', () => {

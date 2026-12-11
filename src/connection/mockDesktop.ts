@@ -226,12 +226,12 @@ const MOCK_CONTEXT_WINDOW_SIZE = 200_000;
 // board read the SAME activityStore usage data per session, so varying it
 // here is automatically consistent across both screens (one source of
 // truth, no separate wiring needed).
-const MOCK_MODEL_SONNET = { id: 'claude-sonnet-5', displayName: 'Sonnet 5' };
-const MOCK_MODEL_OPUS = { id: 'claude-opus-4-8', displayName: 'Opus 4.8' };
-const MOCK_MODEL_FABLE = { id: 'claude-fable-5', displayName: 'Fable 5' };
+const MOCK_MODEL_SONNET = { id: 'claude-sonnet-5', displayName: 'Sonnet 5', effort: 'high' };
+const MOCK_MODEL_OPUS = { id: 'claude-opus-4-8', displayName: 'Opus 4.8', effort: 'high' };
+const MOCK_MODEL_FABLE = { id: 'claude-fable-5', displayName: 'Fable 5', effort: 'xhigh' };
 /** Matches the codex session's `agent: 'codex'` - an OpenAI Codex-family model, not a Claude one. */
-const MOCK_MODEL_CODEX = { id: 'gpt-5-codex', displayName: 'GPT-5 Codex' };
-/** The just-spawned session's model - a Gemini CLI session, agent: 'gemini'. */
+const MOCK_MODEL_CODEX = { id: 'gpt-5-codex', displayName: 'GPT-5 Codex', effort: 'medium' };
+/** The just-spawned session's model - a Gemini CLI session, agent: 'gemini'. It reports no effort, as an agent with no effort levels does. */
 const MOCK_MODEL_GEMINI = { id: 'gemini-3-pro', displayName: 'Gemini 3 Pro' };
 /** After this many tick-driven Bash cells, the mock stops growing the transcript further - see tickEntryCount. */
 const MOCK_MAX_TICK_ENTRIES = 20;
@@ -2133,10 +2133,24 @@ const MOCK_PERMISSION_OPTIONS = [
   'No, and tell Claude what to do differently',
 ];
 
+/**
+ * A mock desktop's task row. One with a branch has the worktree it is checked
+ * out in, as a real task's does; `base_branch` is null, the usual task that
+ * takes its project's default.
+ */
+function mockTaskRow(overrides: Partial<BoardTaskWire>): BoardTaskWire {
+  const branchName = overrides.branch_name ?? null;
+  return boardTaskFixture({
+    worktree_path: branchName === null ? null : `/worktrees/${branchName}`,
+    base_branch: null,
+    ...overrides,
+  });
+}
+
 export function initialTasks(): BoardTaskWire[] {
   const nowIso = new Date().toISOString();
   return [
-    boardTaskFixture({
+    mockTaskRow({
       id: MOCK_TASK_ID,
       display_id: 1,
       // The streaming session: this is the task every session-lens screenshot
@@ -2171,7 +2185,7 @@ export function initialTasks(): BoardTaskWire[] {
       created_at: nowIso,
       updated_at: nowIso,
     }),
-    boardTaskFixture({
+    mockTaskRow({
       id: 'mock-task-2',
       display_id: 2,
       // Dev affordance: this is the card to long-press when trying the move
@@ -2196,7 +2210,7 @@ export function initialTasks(): BoardTaskWire[] {
       created_at: nowIso,
       updated_at: nowIso,
     }),
-    boardTaskFixture({
+    mockTaskRow({
       id: MOCK_CODEX_TASK_ID,
       display_id: 3,
       // Agent 'codex' with a structured transcript AND a live fullscreen TUI:
@@ -2222,7 +2236,7 @@ export function initialTasks(): BoardTaskWire[] {
       created_at: nowIso,
       updated_at: nowIso,
     }),
-    boardTaskFixture({
+    mockTaskRow({
       id: MOCK_PAUSED_TASK_ID,
       display_id: 5,
       // The "full card": every element the card supports, at once - long
@@ -2272,7 +2286,7 @@ export function initialTasks(): BoardTaskWire[] {
       created_at: nowIso,
       updated_at: nowIso,
     }),
-    boardTaskFixture({
+    mockTaskRow({
       id: MOCK_GEMINI_TASK_ID,
       display_id: 10,
       // The Gemini CLI session - the third agent flavor with a structured
@@ -2292,7 +2306,7 @@ export function initialTasks(): BoardTaskWire[] {
       created_at: nowIso,
       updated_at: nowIso,
     }),
-    boardTaskFixture({
+    mockTaskRow({
       id: 'mock-task-planning-1',
       display_id: 11,
       // A quiet Planning card: the board reads staged, not empty, without
@@ -2304,7 +2318,7 @@ export function initialTasks(): BoardTaskWire[] {
       created_at: nowIso,
       updated_at: nowIso,
     }),
-    boardTaskFixture({
+    mockTaskRow({
       id: 'mock-task-merge-1',
       display_id: 12,
       // A session-less card waiting in Merge, PR open: fills the one column
@@ -2328,7 +2342,7 @@ export function initialTasks(): BoardTaskWire[] {
       created_at: nowIso,
       updated_at: nowIso,
     }),
-    boardTaskFixture({
+    mockTaskRow({
       id: 'mock-task-merge-2',
       display_id: 13,
       // The second in-flight readiness value, so the board shows the pair
@@ -2348,7 +2362,7 @@ export function initialTasks(): BoardTaskWire[] {
     }),
     // Volume for the Active section - see MOCK_EXTRA_THINKING_SESSIONS.
     ...MOCK_EXTRA_THINKING_SESSIONS.map((spec) =>
-      boardTaskFixture({
+      mockTaskRow({
         id: spec.taskId,
         display_id: spec.displayId,
         title: spec.title,
@@ -2551,7 +2565,7 @@ function mockColumnRoleOf(task: BoardTaskWire, projectId: string): ReturnType<ty
 export function initialTasks2(): BoardTaskWire[] {
   const nowIso = new Date().toISOString();
   return [
-    boardTaskFixture({
+    mockTaskRow({
       id: MOCK_IDLE_TASK_ID,
       display_id: 1,
       // An idle agent session: exercises the Home feed's Idle section.
@@ -2565,7 +2579,7 @@ export function initialTasks2(): BoardTaskWire[] {
       created_at: nowIso,
       updated_at: nowIso,
     }),
-    boardTaskFixture({
+    mockTaskRow({
       id: MOCK_OPENCODE_STATIC_SESSION.taskId,
       display_id: 3,
       // The deep OpenCode session - see MOCK_OPENCODE_STATIC_SESSION.
@@ -2579,7 +2593,7 @@ export function initialTasks2(): BoardTaskWire[] {
       created_at: nowIso,
       updated_at: nowIso,
     }),
-    boardTaskFixture({
+    mockTaskRow({
       id: MOCK_QUEUED_TASK_ID,
       display_id: 4,
       // A QUEUED agent session - see MOCK_QUEUED_STATIC_SESSION. It sits in an
@@ -2600,7 +2614,7 @@ export function initialTasks2(): BoardTaskWire[] {
       created_at: nowIso,
       updated_at: nowIso,
     }),
-    boardTaskFixture({
+    mockTaskRow({
       id: MOCK_QUEUED_RESUME_TASK_ID,
       display_id: 13,
       // A QUEUED RESUME - see MOCK_QUEUED_RESUME_STATIC_SESSION. In Merge, the
@@ -2620,7 +2634,7 @@ export function initialTasks2(): BoardTaskWire[] {
       created_at: nowIso,
       updated_at: nowIso,
     }),
-    boardTaskFixture({
+    mockTaskRow({
       id: MOCK_BLOCKED_START_TASK_ID,
       display_id: 14,
       // A start that never reached its agent (protocol 0.28.0): paused, with
@@ -2649,7 +2663,7 @@ export function initialTasks2(): BoardTaskWire[] {
       created_at: nowIso,
       updated_at: nowIso,
     }),
-    boardTaskFixture({
+    mockTaskRow({
       id: 'mock-task-relay-2',
       display_id: 2,
       // A quiet, session-less second-project card.
@@ -2673,7 +2687,7 @@ export function initialTasks2(): BoardTaskWire[] {
     // with a session, so none of them reaches the feed's store screenshot, and
     // the checkout-api board is never photographed.
     ...MOCK_WORKFLOW_TASK_SEEDS.map((seed, seedIndex) =>
-      boardTaskFixture({
+      mockTaskRow({
         id: seed.taskId,
         display_id: seed.displayId,
         title: seed.title,
@@ -3448,7 +3462,7 @@ export function archivedTasksFor(projectId: string): BoardTaskWire[] {
   // opens both, which since the demo pairing shipped includes App Review.
   if (projectId === MOCK_PROJECT_2.id) {
     return [
-      boardTaskFixture({
+      mockTaskRow({
         id: `${projectId}-archived-1`,
         display_id: 901,
         title: 'Batch the tax lookup in checkout totals',
@@ -3459,7 +3473,7 @@ export function archivedTasksFor(projectId: string): BoardTaskWire[] {
         paused_by: 'system',
         archived_at: '2026-07-22T15:45:00.000Z',
       }),
-      boardTaskFixture({
+      mockTaskRow({
         id: `${projectId}-archived-2`,
         display_id: 902,
         title: 'Rotate the payment-gateway sandbox keys',
@@ -3471,7 +3485,7 @@ export function archivedTasksFor(projectId: string): BoardTaskWire[] {
     ];
   }
   return [
-    boardTaskFixture({
+    mockTaskRow({
       id: `${projectId}-archived-1`,
       display_id: 901,
       title: 'Cache the product-grid query on the storefront home',
@@ -3500,7 +3514,7 @@ export function archivedTasksFor(projectId: string): BoardTaskWire[] {
       artifacts: [{ url: 'https://www.notion.so/mock-grid-cache-notes', name: 'Grid cache notes' }],
       archived_at: '2026-07-20T18:30:00.000Z',
     }),
-    boardTaskFixture({
+    mockTaskRow({
       id: `${projectId}-archived-2`,
       display_id: 902,
       title: 'Bump the design tokens package to 4.2',
@@ -5975,7 +5989,7 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
           const projectColumns = isSecondProject ? mockColumns2() : mockColumns();
           const column = projectColumns.find((candidate) => candidate.name.toLowerCase() === params.column?.toLowerCase()) ?? projectColumns[0];
           entryCounter += 1;
-          const created = boardTaskFixture({
+          const created = mockTaskRow({
             id: `mock-created-${entryCounter}`,
             display_id: 100 + entryCounter,
             title: params.title ?? 'Untitled task',

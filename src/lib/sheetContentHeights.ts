@@ -138,6 +138,17 @@ export const WORKFLOWS_SHEET_RESERVED_HEIGHT = PICKER_SHEET_RESERVED_HEIGHT + SH
  */
 export const ARTIFACTS_SHEET_RESERVED_HEIGHT = PICKER_SHEET_RESERVED_HEIGHT + SHEET_ERROR_ALLOWANCE + SHEET_STACK_GAP;
 
+/** One Stack gap="md" (12): between the task details sheet's parts. */
+const SHEET_WIDE_STACK_GAP = 12;
+
+/**
+ * TaskDetailsScreen, around its scrolling description: up to three title
+ * lines, then the hairline rule and the cost's body line (20), with a Stack
+ * gap="md" between each. No keyboard allowance: it is read only.
+ */
+export const TASK_DETAILS_SHEET_RESERVED_HEIGHT =
+  SHEET_TOP_CLEARANCE + SHEET_CONTAINER_PADDING + 3 * SHEET_TITLE_LINE + 3 * SHEET_WIDE_STACK_GAP + 1 + 20;
+
 /**
  * The Terminals sheet's line items (protocol 0.24.0, task #160). Its rows are
  * two text lines, a name (body or bodyStrong, 20) over a caption (16), with

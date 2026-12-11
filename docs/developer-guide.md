@@ -664,9 +664,10 @@ targets/nse/                 # iOS Notification Service Extension source (Swift)
 app/                          # expo-router route wrappers (thin - render the src/screens/ implementation)
   task/[taskId]/              # the session view (index.tsx); file-diff.tsx hosts the per-file diff
   create-task.tsx, edit-task.tsx, move-task.tsx, task-actions.tsx, project-picker.tsx,
-  section-filter.tsx, attach-source.tsx
+  section-filter.tsx, task-artifacts.tsx, task-details.tsx, attach-source.tsx
                               #   native form-sheet routes (attach-source is the paperclip's
-                              #   Photos / Camera / Files sheet, opened over New and Edit task too)
+                              #   Photos / Camera / Files sheet, opened over New and Edit task too;
+                              #   task-details is an open task's description and labels)
   command-terminal.tsx, command-terminals.tsx, command-terminal-actions.tsx
                               #   an open Command Terminal, and its two form sheets
   workflow.tsx, workflows.tsx # one workflow's view, and the Board header's Workflows sheet

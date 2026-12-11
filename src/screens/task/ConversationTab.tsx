@@ -10,6 +10,7 @@ import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import type { TranscriptEntryWire } from '@kangentic/protocol';
 import { Stack, Text, useTheme } from '@/components';
 import { AskUserQuestionCard } from '@/components/conversation/AskUserQuestionCard';
+import { ConversationSearchBar } from '@/components/conversation/ConversationSearchBar';
 import { LiveTailCell } from '@/components/conversation/LiveTailCell';
 import { MarkdownCell } from '@/components/conversation/MarkdownCell';
 import { PermissionPromptCard } from '@/components/conversation/PermissionPromptCard';
@@ -88,6 +89,15 @@ const SETTLING_DRAW_DISTANCE = 1000;
  * undefined would never reset it.
  */
 const RESTING_DRAW_DISTANCE = 250;
+
+/** How far below the top of the list a search match is put, so it does not touch the bar. */
+const SEARCH_MATCH_TOP_GAP = 8;
+/**
+ * How many frames a search keeps aiming at its match. The rows above an
+ * unvisited match are estimated, so the first scroll lands by estimate and
+ * measuring what it lands on moves the match; a few more aims follow it.
+ */
+const SEARCH_AIM_FRAMES = 12;
 
 /** The conversation-terminal surface: the flattened transcript cell feed for the task's session. */
 export function ConversationTab({ sessionId, emptyMessage = 'No active session for this task' }: ConversationTabProps): React.JSX.Element {
@@ -171,9 +181,17 @@ function ConversationFeed({ sessionId }: { sessionId: string }): React.JSX.Eleme
    * offset is level-triggered and cannot be swallowed.
    */
   const userTookOverScrollRef = useRef(false);
+  // A search's aim at its match, cancelled by the first drag (see `goToMatch`).
+  const searchAimFrameRef = useRef<number | null>(null);
+  const cancelSearchAim = useCallback(() => {
+    if (searchAimFrameRef.current !== null) cancelAnimationFrame(searchAimFrameRef.current);
+    searchAimFrameRef.current = null;
+  }, []);
+  useEffect(() => cancelSearchAim, [cancelSearchAim]);
   const onScrollBeginDrag = useCallback(() => {
     userTookOverScrollRef.current = true;
-  }, []);
+    cancelSearchAim();
+  }, [cancelSearchAim]);
 
   // Scroll-up pagination: one in-flight older-page request at a time.
   const loadingOlderRef = useRef(false);
@@ -289,9 +307,62 @@ function ConversationFeed({ sessionId }: { sessionId: string }): React.JSX.Eleme
     [pageOlderIfNeeded],
   );
 
+  // The search's current match, tinted. Every cell gets the View, so a match
+  // never remounts its cell; untinted, Fabric flattens it away.
+  const [searchMatchKey, setSearchMatchKey] = useState<string | null>(null);
+  const matchTint = theme.colors.accentSubtle;
   const renderItem = useCallback(
-    ({ item }: { item: ConversationCell }) => renderConversationCell(item, sessionId),
-    [sessionId],
+    ({ item, extraData }: { item: ConversationCell; extraData?: string | null }) => {
+      const isMatch = item.key === extraData;
+      return (
+        <View testID={isMatch ? 'conversation-search-match' : undefined} style={isMatch ? { backgroundColor: matchTint } : undefined}>
+          {renderConversationCell(item, sessionId)}
+        </View>
+      );
+    },
+    [matchTint, sessionId],
+  );
+
+  const cellsRef = useRef(cells);
+  useEffect(() => {
+    cellsRef.current = cells;
+  }, [cells]);
+
+  /**
+   * Puts a search match at the top of the list, and tints it. The reader has
+   * taken the scroll over, so the end anchor leaves it alone until Jump to
+   * latest hands it back.
+   *
+   * Through FlashList's `scrollToOffset`, which is the native scroll and
+   * nothing else, and never `scrollToIndex`, which is the walk that crashed
+   * the feed (Sentry MOBILE-F, `scrollFeedToEnd`).
+   */
+  const goToMatch = useCallback(
+    (cellKey: string | null) => {
+      cancelSearchAim();
+      setSearchMatchKey(cellKey);
+      if (cellKey === null) return;
+      userTookOverScrollRef.current = true;
+      let aimedOffset: number | null = null;
+      let framesLeft = SEARCH_AIM_FRAMES;
+      const aim = (): void => {
+        searchAimFrameRef.current = null;
+        const list = listRef.current;
+        const matchIndex = cellsRef.current.findIndex((cell) => cell.key === cellKey);
+        const matchLayout = matchIndex < 0 ? undefined : list?.getLayout(matchIndex);
+        if (list === null || matchLayout === undefined) return;
+        const offset = Math.max(0, matchLayout.y - SEARCH_MATCH_TOP_GAP);
+        if (offset !== aimedOffset) {
+          aimedOffset = offset;
+          // From the first row: a layout's y leaves out what sits above it.
+          list.scrollToOffset({ offset, animated: false, skipFirstItemOffset: false });
+        }
+        framesLeft -= 1;
+        if (framesLeft > 0) searchAimFrameRef.current = requestAnimationFrame(aim);
+      };
+      aim();
+    },
+    [cancelSearchAim],
   );
 
   /**
@@ -359,12 +430,14 @@ function ConversationFeed({ sessionId }: { sessionId: string }): React.JSX.Eleme
   // the anchor corrects that as the size settles. The next drag takes it back.
   // ReadingViewFeed's button does the same: keep the two in step.
   const jumpToLatest = useCallback(() => {
+    cancelSearchAim();
     userTookOverScrollRef.current = false;
     anchorToEnd();
-  }, [anchorToEnd]);
+  }, [anchorToEnd, cancelSearchAim]);
 
   return (
     <View style={styles.flex}>
+      <ConversationSearchBar entries={entries} onNavigate={goToMatch} />
       {/* opacity, not conditional mounting: the list has to lay out and
           measure to find its own bottom, so it must be rendered - just not
           watched while it does it. */}
@@ -376,6 +449,7 @@ function ConversationFeed({ sessionId }: { sessionId: string }): React.JSX.Eleme
         keyExtractor={(cell) => cell.key}
         getItemType={(cell) => cell.kind}
         renderItem={renderItem}
+        extraData={searchMatchKey}
         onScroll={onScroll}
         onScrollBeginDrag={onScrollBeginDrag}
         scrollEventThrottle={64}

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Badge, Icon, Row, Text, useTheme } from '@/components';
 import type { Theme } from '@/components/theme/tokens';
+import { humanizeModelId } from '@/lib/modelName';
 import { relativeTimeLabel } from '@/lib/relativeTime';
 import type { TurnMeta } from '@/conversation/transcriptCells';
 
@@ -94,7 +95,7 @@ function TurnHeader({
       />
       {header.model !== null ? (
         <Text variant="caption" color="muted" numberOfLines={1} style={styles.headerModel}>
-          {header.model}
+          {humanizeModelId(header.model) ?? header.model}
         </Text>
       ) : null}
       {header.outputTokens !== null ? (

@@ -15,6 +15,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Circle,
   CircleDot,
   CirclePause,
@@ -31,6 +32,7 @@ import {
   Paperclip,
   Plus,
   RotateCw,
+  Search,
   Send,
   Settings,
   ShieldHalf,
@@ -51,6 +53,7 @@ export type IconName =
   | 'chevron-forward'
   | 'chevron-back'
   | 'chevron-down'
+  | 'chevron-up'
   | 'settings'
   | 'radio-button-on'
   | 'radio-button-off'
@@ -87,12 +90,14 @@ export type IconName =
   | 'file'
   | 'close'
   | 'retry'
-  | 'conversation';
+  | 'conversation'
+  | 'search';
 
 const ICON_REGISTRY: Record<IconName, LucideIcon> = {
   'chevron-forward': ChevronRight,
   'chevron-back': ChevronLeft,
   'chevron-down': ChevronDown,
+  'chevron-up': ChevronUp,
   settings: Settings,
   'radio-button-on': CircleDot,
   'radio-button-off': Circle,
@@ -145,6 +150,7 @@ const ICON_REGISTRY: Record<IconName, LucideIcon> = {
   retry: RotateCw,
   // A finished task's View conversation row, the desktop menu's own glyph.
   conversation: MessageSquareText,
+  search: Search,
 };
 
 export interface IconProps {

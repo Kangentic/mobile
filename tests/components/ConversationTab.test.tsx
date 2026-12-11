@@ -54,6 +54,9 @@ jest.mock('@/observability/crashReporting', () => ({
 }));
 
 const mockNativeScrollToEnd = jest.fn();
+const mockScrollToOffset = jest.fn();
+/** Where FlashList says each row is: what a search aims at. */
+const mockRowLayout: { yOf: (index: number) => number } = { yOf: () => 0 };
 /** When set, the list throws from a layout effect: MOBILE-F's real phase. */
 const mockFlashListFailure: { error: Error | null } = { error: null };
 // Wraps the REAL FlashList (every other test in this file keeps exercising
@@ -74,6 +77,8 @@ jest.mock('@shopify/flash-list', () => {
     });
     ReactModule.useImperativeHandle(forwardedRef, () => ({
       getNativeScrollRef: () => ({ scrollToEnd: mockNativeScrollToEnd }),
+      getLayout: (index: number) => ({ x: 0, y: mockRowLayout.yOf(index), width: 400, height: 100 }),
+      scrollToOffset: mockScrollToOffset,
     }));
     return ReactModule.createElement(RealFlashList, props);
   });
@@ -396,6 +401,91 @@ describe('ConversationTab - the end anchor lands after the mount', () => {
     });
     expect(mockNativeScrollToEnd).toHaveBeenCalledTimes(2);
     expect(mockNativeScrollToEnd).toHaveBeenLastCalledWith({ animated: false });
+  });
+});
+
+/**
+ * The search bar (task #180 item 23). A match is put at the top of the list
+ * with FlashList's `scrollToOffset`, the native scroll and nothing else: its
+ * `scrollToIndex` is the walk that crashed the feed (Sentry MOBILE-F).
+ */
+describe('ConversationTab - search', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    seedStores();
+    mockScrollToOffset.mockClear();
+    mockRowLayout.yOf = (index) => index * 1000;
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  /** Lets any frame or timer a search started run out. */
+  async function settle(milliseconds = 1000): Promise<void> {
+    await act(async () => {
+      jest.advanceTimersByTime(milliseconds);
+    });
+  }
+
+  async function findFirst(query: string): Promise<void> {
+    await renderTab();
+    await settle();
+    await fireEvent.changeText(screen.getByTestId('conversation-search-input'), query);
+    await settle();
+    mockNativeScrollToEnd.mockClear();
+    await fireEvent.press(screen.getByTestId('conversation-search-next'));
+  }
+
+  it('puts the match near the top of the list and tints it', async () => {
+    // The tool call is the third cell; the divider after it is the fourth.
+    await findFirst('lint passed');
+
+    expect(mockScrollToOffset).toHaveBeenLastCalledWith({ offset: 1992, animated: false, skipFirstItemOffset: false });
+    expect(screen.getByTestId('conversation-search-match')).toBeTruthy();
+  });
+
+  it('is not pulled back to the newest message as the feed settles', async () => {
+    await findFirst('lint passed');
+    await fireEvent(screen.getByTestId('conversation-list'), 'contentSizeChange', 400, 3000);
+    await settle();
+
+    expect(mockNativeScrollToEnd).not.toHaveBeenCalled();
+  });
+
+  it('follows the match as the rows above it are measured', async () => {
+    await findFirst('lint passed');
+    mockScrollToOffset.mockClear();
+
+    mockRowLayout.yOf = (index) => index * 400;
+    await settle();
+
+    expect(mockScrollToOffset).toHaveBeenCalledTimes(1);
+    expect(mockScrollToOffset).toHaveBeenCalledWith({ offset: 792, animated: false, skipFirstItemOffset: false });
+  });
+
+  it('stops following once the reader drags', async () => {
+    await findFirst('lint passed');
+    mockScrollToOffset.mockClear();
+
+    await fireEvent(screen.getByTestId('conversation-list'), 'scrollBeginDrag');
+    mockRowLayout.yOf = (index) => index * 400;
+    await settle();
+
+    expect(mockScrollToOffset).not.toHaveBeenCalled();
+  });
+
+  it('takes the tint off when the search is cleared', async () => {
+    await findFirst('lint passed');
+    await fireEvent.changeText(screen.getByTestId('conversation-search-input'), '');
+    await settle();
+
+    expect(screen.queryByTestId('conversation-search-match')).toBeNull();
+  });
+
+  it('is not there without a conversation', async () => {
+    await renderTab(null);
+    expect(screen.queryByTestId('conversation-search-input')).toBeNull();
   });
 });
 

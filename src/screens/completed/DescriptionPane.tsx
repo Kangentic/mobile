@@ -8,7 +8,7 @@ import { getRetentionProbeVariant } from '@/devsupport/retentionProbe';
  * shows it. One markdown block, not a list, so a ScrollView is the right host.
  *
  * GitHub flavor, so a `- [ ]` checklist draws read-only boxes as it does on
- * the desktop. It is the only surface on that renderer; the retention probe's
+ * the desktop, the renderer an open task's details sheet uses too; the retention probe's
  * `description-commonmark` arm switches it back for the measurement that
  * gated it.
  *

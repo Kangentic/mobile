@@ -45,7 +45,7 @@ one-off components, tiny fonts, and slow lists unless these are stated.
 - **Test (planned):** a scan for sub-floor font sizes and raw `FlatList` usage under
   `src/screens/` and `src/components/`, plus a scan for a `ScrollView`/`FlashList` that renders
   a `Pressable` without `keyboardShouldPersistTaps`. That last one needs an allowlist for the
-  genuinely read-only scrollables (`MonoBlock`, `InlineDiff`, the diff viewers), which is why it
+  genuinely read-only scrollables (`MonoBlock`, `InlineDiff`), which is why it
   is a scan rather than a lint rule.
 
 ## Scope

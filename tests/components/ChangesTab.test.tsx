@@ -1,8 +1,11 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
+import type { BoardTaskWire } from '@kangentic/protocol';
 import { ThemeProvider } from '@/components';
+import { boardSnapshotFixture, boardTaskFixture } from '@/devsupport/desktopFixtures';
 import { ChangesTab } from '@/screens/task/ChangesTab';
+import { useBoardStore } from '@/state/boardStore';
 import { useDiffStore } from '@/state/diffStore';
 
 const mockPush = jest.fn();
@@ -117,6 +120,65 @@ describe('ChangesTab', () => {
       const flattenedStyle = StyleSheet.flatten(screen.getByTestId(badgeTestID).props.style);
       expect(flattenedStyle.alignSelf).toBe('center');
     }
+  });
+
+  /** Task #180 item 22: where the changes are, above the tabs. */
+  describe('the branch line', () => {
+    function seedTask(overrides: Partial<BoardTaskWire>): void {
+      useBoardStore
+        .getState()
+        .applyBoardSnapshot(boardSnapshotFixture({ projectId: 'project-1', tasks: [boardTaskFixture({ id: 'task-1', ...overrides })] }));
+    }
+
+    afterEach(() => {
+      useBoardStore.getState().reset();
+    });
+
+    it('shows the branch, and the base branch when the task has its own', async () => {
+      seedTask({ branch_name: 'fix/retry-backoff', base_branch: 'develop', worktree_path: '/worktrees/retry' });
+      await renderChangesTab(true);
+
+      expect(screen.getByTestId('changes-branch-name')).toHaveTextContent('fix/retry-backoff');
+      expect(screen.getByTestId('changes-base-branch')).toHaveTextContent('develop');
+      expect(screen.queryByTestId('changes-project-folder')).toBeNull();
+    });
+
+    it('says so when the task has no worktree of its own', async () => {
+      seedTask({ branch_name: null, base_branch: null, worktree_path: null });
+      await renderChangesTab(true);
+
+      expect(screen.getByTestId('changes-project-folder')).toHaveTextContent('Project folder');
+      expect(screen.queryByTestId('changes-branch-name')).toBeNull();
+      expect(screen.queryByTestId('changes-base-branch')).toBeNull();
+    });
+
+    it('draws nothing for a task with nothing to say, or one no board holds', async () => {
+      await renderChangesTab(true);
+      expect(screen.queryByTestId('changes-branch-line')).toBeNull();
+
+      await act(async () => {
+        seedTask({ branch_name: null, base_branch: null, worktree_path: '/worktrees/retry' });
+      });
+      expect(screen.queryByTestId('changes-branch-line')).toBeNull();
+    });
+
+    it('holds through a swap that takes the task off the board', async () => {
+      seedTask({ branch_name: 'fix/retry-backoff', worktree_path: '/worktrees/retry' });
+      await renderChangesTab(true);
+
+      await act(async () => {
+        useBoardStore.getState().reset();
+      });
+      expect(screen.getByTestId('changes-branch-name')).toHaveTextContent('fix/retry-backoff');
+    });
+
+    it('is not there for a project folder\'s own changes', async () => {
+      seedTask({ branch_name: 'fix/retry-backoff', worktree_path: '/worktrees/retry' });
+      seedProjectFolderFileList();
+      await renderProjectFolderChangesTab(true);
+
+      expect(screen.queryByTestId('changes-branch-line')).toBeNull();
+    });
   });
 
   it('pushes the file-diff route when a text file row is tapped', async () => {

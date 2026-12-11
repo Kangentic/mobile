@@ -993,7 +993,7 @@ export function SessionScreen(): React.JSX.Element {
 
   return (
     <Screen testID="session-screen">
-      <TaskHeader taskTitle={taskTitle} sessionId={displaySessionId} displayId={headerDisplayId} taskId={taskId} />
+      <TaskHeader taskTitle={taskTitle} sessionId={displaySessionId} displayId={headerDisplayId} taskId={taskId} taskDetails />
       {/* behavior="padding" on BOTH platforms: edge-to-edge Android never
           resizes the window for the soft keyboard, so without JS-side
           padding the keyboard fully covers the composer (send button

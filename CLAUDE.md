@@ -34,10 +34,12 @@ app/                           # expo-router route wrappers (thin - render the s
   completed-task.tsx            # a finished task: Conversation, Summary (the desktop's header
                                 #   strip + report cards) and Description segments
   create-task.tsx, edit-task.tsx, move-task.tsx, task-actions.tsx, project-picker.tsx,
-  section-filter.tsx, task-artifacts.tsx, attach-source.tsx
+  section-filter.tsx, task-artifacts.tsx, task-details.tsx, attach-source.tsx
                                 #   native form-sheet routes (they replaced the custom board sheets;
                                 #   section-filter is the Agents feed's Show sections sheet;
                                 #   task-artifacts lists a task's links, protocol 0.28.0;
+                                #   task-details is an open task's description and labels, read
+                                #   only, opened by the session header's title or its usage strip;
                                 #   attach-source is the paperclip's Photos / Camera / Files sheet,
                                 #   protocol 0.32.0, the one sheet opened OVER another: New task
                                 #   and Edit task push it)

@@ -140,12 +140,12 @@ describe('form sheet background', () => {
  * Edit task grow the same way once a file is picked and the chip row appears
  * (task #172), so they carry the same switch, and so do Move and the long-press
  * hub, which shrink to a question before work is deleted and grow back on
- * Cancel (task #180). It is a per-route override, so it
- * is pinned here rather than trusted to survive a refactor of the shared
- * options.
+ * Cancel (task #180). The task details sheet can grow too, when its cost row
+ * arrives. It is a per-route override, so it is pinned here rather than
+ * trusted to survive a refactor of the shared options.
  */
 describe('the resize of a sheet that grows after it opens', () => {
-  it.each(['command-terminals', 'create-task', 'edit-task', 'move-task', 'task-actions'])(
+  it.each(['command-terminals', 'create-task', 'edit-task', 'move-task', 'task-actions', 'task-details'])(
     '%s is registered with the shared sheet options and the default resize animation off',
     (routeName) => {
       expect(sheetRouteNames).toContain(routeName);
