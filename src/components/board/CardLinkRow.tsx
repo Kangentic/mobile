@@ -1,7 +1,8 @@
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import type { BoardTaskWire } from '@kangentic/protocol';
-import { Ban, ChevronDown, CircleCheck, CircleX, Clock, Link2 } from 'lucide-react-native';
+import { Ban, ChevronDown, CircleCheck, CircleX, Clock } from 'lucide-react-native';
+import { ArtifactPlatformLogo } from '../ArtifactPlatformLogo';
 import { PressScale } from '../motion/PressScale';
 import { Text } from '../Text';
 import { useTheme } from '../theme/ThemeProvider';
@@ -18,8 +19,12 @@ import { prGlyph } from './prGlyph';
 export interface CardLinks {
   /** Null draws no PR pill. `onOpen` is null for a PR with no https link: it is drawn and does not press. */
   pullRequest: { onOpen: (() => void) | null } | null;
-  /** Null draws no artifacts pill. The pill names the first one; `count` decides its chevron. */
-  artifacts: { firstName: string; count: number; onOpen: () => void } | null;
+  /**
+   * Null draws no artifacts pill. The pill names the first one and wears its
+   * tool's logo (`firstPlatformId`, null for any other site); `count` decides
+   * its chevron.
+   */
+  artifacts: { firstName: string; firstPlatformId: string | null; count: number; onOpen: () => void } | null;
 }
 
 /** The desktop's card pill, in its own numbers: 22 tall, 6 from the title and 6 apart. */
@@ -100,14 +105,16 @@ function LinkPill({ testID, color, tinted, accessibilityLabel, onPress, onLongPr
 }
 
 /**
- * A card's links under its title, the desktop card's link row (kangentic #1317,
- * #1342): the artifacts and then the pull request, each an equal share of the
- * row, and one alone the whole of it. The desktop's third pill, a task's linked
- * issue, is not on the wire.
+ * A card's links under its title, the desktop board card's link row (kangentic
+ * #1317, #1342), on the Board and the Agents feed alike (task #184): the
+ * artifacts and then the pull request, each an equal share of the row, and one
+ * alone the whole of it. The artifact wears its tool's logo, which the phone
+ * works out from the link as the desktop does (`artifactPlatforms.ts`), or the
+ * plain link icon for any other site. The desktop's third pill, a task's linked
+ * issue, is not on the wire yet.
  *
- * Two departures, both forced: the artifact wears a plain link icon where the
- * desktop draws its site's logo (the wire names no platform), and the state word
- * cuts short where the desktop measures its pill and drops the word.
+ * One departure, forced: the state word cuts short where the desktop measures
+ * its pill and drops the word.
  */
 export function CardLinkRow({
   task,
@@ -140,7 +147,12 @@ export function CardLinkRow({
           onPress={artifacts.onOpen}
           onLongPress={onLongPress}
         >
-          <Link2 size={LEAD_GLYPH_SIZE} color={artifactColor} />
+          <ArtifactPlatformLogo
+            platformId={artifacts.firstPlatformId}
+            size={LEAD_GLYPH_SIZE}
+            color={artifactColor}
+            testID={`${testID}-artifacts-logo`}
+          />
           <Text variant="caption" color="secondary" numberOfLines={1} style={styles.shrinks}>
             {artifacts.firstName}
           </Text>

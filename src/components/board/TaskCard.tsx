@@ -27,7 +27,7 @@ import type { WorkflowWaitingFooter } from '@/workflow/workflowWaiting';
 const FALLBACK_LABEL_LIMIT = 3;
 
 export interface TaskCardProps {
-  /** Base testID; sub-parts key off it as `${testID}-status`, `-title`, `-display-id`, `-priority` (the meter, whose bars are `-priority-bar-<n>`), `-links` (whose pills are `-artifacts` and `-pr`), `-snippet`, `-labels`, `-wait`, `-usage`, `-status-bar`, `-attachments`, `-strips` (the bleed around the strips below), `-column` (whose own parts include `-column-project`), `-automations-disabled` (whose own part is `-automations-disabled-icon`). */
+  /** Base testID; sub-parts key off it as `${testID}-status`, `-title`, `-display-id`, `-priority` (the meter, whose bars are `-priority-bar-<n>`), `-links` (whose pills are `-artifacts` and `-pr`), `-snippet`, `-labels`, `-wait`, `-usage`, `-status-bar`, `-attachments`, `-strips` (the bleed around the strips below), `-column` (whose own parts include `-column-project`; an Agents workflow card's second strip is `-column-workflow-strip`), `-automations-disabled` (whose own part is `-automations-disabled-icon`). */
   testID: string;
   task: BoardTaskWire;
   /** The title row's status icon. The desktop draws one only for a running session, so callers pass null for every other `sessionDisplay`. */
@@ -74,13 +74,17 @@ export interface TaskCardProps {
    *
    * A workflow task's board card draws the band too (protocol 0.21.0, design
    * screen 1), naming its `workflow` and no project, which is the board being
-   * viewed. Its Agents card names both, the project first; see ColumnStrip.
+   * viewed. Its Agents card names both, on two strips (`splitWorkflow`, task
+   * #184): the project and the wait time, then the workflow and its track; see
+   * ColumnStrip.
    */
   columnStrip?: {
     column: BoardColumnWire | null;
     track: readonly ColumnTrackStep[];
     projectName: string | null;
     workflow?: StripWorkflow | null;
+    /** The Agents feed's cards: a workflow task's workflow gets a strip of its own (see ColumnStrip). */
+    splitWorkflow?: boolean;
     waitingSinceMs: number | null;
   };
   /** A workflow task's wait in To Do, for the footer when its session has nothing to say (see cardStatusFooter). */
@@ -241,6 +245,7 @@ export function TaskCard({
               track={columnStrip.track}
               projectName={columnStrip.projectName}
               workflow={columnStrip.workflow ?? null}
+              splitWorkflow={columnStrip.splitWorkflow === true}
               waitingSinceMs={columnStrip.waitingSinceMs}
               waitTestID={`${testID}-wait`}
               testID={`${testID}-column`}

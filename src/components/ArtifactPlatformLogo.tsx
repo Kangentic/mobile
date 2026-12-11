@@ -1,0 +1,45 @@
+import React from 'react';
+import { View } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
+import { Link2 } from 'lucide-react-native';
+import { ARTIFACT_PLATFORM_MARKS } from '@/lib/artifactPlatformMarks';
+
+export interface ArtifactPlatformLogoProps {
+  /** The platform the link lives on (`TaskArtifactLink.platformId`); null for any other site. */
+  platformId: string | null;
+  size: number;
+  /** One color for the whole mark: the pill's or the row's own, as on the desktop. */
+  color: string;
+  /** The wrapper's testID; inside it the logo is `-mark` and the plain link icon `-link`. */
+  testID?: string;
+}
+
+/**
+ * The tool a link lives in, drawn as its own logo (task #184, decision A1): the
+ * desktop's `ArtifactPlatformLogo` (`VendorMark.tsx`). The plain link icon for a
+ * site Kangentic does not recognise, and for a platform with no mark, as on the
+ * desktop: a mark is the vendor's own or it is not drawn.
+ *
+ * Static by design, no animated hooks: it sits on cards in the Agents feed and
+ * the Board. The testIDs ride Views, because lucide forwards `testID` as the
+ * web-only `data-testid`, which neither RNTL nor Maestro can select.
+ */
+export function ArtifactPlatformLogo({ platformId, size, color, testID }: ArtifactPlatformLogoProps): React.JSX.Element {
+  const mark = platformId === null ? undefined : ARTIFACT_PLATFORM_MARKS[platformId];
+  if (mark === undefined) {
+    return (
+      <View testID={testID === undefined ? undefined : `${testID}-link`}>
+        <Link2 size={size} color={color} />
+      </View>
+    );
+  }
+  return (
+    <View testID={testID === undefined ? undefined : `${testID}-mark`}>
+      <Svg width={size} height={size} viewBox={mark.viewBox} fill={color} fillRule={mark.fillRule}>
+        {mark.paths.map((path, index) => (
+          <Path key={index} d={path.d} fill={color} fillRule={path.fillRule ?? mark.fillRule} clipRule={path.clipRule} />
+        ))}
+      </Svg>
+    </View>
+  );
+}

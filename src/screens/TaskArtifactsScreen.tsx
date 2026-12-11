@@ -2,8 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ExternalLink, Link2 } from 'lucide-react-native';
-import { SheetActionRow, SheetScrollerSlot, Stack, Text, useTheme } from '@/components';
+import { ExternalLink } from 'lucide-react-native';
+import { ArtifactPlatformLogo, SheetActionRow, SheetScrollerSlot, Stack, Text, useTheme } from '@/components';
 import { ARTIFACTS_SHEET_RESERVED_HEIGHT, LIST_FLOOR_HEIGHT, clampSheetContentHeight } from '@/lib/sheetContentHeights';
 import type { TaskArtifactLink } from '@/lib/taskArtifacts';
 import { reportHandledError } from '@/observability/crashReporting';
@@ -20,8 +20,10 @@ const TRAILING_GLYPH_SIZE = 16;
  * (design decisions D2 and E2: no header button, no completed strip chip); a
  * single link opens from either directly.
  *
- * One raised row per link: its name, and under it the site it lives on, where
- * the desktop names the tool (the wire carries no platform, so no logo). A tap
+ * One raised row per link: its tool's logo (task #184, decision A1: the phone
+ * works the tool out from the link, as the desktop does), its name, and under
+ * it the site it lives on. A link to any other site wears the plain link icon,
+ * as on the desktop. A tap
  * opens it in the OS handler and closes the sheet; a link the OS refuses keeps
  * the sheet open and says so. A capped ScrollView, as the Workflows sheet's:
  * the desktop sends at most 20 links a task, and the cap is about the sheet's
@@ -82,7 +84,14 @@ export function TaskArtifactsScreen(): React.JSX.Element {
                   key={`${index}-${link.url}`}
                   label={link.name}
                   caption={link.host}
-                  glyph={<Link2 size={ROW_GLYPH_SIZE} color={theme.colors.textSecondary} />}
+                  glyph={
+                    <ArtifactPlatformLogo
+                      platformId={link.platformId}
+                      size={ROW_GLYPH_SIZE}
+                      color={theme.colors.textSecondary}
+                      testID={`task-artifacts-row-${index}-logo`}
+                    />
+                  }
                   trailing={<ExternalLink size={TRAILING_GLYPH_SIZE} color={theme.colors.textMuted} />}
                   singleLineLabel
                   accessibilityRole="link"

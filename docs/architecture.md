@@ -1151,9 +1151,13 @@ resumes them. Planning, starting and deleting a workflow stay on the desktop.
   can never unlock a card.
 - **Board and Agents cards.** A workflow task's card draws the desktop's workflow strip: the
   workflow's glyph in its color (the desktop's six dark chart colors, `theme.workflowSlots`),
-  its name, and the task's route as the step track. An Agents card names its project first and the
-  workflow after it, as the desktop's Agent Monitor card does, and the workflow's name gives way
-  first when there is no room for both. A paused workflow draws no pause glyph, as
+  its name, and the task's route as the step track. An Agents card draws two strips (task #184,
+  decision C3): the project and the wait time, then the workflow with its track, as the desktop's
+  board card pairs them, so neither name is cut to fit beside the other on a phone card. The split
+  is the surface's (`ColumnStrip`'s `splitWorkflow`), never worked out from which data has landed,
+  because the project name and the workflow arrive from different sources and the card must not
+  grow when the second one does. A held Agents workflow card stacks three strips under the
+  automations strip. A paused workflow draws no pause glyph, as
   the desktop's strips draw none since kangentic #877 (at 11 px it read as stray bars); the
   band's spoken label still says "paused". A workflow task waiting in To Do gets the desktop's
   footer ("Blocked by #14...", "Queued...", "Paused"). On a desktop before v0.55.0, a task held
@@ -1726,14 +1730,20 @@ artifacts and then its pull request, 22 dp pills that share the row equally, dra
 and wired by `useCardLinks`. The pull request pill reads `#N | icon Word` in the desktop's
 `prCardPresentation` words and colors, and opens the PR through `Linking.openURL`, https only. The
 artifacts pill names the first artifact, opens a single one directly and several as the Artifacts
-sheet. A pill's touch area is 44 dp tall, holding one opens the card's own menu, and each link is
-also an accessibility action on the card, which VoiceOver reads as one node. The Agents feed draws
-the pull request alone, as the desktop's Agent Monitor card does; a completed card and a workflow
+sheet, and wears that artifact's tool logo (task #184, decision A1). The phone works the tool out
+from the link alone, as the desktop does: `src/lib/artifactPlatforms.ts` ports the desktop's
+`artifact-platforms.ts` table and matcher (string parsing, since Hermes' `URL` is partial), and
+`src/lib/artifactPlatformMarks.ts` copies its one-color marks verbatim (Simple Icons, CC0, and
+lobe-icons, MIT, whose notice the file carries). `ArtifactPlatformLogo` draws the mark in the
+pill's color, and the plain link icon for any other site or a platform with no mark, as the
+desktop does; the pull request pill keeps its own icon. A pill's touch area is 44 dp tall, holding
+one opens the card's own menu, and each link is also an accessibility action on the card, which
+VoiceOver reads as one node. The Agents feed and the Board draw the same row, as the desktop's board
+card does (task #184 reversed #180's pull-request-only Agents card); a completed card and a workflow
 canvas card draw no row. The desktop's Pull requests and Artifacts card switches (protocol 0.29.0's
 `showTaskPullRequests` and `showTaskArtifacts`) each hide their own pill. The differences from the
-desktop's row are forced: no linked-issue pill (not on the wire), a link icon where the desktop draws
-the site's logo (no platform on the wire), and a state word that cuts short where the desktop
-measures its pill and drops it.
+desktop's row are forced: no linked-issue pill (not on the wire yet), and a state word that cuts
+short where the desktop measures its pill and drops it.
 A task with no session at all and nothing else in its footer shows the desktop's attachment count
 there: a faint 15 dp paperclip and the number (`AttachmentCountBar`, the desktop's
 `attachment_count > 0 && displayState.kind === 'none' && !idleFooter`). The phone keys it on the
@@ -1794,8 +1804,9 @@ a queued successor never paints.
 A task's **artifacts** (protocol 0.28.0's `BoardTaskWire.artifacts`, the links the desktop chips
 show) appear in two places on the phone: the card's link row (above) and the long-press hub. In the
 hub one link is its own row; several are one "Artifacts" row, as the desktop's menu has one item,
-which opens a form sheet (`task-artifacts`, the desktop's Artifacts menu: each link's name and its
-host where the desktop names the tool). The desktop also carries them in the task window's header
+which opens a form sheet (`task-artifacts`, the desktop's Artifacts menu: each link's tool logo,
+its name, and its host where the desktop names the tool). The one-link row wears the logo too. The
+desktop also carries them in the task window's header
 and in the completed strip; the phone deliberately does not (design decisions D2 and E2, task #145):
 the session header has no room for a button, and the hub is one long-press away from every card, on
 the session header's column chip too. A completed task's hub has no such row (its own shorter list,

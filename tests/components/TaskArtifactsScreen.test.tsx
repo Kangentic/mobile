@@ -107,6 +107,22 @@ describe('TaskArtifactsScreen', () => {
     expect(screen.queryByTestId('task-artifacts-row-2')).toBeNull();
   });
 
+  /**
+   * Decision A1 (task #184): a row wears its tool's logo, and the plain link
+   * icon for a site Kangentic does not recognise (a Claude chat is not an
+   * artifact page). Mutation seen failing: the row handing the logo no
+   * platform ("Unable to find an element with testID:
+   * task-artifacts-row-0-logo-mark").
+   */
+  it('wears each link\'s tool logo, and the link icon for any other site', async () => {
+    seedLiveTask([{ url: 'https://www.figma.com/design/AbC123xyz/Checkout', name: 'Checkout design' }, PLAN]);
+    await renderSheet();
+
+    expect(screen.getByTestId('task-artifacts-row-0-logo-mark')).toBeTruthy();
+    expect(screen.getByTestId('task-artifacts-row-1-logo-link')).toBeTruthy();
+    expect(screen.queryByTestId('task-artifacts-row-1-logo-mark')).toBeNull();
+  });
+
   /** Mutation seen failing: useTaskArtifactLinks skipping openableArtifacts' https filter (a third row for the http link). */
   it('leaves a link that is not https out of the list', async () => {
     seedLiveTask([FIGMA, INSECURE, PLAN]);

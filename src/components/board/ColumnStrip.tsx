@@ -32,13 +32,6 @@ const PROJECT_ICON_GAP = 6;
 /** The desktop board strip's workflow label (WorkflowTaskCardBody.tsx): a 12 glyph and a 5 gap. */
 const WORKFLOW_ICON_SIZE = 12;
 const WORKFLOW_LABEL_GAP = 5;
-/**
- * How much harder the workflow gives up room than the project beside it: large
- * enough that it has shrunk to its glyph before the project loses a letter.
- * The desktop shrinks both alike, but a phone card is too narrow to read two
- * shortened names (signed off 2026-12-10).
- */
-const WORKFLOW_SHRINK_WEIGHT = 1000;
 const GLYPH_SIZE = 12;
 const GLYPH_STROKE = 1.75;
 /** The Board chip bar's and session header's dot (ColumnChipBar, TaskHeader), so the fallback is one shape everywhere. */
@@ -65,12 +58,12 @@ export interface ColumnStripProps {
   /** Where the task lives. Known from the session even before its task reaches a board, so the band is rarely empty. */
   projectName: string | null;
   /**
-   * The task's workflow, drawn after the project as the desktop's Agent
-   * Monitor card draws it (MonitorCardStrips): the workflow's glyph in its
-   * color and its name. When the two do not fit, the workflow's name shortens
-   * first, down to its glyph. Absent or null for an ordinary task, and in the
-   * workflow view, whose cards name only their project as the desktop's canvas
-   * does. The Board's cards pass the workflow with no project.
+   * The task's workflow: its glyph in its color and its name, then the route's
+   * track beside it, as the desktop's board card draws its workflow strip.
+   * Absent or null for an ordinary task, and in the workflow view, whose cards
+   * name only their project as the desktop's canvas does. The Board's cards
+   * pass the workflow with no project. On the Agents feed it gets a strip of
+   * its own (`splitWorkflow`).
    *
    * No pause glyph while the workflow is paused, as the desktop draws none on
    * either of its cards since kangentic #877 (signed off 2026-10-21: at 11 px
@@ -78,6 +71,19 @@ export interface ColumnStripProps {
    * paused task in To Do says Paused in its footer.
    */
   workflow?: StripWorkflow | null;
+  /**
+   * The Agents feed's cards (task #184, decision C3): a workflow task's band
+   * becomes two strips, the project and the wait time, then the workflow and
+   * its route's track under it, so neither name is cut to fit beside the
+   * other on a phone card. A task with no workflow keeps one strip.
+   *
+   * Set by the SURFACE, never worked out from which data has arrived: the
+   * project name comes from the projects list and the workflow from the board
+   * row, so a rule keyed on both being present would draw one strip and then
+   * grow when the name landed. With no project name yet, the first strip draws
+   * with its left side empty, as the band always has.
+   */
+  splitWorkflow?: boolean;
   /**
    * Epoch ms this session first needed the user (`selectWaitingSince`), or null
    * when it is working. Drawn just before the track; see the band's doc for why
@@ -90,7 +96,13 @@ export interface ColumnStripProps {
    * selects it as `<card>-wait`, so moving the label must not rename it.
    */
   waitTestID: string;
-  /** Root testID; parts key off it as `-project`, `-track`, `-marker` (holding `-icon` or `-dot`), and `-step-<columnId>-<done|ahead>` (the current step is the `-marker`; a skipped step draws nothing). */
+  /**
+   * Root testID; parts key off it as `-project`, `-workflow` (holding
+   * `-workflow-name`), `-track`, `-marker` (holding `-icon` or `-dot`), and
+   * `-step-<columnId>-<done|ahead>` (the current step is the `-marker`; a
+   * skipped step draws nothing). A split band's second strip is
+   * `-workflow-strip`, and every part keeps its name in it.
+   */
   testID: string;
   /**
    * Drawn last on the right, where a task's track goes: a Command Terminal's
@@ -102,9 +114,12 @@ export interface ColumnStripProps {
 
 /**
  * The Agents row's column band, the card's status line: where the task lives on
- * the left (the project, then its workflow); how long it has waited on you, then where it is in
+ * the left (the project); how long it has waited on you, then where it is in
  * the flow, on the right (the wait time, then the step track with its current
- * step marked by the column's own icon). The desktop's rule for its strip
+ * step marked by the column's own icon). A workflow task's band on the Agents
+ * feed is two strips, the workflow and its route on the second
+ * (`splitWorkflow`); on the Board it is the one workflow strip, with no
+ * project. The desktop's rule for its strip
  * carries over: new information goes in this band, never into the card rows
  * under it, which is why the project left the title row for it.
  *
@@ -129,10 +144,11 @@ export interface ColumnStripProps {
  * A held task's card (column automations paused) stacks the automations
  * strip above this band, as the desktop's Agent Monitor card and its held
  * workflow card do (kangentic #877, #923), so it is one strip taller than its
- * neighbours. That height follows the
- * switch, which a person flips, and the board row, which arrives with the
- * labels row and the PR chip the stand-in lacks too. Nothing the agent streams
- * moves it.
+ * neighbours. A workflow task's Agents card is one strip taller too, for its
+ * workflow's own strip (`splitWorkflow`), and a held one wears three. Those
+ * heights follow the switch, which a person flips, and the board row, which
+ * arrives with the labels row and the PR pill the stand-in lacks too. Nothing
+ * the agent streams moves them.
  *
  * It drops the marker on "no column resolves", never on a session swap: a
  * column move IS a swap, and that is precisely when the new column should show.
@@ -146,6 +162,7 @@ export const ColumnStrip = React.memo(function ColumnStrip({
   track,
   projectName,
   workflow = null,
+  splitWorkflow = false,
   waitingSinceMs,
   waitTestID,
   testID,
@@ -153,57 +170,85 @@ export const ColumnStrip = React.memo(function ColumnStrip({
 }: ColumnStripProps): React.JSX.Element {
   const theme = useTheme();
   const visibleSteps = track.filter((step) => step.state !== 'skipped');
+  const project =
+    projectName !== null ? (
+      <View style={styles.project}>
+        <Folder size={PROJECT_ICON_SIZE} color={theme.colors.textSecondary} />
+        <Text variant="caption" color="primary" numberOfLines={1} style={styles.name} testID={`${testID}-project`}>
+          {projectName}
+        </Text>
+      </View>
+    ) : null;
+  const workflowLabel =
+    workflow !== null ? (
+      <View style={styles.workflow} testID={`${testID}-workflow`}>
+        <View style={styles.workflowGlyph}>
+          <WorkflowGlyph colorSlot={workflow.colorSlot} size={WORKFLOW_ICON_SIZE} testID={`${testID}-workflow-glyph`} />
+        </View>
+        <Text variant="caption" color="secondary" numberOfLines={1} style={styles.name} testID={`${testID}-workflow-name`}>
+          {workflow.title}
+        </Text>
+      </View>
+    ) : null;
+  // WaitLabel subscribes to the shared clock on its own, so a tick re-renders
+  // this leaf and not the band (see WaitLabel). It renders nothing for its
+  // first minute.
+  const waitLabel = waitingSinceMs !== null ? <WaitLabel sinceMs={waitingSinceMs} testID={waitTestID} /> : null;
+  const journey =
+    column !== null ? (
+      <View testID={`${testID}-track`} style={styles.track}>
+        {visibleSteps.length === 0
+          ? columnMarker(column, theme.colors.textMuted, testID)
+          : visibleSteps.map((step) =>
+              step.state === 'current' ? (
+                <React.Fragment key={step.columnId}>{columnMarker(column, theme.colors.textMuted, testID)}</React.Fragment>
+              ) : (
+                <View
+                  key={step.columnId}
+                  testID={`${testID}-step-${step.columnId}-${step.state}`}
+                  style={[
+                    styles.segment,
+                    // Passed stops are neutral, the faint text color at the
+                    // desktop's done-step strength; stops ahead are their own
+                    // column's color, faded, so the planned route reads before
+                    // the task gets there.
+                    step.state === 'done'
+                      ? { backgroundColor: theme.colors.textMuted, opacity: DONE_SEGMENT_OPACITY }
+                      : { backgroundColor: colorOrFaint(step.color, theme.colors.textMuted), opacity: AHEAD_SEGMENT_OPACITY },
+                  ]}
+                />
+              ),
+            )}
+      </View>
+    ) : null;
+
+  if (splitWorkflow && workflow !== null) {
+    // Two strips, top to bottom: where the task lives and how long it has
+    // waited, then its workflow with the workflow's route beside it, as the
+    // desktop's board card pairs them.
+    return (
+      <>
+        <CardStrip testID={testID} accessibilityLabel={projectName ?? undefined}>
+          {project}
+          <View style={styles.trailing}>{waitLabel}</View>
+        </CardStrip>
+        <CardStrip testID={`${testID}-workflow-strip`} accessibilityLabel={stripAccessibilityLabel(null, workflow, column, visibleSteps)}>
+          {workflowLabel}
+          <View style={styles.trailing}>
+            {journey}
+            {trailing}
+          </View>
+        </CardStrip>
+      </>
+    );
+  }
   return (
     <CardStrip testID={testID} accessibilityLabel={stripAccessibilityLabel(projectName, workflow, column, visibleSteps)}>
-      {projectName !== null ? (
-        <View style={styles.project}>
-          <Folder size={PROJECT_ICON_SIZE} color={theme.colors.textSecondary} />
-          <Text variant="caption" color="primary" numberOfLines={1} style={styles.name} testID={`${testID}-project`}>
-            {projectName}
-          </Text>
-        </View>
-      ) : null}
-      {workflow !== null ? (
-        <View style={styles.workflow} testID={`${testID}-workflow`}>
-          <View style={styles.workflowGlyph}>
-            <WorkflowGlyph colorSlot={workflow.colorSlot} size={WORKFLOW_ICON_SIZE} testID={`${testID}-workflow-glyph`} />
-          </View>
-          <Text variant="caption" color="secondary" numberOfLines={1} style={styles.name} testID={`${testID}-workflow-name`}>
-            {workflow.title}
-          </Text>
-        </View>
-      ) : null}
+      {project}
+      {workflowLabel}
       <View style={styles.trailing}>
-        {/* WaitLabel subscribes to the shared clock on its own, so a tick
-            re-renders this leaf and not the band (see WaitLabel). It renders
-            nothing for its first minute. */}
-        {waitingSinceMs !== null ? <WaitLabel sinceMs={waitingSinceMs} testID={waitTestID} /> : null}
-        {column !== null ? (
-          <View testID={`${testID}-track`} style={styles.track}>
-            {visibleSteps.length === 0
-              ? columnMarker(column, theme.colors.textMuted, testID)
-              : visibleSteps.map((step) =>
-                  step.state === 'current' ? (
-                    <React.Fragment key={step.columnId}>{columnMarker(column, theme.colors.textMuted, testID)}</React.Fragment>
-                  ) : (
-                    <View
-                      key={step.columnId}
-                      testID={`${testID}-step-${step.columnId}-${step.state}`}
-                      style={[
-                        styles.segment,
-                        // Passed stops are neutral, the faint text color at the
-                        // desktop's done-step strength; stops ahead are their
-                        // own column's color, faded, so the planned route reads
-                        // before the task gets there.
-                        step.state === 'done'
-                          ? { backgroundColor: theme.colors.textMuted, opacity: DONE_SEGMENT_OPACITY }
-                          : { backgroundColor: colorOrFaint(step.color, theme.colors.textMuted), opacity: AHEAD_SEGMENT_OPACITY },
-                      ]}
-                    />
-                  ),
-                )}
-          </View>
-        ) : null}
+        {waitLabel}
+        {journey}
         {trailing}
       </View>
     </CardStrip>
@@ -287,7 +332,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: WORKFLOW_LABEL_GAP,
-    flexShrink: WORKFLOW_SHRINK_WEIGHT,
+    flexShrink: 1,
     // Never narrower than its glyph, the part that carries its color.
     minWidth: WORKFLOW_ICON_SIZE,
     overflow: 'hidden',

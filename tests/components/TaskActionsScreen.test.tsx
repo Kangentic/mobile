@@ -764,6 +764,19 @@ describe('TaskActionsScreen', () => {
       expect(screen.queryByTestId('task-action-artifacts')).toBeNull();
     });
 
+    /**
+     * Decision A1 (task #184): the one link's row wears its tool's logo, as
+     * the card's pill does. Mutation seen failing: the row handing the logo no
+     * platform ("Unable to find an element with testID:
+     * task-action-artifact-logo-mark").
+     */
+    it('wears the link\'s tool logo on the one-link row', async () => {
+      seedBoard({ withDoneColumn: true, task: { artifacts: [{ url: 'https://www.figma.com/design/AbC123xyz/Checkout', name: 'Checkout design' }] } });
+      await renderTaskActions();
+
+      expect(within(screen.getByTestId('task-action-artifact')).getByTestId('task-action-artifact-logo-mark')).toBeTruthy();
+    });
+
     /** Mutation seen failing: onOpenOnlyArtifact opening nothing (mockOpenURL never called). */
     it('opens the link in the OS handler when pressed', async () => {
       seedBoard({ withDoneColumn: true, task: { artifacts: [FIGMA] } });

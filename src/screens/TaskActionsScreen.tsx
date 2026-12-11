@@ -3,9 +3,9 @@ import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Linking from 'expo-linking';
-import { Link2, Shapes } from 'lucide-react-native';
+import { Shapes } from 'lucide-react-native';
 import type { UnsavedWorkRefusalPayload } from '@kangentic/protocol';
-import { Icon, SheetActionRow, Stack, Text, useTheme, type TextColorRole } from '@/components';
+import { ArtifactPlatformLogo, Icon, SheetActionRow, Stack, Text, useTheme, type TextColorRole } from '@/components';
 import { prStateSummary } from '@/components/board/prChipPresentation';
 import { UnsavedWorkAsk } from '@/components/board/UnsavedWorkAsk';
 import { CapabilityError, isNotGrantedRefusal, unsavedWorkRefusal } from '@/channel';
@@ -566,12 +566,20 @@ export function TaskActionsScreen(): React.JSX.Element {
           {/* The task's links (protocol 0.28.0), beside the sheet's other row
               that goes somewhere. One link is its own row; several are one
               Artifacts row that opens their sheet, as the desktop's menu has a
-              single Artifacts item (design decision C1). */}
+              single Artifacts item (design decision C1). The one link wears
+              its tool's logo, as the card's pill does (task #184, A1). */}
           {artifactLinks.length === 1 ? (
             <SheetActionRow
               label={artifactLinks[0].name}
               caption={artifactLinks[0].host}
-              glyph={<Link2 size={ROW_GLYPH_SIZE} color={theme.colors.textSecondary} />}
+              glyph={
+                <ArtifactPlatformLogo
+                  platformId={artifactLinks[0].platformId}
+                  size={ROW_GLYPH_SIZE}
+                  color={theme.colors.textSecondary}
+                  testID="task-action-artifact-logo"
+                />
+              }
               singleLineLabel
               accessibilityRole="link"
               onPress={onOpenOnlyArtifact}
