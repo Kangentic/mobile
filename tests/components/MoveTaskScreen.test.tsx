@@ -84,6 +84,7 @@ function seedBoard(): void {
         commandTerminalsOffered: false,
         earlierConversationsOffered: false,
         resumeOnOpenOffered: false,
+        pullRequestChecksOffered: false,
         attachmentsOffered: false,
         showTaskPriority: true,
         showTaskLabels: true,
@@ -193,6 +194,7 @@ describe('MoveTaskScreen', () => {
           commandTerminalsOffered: false,
           earlierConversationsOffered: false,
           resumeOnOpenOffered: false,
+          pullRequestChecksOffered: false,
           attachmentsOffered: false,
           showTaskPriority: true,
           showTaskLabels: true,
@@ -277,6 +279,112 @@ describe('MoveTaskScreen', () => {
       taskId: 'task-9',
       targetSwimlaneId: 'lane-doing',
       targetPosition: 2,
+    });
+  });
+
+  /**
+   * Task #180 item 2, protocol 0.34.0: the desktop refuses a move that would
+   * delete work until the person has been asked.
+   */
+  describe('a move that would delete work', () => {
+    function seedDoneColumn(): void {
+      useBoardStore.setState((state) => ({
+        boardsByProjectId: {
+          'project-1': {
+            ...state.boardsByProjectId['project-1'],
+            columns: [
+              boardColumnFixture({ id: 'lane-todo', name: 'To Do', role: 'todo', position: 0 }),
+              boardColumnFixture({ id: 'lane-doing', name: 'Doing', role: null, position: 1 }),
+              boardColumnFixture({ id: 'lane-done', name: 'Done', role: 'done', position: 2 }),
+            ],
+          },
+        },
+      }));
+    }
+
+    function refusal(uncommittedFileCount: number, unpushedCommitCount: number): CapabilityError {
+      return new CapabilityError('move-task', 'This task has unsaved work.', 'unsaved-work', { uncommittedFileCount, unpushedCommitCount });
+    }
+
+    async function pickAndMove(columnId: string): Promise<void> {
+      await fireEvent.press(screen.getByTestId(`move-target-${columnId}`));
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('move-confirm'));
+      });
+    }
+
+    beforeEach(() => {
+      seedDoneColumn();
+      // In Doing, so that To Do is a target too.
+      mockParams = { taskId: 'task-2', projectId: 'project-1' };
+    });
+
+    it('asks in place of the list, and moves only once the person agrees', async () => {
+      mockMoveTaskOptimistic.mockRejectedValueOnce(refusal(3, 2));
+      await renderMoveTaskScreen();
+      await pickAndMove('lane-done');
+
+      const ask = within(screen.getByTestId('move-task-ask'));
+      expect(ask.getByText('Move to Done?')).toBeTruthy();
+      expect(ask.getByText('3 uncommitted files')).toBeTruthy();
+      expect(ask.getByText('Branch and history')).toBeTruthy();
+      expect(screen.queryByTestId('move-target-list')).toBeNull();
+      expect(mockBack).not.toHaveBeenCalled();
+      expect(mockTrackAnalyticsEvent).not.toHaveBeenCalled();
+      // The desktop's own sentence is the question, never an error line as well.
+      expect(screen.queryByText('This task has unsaved work.')).toBeNull();
+
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('move-task-ask-confirm'));
+      });
+      expect(mockMoveTaskOptimistic).toHaveBeenCalledTimes(2);
+      expect(mockMoveTaskOptimistic).toHaveBeenLastCalledWith({
+        projectId: 'project-1',
+        taskId: 'task-2',
+        targetSwimlaneId: 'lane-done',
+        targetPosition: 0,
+        confirmUnsavedWork: true,
+      });
+      expect(mockBack).toHaveBeenCalledTimes(1);
+      expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('task_moved', {});
+    });
+
+    it('asks the To Do question for To Do, commits counted', async () => {
+      mockMoveTaskOptimistic.mockRejectedValueOnce(refusal(3, 2));
+      await renderMoveTaskScreen();
+      await pickAndMove('lane-todo');
+
+      const ask = within(screen.getByTestId('move-task-ask'));
+      expect(ask.getByText('Reset task?')).toBeTruthy();
+      expect(ask.getByText('3 uncommitted files, 2 commits, history')).toBeTruthy();
+      expect(ask.getByText('Task and description')).toBeTruthy();
+      expect(screen.getByTestId('move-task-ask-confirm')).toHaveTextContent('Reset');
+      expect(screen.getByTestId('move-task-ask-cancel')).toHaveTextContent('Keep Working');
+    });
+
+    it('goes back to the list with the pick kept, and nothing moved', async () => {
+      mockMoveTaskOptimistic.mockRejectedValueOnce(refusal(1, 0));
+      await renderMoveTaskScreen();
+      await pickAndMove('lane-done');
+      await fireEvent.press(screen.getByTestId('move-task-ask-cancel'));
+
+      expect(screen.queryByTestId('move-task-ask')).toBeNull();
+      expect(screen.getByTestId('move-target-lane-done').props.accessibilityState.selected).toBe(true);
+      expect(mockMoveTaskOptimistic).toHaveBeenCalledTimes(1);
+      expect(mockBack).not.toHaveBeenCalled();
+    });
+
+    it('keeps the question up with the reason when the agreed move fails', async () => {
+      mockMoveTaskOptimistic.mockRejectedValueOnce(refusal(1, 0)).mockRejectedValueOnce(new Error('some transport blip'));
+      await renderMoveTaskScreen();
+      await pickAndMove('lane-done');
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('move-task-ask-confirm'));
+      });
+
+      expect(screen.getByTestId('move-task-ask-error')).toHaveTextContent('Move failed - check the connection');
+      expect(screen.getByTestId('move-task-ask-confirm')).not.toBeDisabled();
+      expect(mockBack).not.toHaveBeenCalled();
     });
   });
 
@@ -421,6 +529,7 @@ describe('MoveTaskScreen workflow tasks', () => {
           commandTerminalsOffered: false,
           earlierConversationsOffered: false,
           resumeOnOpenOffered: false,
+          pullRequestChecksOffered: false,
           attachmentsOffered: false,
           showTaskPriority: true,
           showTaskLabels: true,
@@ -529,21 +638,6 @@ describe('MoveTaskScreen workflow tasks', () => {
     expect(screen.getByTestId('move-confirm').props.accessibilityState.disabled).toBe(true);
   });
 
-  /**
-   * Mutation seen failing: deleting the `isTodoRole(toRole)` refusal in
-   * `workflowAllowsMove`. The To Do row came back enabled: "Expected: true,
-   * Received: false" on its disabled state.
-   */
-  it('refuses only To Do for a paused workflow task, and lets a hand pick any other column', async () => {
-    seedWorkflowBoard({ state: 'paused' });
-    await renderMoveTaskScreen();
-
-    expect(rowDisabled('lane-todo')).toBe(true);
-    expect(rowDisabled('lane-review')).toBe(false);
-    expect(rowDisabled('lane-done')).toBe(false);
-    // Two columns are open, so nothing is chosen for the user.
-    expect(screen.getByTestId('move-confirm').props.accessibilityState.disabled).toBe(true);
-  });
 
   /**
    * Kangentic #923 (design change 5): a held card of a running workflow moves by
@@ -578,10 +672,10 @@ describe('MoveTaskScreen workflow tasks', () => {
 
   /**
    * Regression: the preselect keyed on "exactly one column allowed", not on the
-   * gate. On a three-column board a paused workflow's card in Doing has one
-   * column open (Done, since To Do is refused), so Done came pre-chosen and one
-   * tap away: the archive the hub refuses, unchosen. Seen failing against that
-   * code: "Expected: false, Received: true" on Done's selected state.
+   * gate. On a two-column board a paused workflow's card in Doing has one
+   * column open, so Done came pre-chosen and one tap away: the archive the hub
+   * refuses, unchosen. Seen failing against that code: "Expected: false,
+   * Received: true" on Done's selected state.
    */
   it('chooses nothing for a paused workflow task whose one open column is not a gate', async () => {
     seedWorkflowBoard({ state: 'paused', gate_target_id: null });
@@ -589,7 +683,7 @@ describe('MoveTaskScreen workflow tasks', () => {
     if (!board) throw new Error('board not seeded');
     useBoardStore.setState({
       boardsByProjectId: {
-        'project-1': { ...board, columns: board.columns.filter((column) => column.id !== 'lane-review') },
+        'project-1': { ...board, columns: board.columns.filter((column) => column.id === 'lane-doing' || column.id === 'lane-done') },
       },
     });
     await renderMoveTaskScreen();
@@ -600,11 +694,12 @@ describe('MoveTaskScreen workflow tasks', () => {
   });
 
   /**
-   * Mutation seen failing: removing the `draft`/`done` early return, so a
+   * Mutations seen failing: removing the `draft`/`done` early return, so a
    * finished workflow's task fell through to the To Do refusal and the To Do row
-   * stayed disabled ("Expected: false, Received: true"), for both states.
+   * stayed disabled ("Expected: false, Received: true"), for both states; and
+   * the To Do check ahead of the paused one, for `paused` (task #180 item 4).
    */
-  it.each(['done', 'draft'])('lets a %s workflow task go anywhere, To Do included', async (state) => {
+  it.each(['done', 'draft', 'paused'])('lets a %s workflow task go anywhere, To Do included', async (state) => {
     seedWorkflowBoard({ state });
     await renderMoveTaskScreen();
 

@@ -48,6 +48,7 @@ function seedLiveTask(artifacts: BoardTaskArtifactWire[] | null): void {
         commandTerminalsOffered: false,
         earlierConversationsOffered: false,
         resumeOnOpenOffered: false,
+        pullRequestChecksOffered: false,
         attachmentsOffered: false,
         showTaskPriority: true,
         showTaskLabels: true,

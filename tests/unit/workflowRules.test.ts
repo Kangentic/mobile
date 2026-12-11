@@ -120,11 +120,12 @@ describe('workflowAllowsMove (the desktop lock, mobile origin)', () => {
     expect(move(workflowFixture(), 'lane-doing')).toBe(true);
   });
 
-  it('lets a paused workflow card go anywhere but To Do', () => {
+  /** Task #180 item 4. Mutation seen failing: the To Do check ahead of the paused one. */
+  it('lets a paused workflow card go anywhere, To Do included', () => {
     const paused = workflowFixture({ state: 'paused', lock_reason: null });
     expect(move(paused, 'lane-review')).toBe(true);
     expect(move(paused, 'lane-done', 'done')).toBe(true);
-    expect(move(paused, 'lane-todo', 'todo')).toBe(false);
+    expect(move(paused, 'lane-todo', 'todo')).toBe(true);
   });
 
   it('lets a draft or finished workflow card go anywhere, To Do included', () => {
@@ -198,7 +199,7 @@ describe('workflowAllowsMove (the desktop lock, mobile origin)', () => {
 
     it('keeps the paused, draft and finished rules', () => {
       expect(move(current({ state: 'paused', lock_reason: null }), 'lane-review')).toBe(true);
-      expect(move(current({ state: 'paused', lock_reason: null }), 'lane-todo', 'todo')).toBe(false);
+      expect(move(current({ state: 'paused', lock_reason: null }), 'lane-todo', 'todo')).toBe(true);
       expect(move(workflowFixture({ state: 'done', lock_reason: null, automations_pausable: true }), 'lane-todo', 'todo')).toBe(true);
     });
   });
@@ -288,12 +289,8 @@ describe('workflowMoveTargetIds (the columns the Move sheet and the long-press h
     expect(targetIds(workflowFixture())).toEqual([]);
   });
 
-  it('offers a paused workflow card every other column but To Do', () => {
-    expect(targetIds(workflowFixture({ state: 'paused', lock_reason: null }))).toEqual(['lane-done', 'lane-merge', 'lane-review']);
-  });
-
-  it('offers a draft or finished workflow card every other column, To Do included', () => {
-    for (const state of ['draft', 'done']) {
+  it('offers a draft, paused or finished workflow card every other column, To Do included', () => {
+    for (const state of ['draft', 'paused', 'done']) {
       expect(targetIds(workflowFixture({ state, lock_reason: null }))).toEqual(['lane-done', 'lane-merge', 'lane-review', 'lane-todo']);
     }
   });

@@ -162,6 +162,7 @@ describe('SessionInputBar', () => {
             commandTerminalsOffered: false,
             earlierConversationsOffered: false,
             resumeOnOpenOffered: false,
+            pullRequestChecksOffered: false,
             attachmentsOffered: offered,
             priorities: null,
           },

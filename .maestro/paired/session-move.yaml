@@ -9,8 +9,8 @@ appId: com.kangentic.mobile
 # the task was opened from: neither destination promises a successor
 # session, so there is nothing for the screen to wait for (leaveScreen in
 # src/screens/task/SessionScreen.tsx; docs/architecture.md, "Transitional
-# states"). The sheet writes the task into the target column optimistically,
-# so the leave follows the confirm at once. This flow therefore enters from
+# states"). The task takes the target column once the desktop answers the
+# move, so the leave follows the sheet's close. This flow therefore enters from
 # the Agents feed, which makes the feed the deterministic landing spot, and
 # proves the move landed on the board rather than on a chip that no longer
 # exists.

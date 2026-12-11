@@ -50,6 +50,7 @@ import {
   unwrapSessionFrame,
   UPLOAD_ATTACHMENT_MAX_BYTES,
   UPLOAD_PIECE_MAX_BYTES,
+  UNSAVED_WORK_ERROR_CODE,
   wrapSessionFrame,
 } from '@kangentic/protocol';
 
@@ -760,6 +761,11 @@ function runSession(relayUrl, desktopStatic, phoneStaticPublicKey, scale) {
     // every other verb is refused `not-granted`, and a lost verb's feed goes
     // quiet. Per session, so the next flow's launchApp restores Full control.
     let grantedVerbs = null;
+    // The /unsaved-work magic command (task #180, protocol 0.34.0): while on,
+    // a move into To Do or Done is refused `unsaved-work` until the phone says
+    // the person agreed, as a desktop that found work to lose does. Off for
+    // every other flow, whose moves are never asked about.
+    let refuseUnconfirmedMoves = false;
     // Board statefulness: mutations from board-tool-write / move-task overlay
     // the canned snapshot so Maestro can assert create/edit/move/delete.
     const boardMutations = { patches: new Map(), deleted: new Set(), created: [] };
@@ -795,6 +801,8 @@ function runSession(relayUrl, desktopStatic, phoneStaticPublicKey, scale) {
       // A flow that narrowed the phone would leave every later flow without
       // the controls it taps (grant-narrowed.yaml ends under View only).
       grantedVerbs = null;
+      // A flow that left the question on would have every later move ask.
+      refuseUnconfirmedMoves = false;
       // A prompt left pending by a flow that ends without resolving it
       // (launchApp force-stops rather than answering) must not carry into
       // the next flow's fixture - same cross-flow-contamination class as the
@@ -1099,8 +1107,13 @@ function runSession(relayUrl, desktopStatic, phoneStaticPublicKey, scale) {
       const ok = (responsePayload) => sendSafe({ type: 'capability-response', requestId, ok: true, ...(responsePayload === undefined ? {} : { payload: responsePayload }) }, 'a capability response');
       const fail = (error) => sendSafe({ type: 'capability-response', requestId, ok: false, error }, 'a capability response');
       // A refusal with the protocol's stable `code`, which the phone branches
-      // on (never on `error`, the desktop's display text).
-      const failWithCode = (code, error) => sendSafe({ type: 'capability-response', requestId, ok: false, error, code }, 'a capability response');
+      // on (never on `error`, the desktop's display text), and the detail a
+      // code such as `unsaved-work` carries.
+      const failWithCode = (code, error, refusalPayload) =>
+        sendSafe(
+          { type: 'capability-response', requestId, ok: false, error, code, ...(refusalPayload === undefined ? {} : { payload: refusalPayload }) },
+          'a capability response',
+        );
       // The uploads a request names, or the refusal the desktop's resolveUploads
       // gives; null when every one is held and finished.
       const uploadRefusal = (uploadIds) => {
@@ -1287,6 +1300,11 @@ function runSession(relayUrl, desktopStatic, phoneStaticPublicKey, scale) {
             endActiveSession();
             return ok({ delivered: true });
           }
+          if (payload.text.trim() === '/unsaved-work') {
+            refuseUnconfirmedMoves = true;
+            console.log('[move] /unsaved-work: refusing moves into To Do and Done until they are confirmed');
+            return ok({ delivered: true });
+          }
           if (payload.text.trim() === '/refuse-stream on') {
             refuseStreamSubscribes = true;
             refusedStreamSubscribeCount = 0;
@@ -1302,6 +1320,11 @@ function runSession(relayUrl, desktopStatic, phoneStaticPublicKey, scale) {
           }
           return ok({ delivered: true });
         case 'move-task': {
+          const deletesWork = payload.targetSwimlaneId === 'lane-todo' || payload.targetSwimlaneId === 'lane-done';
+          if (refuseUnconfirmedMoves && deletesWork && payload.confirmUnsavedWork !== true) {
+            console.log(`[move] refused ${payload.targetSwimlaneId}: unsaved work`);
+            return failWithCode(UNSAVED_WORK_ERROR_CODE, 'This task has unsaved work.', { uncommittedFileCount: 3, unpushedCommitCount: 2 });
+          }
           const movePatch = boardMutations.patches.get(payload.taskId) ?? {};
           movePatch.swimlane_id = payload.targetSwimlaneId;
           movePatch.position = payload.targetPosition;

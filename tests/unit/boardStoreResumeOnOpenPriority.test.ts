@@ -3,8 +3,14 @@
  * open, and the project's priority scale.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { PriorityLevelWire } from '@kangentic/protocol';
-import { selectAttachmentsOffered, selectPriorityScale, selectResumeOnOpenOffered, useBoardStore } from '@/state/boardStore';
+import type { CapabilityVerb, PriorityLevelWire } from '@kangentic/protocol';
+import {
+  selectAttachmentsOffered,
+  selectPriorityScale,
+  selectPullRequestChecksOffered,
+  selectResumeOnOpenOffered,
+  useBoardStore,
+} from '@/state/boardStore';
 import { boardSnapshotFixture } from '@/devsupport/desktopFixtures';
 
 const SCALE: PriorityLevelWire[] = [
@@ -40,6 +46,40 @@ describe('boardStore and the 0.28.0 board fields', () => {
       applyFlags('project-1', { resumeOnOpenOffered: true });
       expect(selectResumeOnOpenOffered(useBoardStore.getState(), 'project-1')).toBe(true);
       expect(selectResumeOnOpenOffered(useBoardStore.getState(), 'project-2')).toBe(false);
+    });
+  });
+
+  describe('pullRequestChecksOffered (protocol 0.34.0)', () => {
+    function applyChecksOffered(wireValue: boolean | undefined, grantedCapabilities?: CapabilityVerb[]): void {
+      useBoardStore.getState().applyBoardSnapshot(
+        boardSnapshotFixture({
+          projectId: 'project-1',
+          tasks: [],
+          ...(wireValue === undefined ? {} : { pullRequestChecksOffered: wireValue }),
+          ...(grantedCapabilities === undefined ? {} : { grantedCapabilities }),
+        }),
+      );
+    }
+
+    it.each([
+      ['true', true, true],
+      ['false', false, false],
+      ['absent', undefined, false],
+    ])('reads %s as %s', (_label, wireValue, expected) => {
+      applyChecksOffered(wireValue);
+
+      expect(selectPullRequestChecksOffered(useBoardStore.getState(), 'project-1')).toBe(expected);
+      expect(selectPullRequestChecksOffered(useBoardStore.getState(), 'project-2')).toBe(false);
+      expect(selectPullRequestChecksOffered(useBoardStore.getState(), null)).toBe(false);
+    });
+
+    /** The flag says what the desktop serves, whatever this phone holds, so the grant is checked here. */
+    it('is off without read-diff, which reads the checks', () => {
+      applyChecksOffered(true, ['read-board', 'send-user-message']);
+      expect(selectPullRequestChecksOffered(useBoardStore.getState(), 'project-1')).toBe(false);
+
+      applyChecksOffered(true, ['read-board', 'read-diff']);
+      expect(selectPullRequestChecksOffered(useBoardStore.getState(), 'project-1')).toBe(true);
     });
   });
 

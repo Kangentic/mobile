@@ -8,10 +8,18 @@ import {
   type CommandTerminalEarlierConversationWire,
   type CommandTerminalStartResponsePayload,
   type JsonValue,
+  type PullRequestChecksWire,
   type ReadDiffScope,
   type StartSessionOutcome,
 } from '@kangentic/protocol';
-import { CapabilityError, CapabilityTimeoutError, ChannelDisconnectedError, isNotGrantedRefusal, type VerbClient } from '@/channel';
+import {
+  CapabilityError,
+  CapabilityTimeoutError,
+  ChannelDisconnectedError,
+  isNotGrantedRefusal,
+  unsavedWorkRefusal,
+  type VerbClient,
+} from '@/channel';
 import { collapseToSnippetText, findAwaitedToolUse, lastAssistantText, type AwaitedToolUse } from '@/conversation/pendingPromptSummary';
 import { traceConnection } from '@/devsupport/connectionTrace';
 import { reportHandledError } from '@/observability/crashReporting';
@@ -22,6 +30,7 @@ import {
   COMMAND_TERMINAL_LIMIT,
   findArchivedTaskById,
   isDoneColumn,
+  isTodoRole,
   lowestFreeCommandTerminalSlot,
   selectCommandTerminal,
   selectBoardsOff,
@@ -559,30 +568,40 @@ export async function stopCommandTerminal(sessionId: string): Promise<void> {
   connection.subscriptions.refreshBoard(projectId);
 }
 
-export async function moveTaskOptimistic(input: {
+export interface MoveTaskInput {
   projectId: string;
   taskId: string;
   targetSwimlaneId: string;
   targetPosition: number;
-}): Promise<void> {
-  const moveId = useBoardStore.getState().applyOptimisticMove({
-    projectId: input.projectId,
-    taskId: input.taskId,
-    toSwimlaneId: input.targetSwimlaneId,
-    toPosition: input.targetPosition,
-  });
-  try {
-    await requireVerbClient().moveTask({
-      taskId: input.taskId,
-      targetSwimlaneId: input.targetSwimlaneId,
-      targetPosition: input.targetPosition,
+  /** The person agreed to lose what the desktop's `unsaved-work` refusal named. */
+  confirmUnsavedWork?: boolean;
+}
+
+/**
+ * Moves a task. The card moves at once, ahead of the desktop, except into To
+ * Do or Done. Those two delete work, so a desktop that finds some refuses them
+ * until the person has been asked (protocol 0.34.0, `unsavedWorkRefusal`), and
+ * a card that went ahead would jump there and back.
+ */
+export async function moveTaskOptimistic(input: MoveTaskInput): Promise<void> {
+  const targetColumn = useBoardStore
+    .getState()
+    .boardsByProjectId[input.projectId]?.columns.find((column) => column.id === input.targetSwimlaneId);
+  const intoDone = targetColumn !== undefined && isDoneColumn(targetColumn);
+  const deletesWork = intoDone || (targetColumn !== undefined && isTodoRole(targetColumn.role));
+  const moveCard = (): string | null =>
+    useBoardStore.getState().applyOptimisticMove({
       projectId: input.projectId,
+      taskId: input.taskId,
+      toSwimlaneId: input.targetSwimlaneId,
+      toPosition: input.targetPosition,
     });
+  let moveId = deletesWork ? null : moveCard();
+  try {
+    await sendMove(input, intoDone);
+    if (deletesWork) moveId = moveCard();
     if (moveId) useBoardStore.getState().commitMove(moveId);
     // Authoritative positions arrive via the BoardEvent-triggered snapshot refresh.
-    const targetColumn = useBoardStore
-      .getState()
-      .boardsByProjectId[input.projectId]?.columns.find((column) => column.id === input.targetSwimlaneId);
     // A finished task leaving Done, never one arriving: a read of the archive
     // that landed while this was in flight may already hold a task just sent
     // there. It was on no board to move optimistically, so the board is read
@@ -598,6 +617,26 @@ export async function moveTaskOptimistic(input: {
   } catch (error) {
     if (moveId) useBoardStore.getState().rollbackMove(moveId);
     throw error;
+  }
+}
+
+/**
+ * The move itself. Into Done, a refusal over commits alone is answered without
+ * asking: Done keeps the branch, so nothing would be deleted.
+ */
+async function sendMove(input: MoveTaskInput, intoDone: boolean): Promise<void> {
+  const request = {
+    taskId: input.taskId,
+    targetSwimlaneId: input.targetSwimlaneId,
+    targetPosition: input.targetPosition,
+    projectId: input.projectId,
+  };
+  try {
+    await requireVerbClient().moveTask(input.confirmUnsavedWork === true ? { ...request, confirmUnsavedWork: true } : request);
+  } catch (error) {
+    const work = intoDone ? unsavedWorkRefusal(error) : null;
+    if (work === null || work.uncommittedFileCount > 0 || work.unpushedCommitCount === 0) throw error;
+    await requireVerbClient().moveTask({ ...request, confirmUnsavedWork: true });
   }
 }
 
@@ -712,13 +751,12 @@ export async function deleteTaskFromBoard(input: { projectId: string; taskId: st
  * ships with `is_archived: 1` precisely BECAUSE it is the lane that archives
  * what lands in it, so the guard matched nothing and every archive threw.
  */
-export async function archiveTask(input: { projectId: string; taskId: string }): Promise<void> {
+export async function archiveTask(input: { projectId: string; taskId: string; confirmUnsavedWork?: boolean }): Promise<void> {
   const board = useBoardStore.getState().boardsByProjectId[input.projectId];
   const doneColumn = board?.columns.find((column) => isDoneColumn(column) && !column.is_ghost);
   if (!doneColumn) throw new Error('This board has no Done column to archive into');
   await moveTaskOptimistic({
-    projectId: input.projectId,
-    taskId: input.taskId,
+    ...input,
     targetSwimlaneId: doneColumn.id,
     targetPosition: 0,
   });
@@ -785,6 +823,20 @@ export async function fetchDiffFileContent(input: DiffTarget & { filePath: strin
   if (cached) return;
   const content = await requireVerbClient().readDiffFileContent(input);
   useDiffStore.getState().applyFileContent(diffKey, input.filePath, content);
+}
+
+/** The checks on a task's pull request (protocol 0.34.0), or null when it has none or its host lists none. */
+export async function readPullRequestChecks(input: { taskId: string; projectId: string }): Promise<PullRequestChecksWire | null> {
+  return requireVerbClient().readPullRequestChecks(input);
+}
+
+/**
+ * Has the desktop tell the task's agent what is wrong with its pull request
+ * (protocol 0.34.0). `held` when no agent is running: the task's next one
+ * starts with it. Never retried: see `VerbClient.sendPullRequestProblems`.
+ */
+export async function sendPullRequestProblems(input: { taskId: string; projectId: string }): Promise<'sent' | 'held'> {
+  return (await requireVerbClient().sendPullRequestProblems(input)).outcome;
 }
 
 /** Initial window size on screen open - enough to fill the list a few screens deep; older pages load on scroll-up. */

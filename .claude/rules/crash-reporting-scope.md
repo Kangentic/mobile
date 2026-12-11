@@ -68,7 +68,8 @@ scrubber is therefore a second line of defence, never the control itself.
   it had before the tag existed), drops
   `NotConnectedError` and `ChannelDisconnectedError` by name, a capability refusal coded
   `not-granted` by its code (protocol 0.33.0: a tap that raced the desktop narrowing this phone,
-  an answer rather than a defect; `docs/security.md` says the same), and the transport-noise
+  an answer rather than a defect; `docs/security.md` says the same) or `unsaved-work` (protocol
+  0.34.0: the desktop's cue to ask the person before a move), and the transport-noise
   patterns by the ORIGINAL message, and rate-limits per fingerprint (one a minute, ten a launch). `scrubEvent`
   re-redacts every exception value on any event tagged `site`, as the second line. Adding a site
   means adding the literal and asserting the call in that surface's component test, on failure

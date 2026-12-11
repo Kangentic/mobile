@@ -2,12 +2,15 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import type { UnsavedWorkRefusalPayload } from '@kangentic/protocol';
 import { trackAnalyticsEvent } from '@/analytics/analytics';
 import { Badge, Button, Icon, Row, SheetScrollerSlot, Stack, Text, sheetRowSurface, useTheme } from '@/components';
-import { CapabilityError, isNotGrantedRefusal } from '@/channel';
+import { UnsavedWorkAsk } from '@/components/board/UnsavedWorkAsk';
+import { CapabilityError, isNotGrantedRefusal, unsavedWorkRefusal } from '@/channel';
 import { moveTaskOptimistic } from '@/connection/actions';
 import { isDoneColumn, selectColumnsOrdered, selectColumnTaskCount, useBoardStore, useGranted } from '@/state/boardStore';
 import { triggerHaptic } from '@/lib/haptics';
+import { unsavedWorkQuestion } from '@/lib/unsavedWork';
 import { workflowMoveTargetIds } from '@/workflow/workflowMove';
 import { normalizeWorkflowState } from '@/workflow/workflowState';
 import {
@@ -30,6 +33,10 @@ const REFUSED_COLUMN_OPACITY = 0.4;
  * error state and their own moveTaskOptimistic call. They now all navigate
  * here, so the target-position rule (always append to the bottom of the target
  * column, the one true Kanban convention) is stated once.
+ *
+ * A move into To Do or Done that the desktop refuses because it would delete
+ * work turns the sheet into the question (`UnsavedWorkAsk`, design decision 2
+ * M1). Backing out returns to the list with the pick kept.
  */
 /**
  * Keeps the column list inside the sheet rather than growing it past the
@@ -88,6 +95,9 @@ export function MoveTaskScreen(): React.JSX.Element {
   const selectedColumnId = chosenColumnId !== null && allowedColumnIds.has(chosenColumnId) ? chosenColumnId : gateColumnId;
   const [moveInFlight, setMoveInFlight] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // The move the desktop refused for the work it would delete, while the
+  // person is being asked about it.
+  const [unsavedMove, setUnsavedMove] = useState<{ columnId: string; work: UnsavedWorkRefusalPayload } | null>(null);
   // Narrowed while the sheet is open (protocol 0.33.0): it stays open, the
   // pick is kept, and Move dims.
   const moveGranted = useGranted('move-task');
@@ -102,30 +112,43 @@ export function MoveTaskScreen(): React.JSX.Element {
     };
   }, []);
 
-  const confirm = useCallback(() => {
-    if (!selectedColumnId || !projectId || !taskId || !board) return;
-    setMoveInFlight(true);
-    setErrorMessage(null);
-    void moveTaskOptimistic({
-      projectId,
-      taskId,
-      targetSwimlaneId: selectedColumnId,
-      targetPosition: selectColumnTaskCount(board, selectedColumnId),
-    })
-      .then(() => {
-        triggerHaptic('taskMoved');
-        // No data: column names are the person's own. The hub's Archive is
-        // not a move and is not counted (it goes through archiveTask).
-        trackAnalyticsEvent('task_moved', {});
-        if (mountedRef.current) router.back();
+  const moveTo = useCallback(
+    (columnId: string, confirmUnsavedWork: boolean) => {
+      if (!projectId || !taskId || !board) return;
+      setMoveInFlight(true);
+      setErrorMessage(null);
+      void moveTaskOptimistic({
+        projectId,
+        taskId,
+        targetSwimlaneId: columnId,
+        targetPosition: selectColumnTaskCount(board, columnId),
+        ...(confirmUnsavedWork ? { confirmUnsavedWork: true } : {}),
       })
-      .catch((error: unknown) => {
-        // A not-granted refusal dims Move as it lands; no line says why.
-        if (isNotGrantedRefusal(error)) return;
-        setErrorMessage(error instanceof CapabilityError ? error.message : 'Move failed - check the connection');
-      })
-      .finally(() => setMoveInFlight(false));
-  }, [selectedColumnId, projectId, taskId, board, router]);
+        .then(() => {
+          triggerHaptic('taskMoved');
+          // No data: column names are the person's own. The hub's Archive is
+          // not a move and is not counted (it goes through archiveTask).
+          trackAnalyticsEvent('task_moved', {});
+          if (mountedRef.current) router.back();
+        })
+        .catch((error: unknown) => {
+          // A not-granted refusal dims Move as it lands; no line says why.
+          if (isNotGrantedRefusal(error)) return;
+          const work = unsavedWorkRefusal(error);
+          if (work !== null) {
+            setUnsavedMove({ columnId, work });
+            return;
+          }
+          setErrorMessage(error instanceof CapabilityError ? error.message : 'Move failed - check the connection');
+        })
+        .finally(() => setMoveInFlight(false));
+    },
+    [projectId, taskId, board, router],
+  );
+  const question =
+    unsavedMove !== null
+      ? unsavedWorkQuestion(columns.find((column) => column.id === unsavedMove.columnId)?.role ?? null, unsavedMove.work)
+      : null;
 
   return (
     <View
@@ -139,81 +162,101 @@ export function MoveTaskScreen(): React.JSX.Element {
       ]}
       testID="move-task-sheet"
     >
-      <Stack gap="sm">
-        <Text variant="title">Move</Text>
-        {task ? (
-          <Text variant="body" color="secondary" numberOfLines={2}>
-            {task.title}
-          </Text>
-        ) : null}
-        <SheetScrollerSlot>
-          <ScrollView
-            style={{ maxHeight: listMaxHeight }}
-            contentContainerStyle={{ paddingBottom: theme.spacing.sm }}
-            keyboardShouldPersistTaps="handled"
-            testID="move-target-list"
-          >
-            {columns.map((column) => {
-              // A finished task is in Done whatever column its row names.
-              const isCurrent =
-                task?.swimlane_id === column.id || (task !== null && task.archived_at !== null && isDoneColumn(column));
-              const isRefused = !isCurrent && !allowedColumnIds.has(column.id);
-              const isSelected = selectedColumnId === column.id;
-              return (
-                <Pressable
-                  key={column.id}
-                  testID={`move-target-${column.id}`}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected: isSelected, disabled: isCurrent || isRefused }}
-                  disabled={isCurrent || isRefused}
-                  onPress={() => setChosenColumnId(column.id)}
-                  // One highlight, for the user's pick: the current column is
-                  // not a choice (you cannot move a task to where it is), so it
-                  // fades with a quiet tag rather than wearing the accent too.
-                  style={[
-                    styles.columnRow,
-                    sheetRowSurface(theme, isSelected),
-                    {
-                      minHeight: theme.minTouchSize,
-                      paddingHorizontal: theme.spacing.md,
-                      marginBottom: theme.spacing.xs,
-                      opacity: isCurrent ? CURRENT_COLUMN_OPACITY : isRefused ? REFUSED_COLUMN_OPACITY : 1,
-                    },
-                  ]}
-                >
-                  <Row gap="sm" style={styles.columnRowContent}>
-                    <Icon
-                      name={isSelected ? 'radio-button-on' : 'radio-button-off'}
-                      color={isSelected ? 'accent' : isCurrent ? 'muted' : 'secondary'}
-                      size={20}
-                    />
-                    <Text variant="body" color={isCurrent ? 'secondary' : 'primary'} style={styles.flex}>
-                      {column.name}
-                    </Text>
-                    {isCurrent ? <Badge label="Current" shape="pill" align="center" testID={`move-target-${column.id}-current`} /> : null}
-                  </Row>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </SheetScrollerSlot>
+      {unsavedMove !== null && question !== null ? (
+        <UnsavedWorkAsk
+          {...question}
+          taskName={task?.title ?? 'Task'}
+          onConfirm={() => moveTo(unsavedMove.columnId, true)}
+          onCancel={() => {
+            setErrorMessage(null);
+            setUnsavedMove(null);
+          }}
+          busy={moveInFlight}
+          dimmed={!moveGranted}
+          errorMessage={errorMessage}
+          confirmTestID="move-task-ask-confirm"
+          cancelTestID="move-task-ask-cancel"
+          testID="move-task-ask"
+        />
+      ) : (
+        <Stack gap="sm">
+          <Text variant="title">Move</Text>
+          {task ? (
+            <Text variant="body" color="secondary" numberOfLines={2}>
+              {task.title}
+            </Text>
+          ) : null}
+          <SheetScrollerSlot>
+            <ScrollView
+              style={{ maxHeight: listMaxHeight }}
+              contentContainerStyle={{ paddingBottom: theme.spacing.sm }}
+              keyboardShouldPersistTaps="handled"
+              testID="move-target-list"
+            >
+              {columns.map((column) => {
+                // A finished task is in Done whatever column its row names.
+                const isCurrent =
+                  task?.swimlane_id === column.id || (task !== null && task.archived_at !== null && isDoneColumn(column));
+                const isRefused = !isCurrent && !allowedColumnIds.has(column.id);
+                const isSelected = selectedColumnId === column.id;
+                return (
+                  <Pressable
+                    key={column.id}
+                    testID={`move-target-${column.id}`}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: isSelected, disabled: isCurrent || isRefused }}
+                    disabled={isCurrent || isRefused}
+                    onPress={() => setChosenColumnId(column.id)}
+                    // One highlight, for the user's pick: the current column is
+                    // not a choice (you cannot move a task to where it is), so it
+                    // fades with a quiet tag rather than wearing the accent too.
+                    style={[
+                      styles.columnRow,
+                      sheetRowSurface(theme, isSelected),
+                      {
+                        minHeight: theme.minTouchSize,
+                        paddingHorizontal: theme.spacing.md,
+                        marginBottom: theme.spacing.xs,
+                        opacity: isCurrent ? CURRENT_COLUMN_OPACITY : isRefused ? REFUSED_COLUMN_OPACITY : 1,
+                      },
+                    ]}
+                  >
+                    <Row gap="sm" style={styles.columnRowContent}>
+                      <Icon
+                        name={isSelected ? 'radio-button-on' : 'radio-button-off'}
+                        color={isSelected ? 'accent' : isCurrent ? 'muted' : 'secondary'}
+                        size={20}
+                      />
+                      <Text variant="body" color={isCurrent ? 'secondary' : 'primary'} style={styles.flex}>
+                        {column.name}
+                      </Text>
+                      {isCurrent ? <Badge label="Current" shape="pill" align="center" testID={`move-target-${column.id}-current`} /> : null}
+                    </Row>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </SheetScrollerSlot>
 
-        {errorMessage ? (
-          <Text variant="caption" color="danger">
-            {errorMessage}
-          </Text>
-        ) : null}
+          {errorMessage ? (
+            <Text variant="caption" color="danger">
+              {errorMessage}
+            </Text>
+          ) : null}
 
-        <View style={{ marginTop: theme.spacing.xs }}>
-          <Button
-            label={moveInFlight ? 'Moving...' : 'Move'}
-            onPress={confirm}
-            disabled={selectedColumnId === null || moveInFlight}
-            dimmed={!moveGranted}
-            testID="move-confirm"
-          />
-        </View>
-      </Stack>
+          <View style={{ marginTop: theme.spacing.xs }}>
+            <Button
+              label={moveInFlight ? 'Moving...' : 'Move'}
+              onPress={() => {
+                if (selectedColumnId !== null) moveTo(selectedColumnId, false);
+              }}
+              disabled={selectedColumnId === null || moveInFlight}
+              dimmed={!moveGranted}
+              testID="move-confirm"
+            />
+          </View>
+        </Stack>
+      )}
     </View>
   );
 }

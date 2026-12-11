@@ -46,16 +46,16 @@ function movesStoppedCards(workflow: BoardTaskWorkflowWire): boolean {
 
 /**
  * Whether a hand on the phone may move a task, a port of the desktop's
- * `workflowMoveRefusal` (src/shared/workflow-lock.ts) for its `mobile` origin,
+ * `workflowMoveRefusal` (src/shared/workflows/workflow-lock.ts) for its `mobile` origin,
  * in the same order of checks. A yes or no rather than the desktop's sentence:
  * the phone disables a refused column and says nothing (design sign-off
  * 2026-10-17), and the desktop refuses the same move on its own anyway.
  *
  * - An ordinary task, and a move within its own column, always may.
- * - A draft or finished workflow's task may go anywhere, To Do included.
- * - No other workflow task moves into To Do: that move ends its session and
- *   deletes its worktree and branch.
- * - A paused workflow's task moves by hand to any other column.
+ * - A draft, finished or paused workflow's task may go anywhere, To Do
+ *   included. (Older desktops refuse a paused one's To Do themselves.)
+ * - A running workflow's task never moves into To Do: that move ends its
+ *   session and deletes its worktree and branch.
  * - A running workflow's task is locked while it is in motion and the
  *   owner's once it stops (the desktop's "in motion, locked; stopped, the
  *   owner's", 2026-11-05): a stopped card moves by hand to any column but To
@@ -75,9 +75,8 @@ export function workflowAllowsMove(check: WorkflowMoveCheck): boolean {
   if (!workflow) return true;
   if (check.fromColumnId === check.toColumnId) return true;
   const state = normalizeWorkflowState(workflow.state);
-  if (state === 'draft' || state === 'done') return true;
+  if (state === 'draft' || state === 'done' || state === 'paused') return true;
   if (isTodoRole(check.toRole)) return false;
-  if (state === 'paused') return true;
   if (workflow.state === 'running' && movesStoppedCards(workflow)) return workflow.lock_reason === null;
   // A desktop before v0.55.0: a null lock meant held or in a human gate.
   if (check.held) return true;

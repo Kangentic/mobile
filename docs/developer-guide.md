@@ -307,6 +307,11 @@ desktop does on demand. The first subscribe accepted after `off` appends "Stream
 after N refusals." to the transcript, which `.maestro/paired/session-refused-subscribe.yaml` asserts.
 It is not in the mock on purpose: the mock is the App Review demo in release builds.
 
+`/unsaved-work`, the stub's second command of its own, makes every later move into To Do or Done
+refuse as a desktop that found 3 uncommitted files and 2 commits does (protocol 0.34.0), until the
+phone sends it confirmed. `.maestro/paired/move-unsaved-work.yaml` drives it. The mock needs no
+command: it refuses by itself for the tasks whose Changes lens lists files.
+
 The stub also takes `/grant`, with the mock's grammar and effect, reset on every session establish
 so a flow that ends narrowed cannot leave the next one without its controls.
 `.maestro/paired/grant-narrowed.yaml` drives it.

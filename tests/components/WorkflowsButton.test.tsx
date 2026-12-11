@@ -50,6 +50,7 @@ function board(tasks: BoardTaskWire[]): ProjectBoard {
     commandTerminalsOffered: false,
     earlierConversationsOffered: false,
     resumeOnOpenOffered: false,
+    pullRequestChecksOffered: false,
     attachmentsOffered: false,
     showTaskPriority: true,
     showTaskLabels: true,
