@@ -35,8 +35,8 @@ jest.mock('@/connection/workflowActions', () => ({
 const PROJECT_ID = 'project-1';
 const OTHER_PROJECT_ID = 'project-2';
 
-const SHIPPING: WorkflowListEntry = { id: 'workflow-1', title: 'Ship the checkout', state: 'running' };
-const REFACTOR: WorkflowListEntry = { id: 'workflow-2', title: 'Refactor the cart', state: 'draft' };
+const SHIPPING: WorkflowListEntry = { id: 'workflow-1', title: 'Ship the checkout', state: 'running', shownState: 'running' };
+const REFACTOR: WorkflowListEntry = { id: 'workflow-2', title: 'Refactor the cart', state: 'draft', shownState: 'draft' };
 
 function board(tasks: BoardTaskWire[]): ProjectBoard {
   return {

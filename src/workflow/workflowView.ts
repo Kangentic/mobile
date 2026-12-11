@@ -20,7 +20,10 @@ export type WorkflowTaskPlace = 'planned' | 'todo' | 'working' | 'done';
 export interface WorkflowListEntry {
   id: string;
   title: string;
+  /** The stored state. */
   state: WorkflowStateName;
+  /** The state to show (see `shownStateOf`). */
+  shownState: WorkflowStateName;
 }
 
 /** One task of a workflow, as `get_workflow` describes it. */
@@ -44,7 +47,10 @@ export interface WorkflowMember {
 export interface WorkflowDetail {
   id: string;
   title: string;
+  /** The stored state. */
   state: WorkflowStateName;
+  /** The state to show (see `shownStateOf`). */
+  shownState: WorkflowStateName;
   colorSlot: number;
   homeProjectId: string;
   members: WorkflowMember[];
@@ -58,13 +64,25 @@ function stringsOf(value: JsonValue | undefined): string[] {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
 }
 
-/** `list_workflows`'s result: `[{ id, title, state }]`, or `[]`. Anything else reads as none. */
+/**
+ * The state a workflow is shown in: the desktop's `shownState`, which reads
+ * `paused` for a running workflow whose every working task has a paused agent
+ * (`workflowShownState`). An older desktop sends none, so its stored state
+ * stands. Only what a person sees reads this. The card locks keep reading the
+ * stored state, as the desktop's do.
+ */
+function shownStateOf(shownState: JsonValue | undefined, storedState: WorkflowStateName): WorkflowStateName {
+  return typeof shownState === 'string' ? normalizeWorkflowState(shownState) : storedState;
+}
+
+/** `list_workflows`'s result: `[{ id, title, state, shownState }]`, or `[]`. Anything else reads as none. */
 export function parseWorkflowList(value: JsonValue): WorkflowListEntry[] {
   if (!Array.isArray(value)) return [];
   const entries: WorkflowListEntry[] = [];
   for (const row of value) {
     if (!isRecord(row) || typeof row.id !== 'string' || typeof row.title !== 'string') continue;
-    entries.push({ id: row.id, title: row.title, state: normalizeWorkflowState(typeof row.state === 'string' ? row.state : '') });
+    const state = normalizeWorkflowState(typeof row.state === 'string' ? row.state : '');
+    entries.push({ id: row.id, title: row.title, state, shownState: shownStateOf(row.shownState, state) });
   }
   return entries;
 }
@@ -86,7 +104,7 @@ function parseWorkflowMember(value: JsonValue): WorkflowMember | null {
 }
 
 /**
- * `get_workflow`'s result: `{ workflow, homeProjectId, tasks }`. Null when the
+ * `get_workflow`'s result: `{ workflow, homeProjectId, tasks, shownState }`. Null when the
  * workflow itself cannot be read. `homeProjectId` falls back to the project the
  * phone asked, which is the home it was asked of.
  */
@@ -97,10 +115,12 @@ export function parseWorkflowDetail(value: JsonValue, requestedHomeProjectId: st
   const members = Array.isArray(value.tasks)
     ? value.tasks.map(parseWorkflowMember).filter((member): member is WorkflowMember => member !== null)
     : [];
+  const state = normalizeWorkflowState(typeof workflow.state === 'string' ? workflow.state : '');
   return {
     id: workflow.id,
     title: workflow.title,
-    state: normalizeWorkflowState(typeof workflow.state === 'string' ? workflow.state : ''),
+    state,
+    shownState: shownStateOf(value.shownState, state),
     colorSlot: typeof workflow.color_slot === 'number' ? workflow.color_slot : 1,
     homeProjectId: typeof value.homeProjectId === 'string' ? value.homeProjectId : requestedHomeProjectId,
     members,

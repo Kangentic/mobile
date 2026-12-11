@@ -2,7 +2,7 @@ import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { CircleExclamationPoint, CirclePause, Clock, LoaderCircle, Paperclip } from 'lucide-react-native';
 import type { BoardTaskQueuePlaceWire, SessionUsageWire } from '@kangentic/protocol';
-import { ContextUsageBar, Row, StatusSpinner, Text, useTheme } from '@/components';
+import { ContextUsageBar, PausedMark, Row, StatusSpinner, Text, useTheme } from '@/components';
 import { pausedFooterLabel } from '@/lib/pausedBy';
 import { queuedCardLabel, queuedCardTip } from '@/lib/queuePlace';
 import { startBlockedCopy, type StartBlockedCopy } from '@/lib/startBlocked';
@@ -11,6 +11,8 @@ import type { CardSessionDisplay } from './cardSessionDisplay';
 
 /** The desktop footer's glyph size (lucide Loader2 / CirclePause / Clock / CircleExclamationPoint at 12). */
 const STATUS_GLYPH_SIZE = 12;
+/** The desktop's paused footer draws the branding mark instead, at 16. */
+const PAUSED_MARK_SIZE = 16;
 /**
  * The desktop's attachment row (task-card-view.tsx: a lucide Paperclip at 15
  * and a `gap-1.5`), copied literally rather than rounded to the spacing
@@ -56,7 +58,7 @@ export interface CardStatusFooterProps {
  *     `queue_place`): "Next in line...", "1 task ahead...", "N tasks
  *     ahead...", or "Queued..." when no place is known. The desktop's hover
  *     tip ("Waiting for a slot in Merge.") becomes the accessibility label.
- *   - suspended: a still pause circle and "Paused", or "Paused while idle"
+ *   - suspended: the branding paused mark and "Paused", or "Paused while idle"
  *     when the row says the idle timeout paused it (protocol 0.29.0's
  *     `paused_by`, `pausedFooterLabel`; a person's or the desktop's own pause,
  *     and an older desktop, keep "Paused"); or, when the row says its
@@ -66,8 +68,8 @@ export interface CardStatusFooterProps {
  *     place of either
  *   - exited: the same start-blocked words when the row carries a reason,
  *     else a workflow task's wait when it waits in To Do (a STILL spinner
- *     shape, since a task waiting on another is not loading, or the pause
- *     circle), else nothing
+ *     shape, since a task waiting on another is not loading, or lucide's pause
+ *     circle, which the desktop keeps for a workflow), else nothing
  *   - none: as exited. The desktop shows a start-blocked footer only on an
  *     exited card, but the phone often holds no entry for a session that has
  *     ended and reads that card as none, and the row carries a reason only
@@ -120,25 +122,25 @@ export function cardStatusFooter({
     case 'suspended': {
       const blocked = startBlockedCopy(startBlockedReason);
       if (blocked !== null) return <StartBlockedBar copy={blocked} testID={`${testID}-status-bar`} />;
-      return <StatusBar glyph="pause" label={pausedFooterLabel(pausedBy)} testID={`${testID}-status-bar`} />;
+      return <StatusBar glyph="paused" label={pausedFooterLabel(pausedBy)} testID={`${testID}-status-bar`} />;
     }
     case 'none':
     case 'exited': {
       const blocked = startBlockedCopy(startBlockedReason);
       if (blocked !== null) return <StartBlockedBar copy={blocked} testID={`${testID}-status-bar`} />;
       if (waiting === null) return null;
-      return <StatusBar glyph={waiting.paused ? 'pause' : 'still'} label={waiting.label} testID={`${testID}-status-bar`} />;
+      return <StatusBar glyph={waiting.paused ? 'workflow-paused' : 'still'} label={waiting.label} testID={`${testID}-status-bar`} />;
     }
   }
 }
 
 /**
- * The glyph beside a status line. Only `spinner` moves; the other three are
- * still lucide shapes, each in a wrapping View that carries the testID, because
- * lucide forwards `testID` as the web-only `data-testid`, which neither RNTL nor
- * Maestro can select.
+ * The glyph beside a status line. Only `spinner` moves; the others are still,
+ * each in a wrapping View that carries the testID, because lucide forwards
+ * `testID` as the web-only `data-testid`, which neither RNTL nor Maestro can
+ * select.
  */
-type StatusGlyph = 'spinner' | 'still' | 'pause' | 'queued';
+type StatusGlyph = 'spinner' | 'still' | 'paused' | 'workflow-paused' | 'queued';
 
 /** The desktop's `CardStatusBar`: one faint label row, with no track under it. */
 function StatusBar({
@@ -176,7 +178,11 @@ function StatusBar({
           </View>
         ) : (
           <View testID={`${testID}-paused`}>
-            <CirclePause size={STATUS_GLYPH_SIZE} color={glyphColor} />
+            {glyph === 'paused' ? (
+              <PausedMark size={PAUSED_MARK_SIZE} testID={`${testID}-paused-mark`} />
+            ) : (
+              <CirclePause size={STATUS_GLYPH_SIZE} color={glyphColor} />
+            )}
           </View>
         )}
         <Text variant="caption" color="muted" numberOfLines={1} style={styles.label} testID={`${testID}-label`}>

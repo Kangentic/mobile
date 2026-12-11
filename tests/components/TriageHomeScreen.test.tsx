@@ -579,8 +579,8 @@ describe('TriageHomeScreen', () => {
       await act(async () => {});
 
       expect(screen.getByTestId('activity-row-sess-2-column-workflow-name')).toHaveTextContent('Ship the checkout');
-      expect(screen.queryByTestId('activity-row-sess-2-column-project')).toBeNull();
-      expect(stripLabel('sess-2')).toBe('Workflow Ship the checkout, Beta, In Progress, step 2 of 3');
+      expect(screen.getByTestId('activity-row-sess-2-column-project')).toHaveTextContent('Beta');
+      expect(stripLabel('sess-2')).toBe('Beta, Workflow Ship the checkout, In Progress, step 2 of 3');
       expect(screen.getByTestId('activity-row-sess-2-column-track').children).toHaveLength(3);
       expect(screen.queryByTestId('activity-row-sess-2-column-step-p2-review-ahead')).toBeNull();
     });
@@ -2584,7 +2584,7 @@ describe('TriageHomeScreen', () => {
      * the route there (the workflow name found, then the label read "step 2 of 4"
      * where "step 2 of 3" was expected).
      */
-    it('names the workflow in place of the project and draws only the route, as a session\'s row does', async () => {
+    it('names the project and its workflow and draws only the route, as a session\'s row does', async () => {
       makeTaskOneSessionless({
         resumable: true,
         swimlane_id: 'p1-doing',
@@ -2604,9 +2604,9 @@ describe('TriageHomeScreen', () => {
       await renderHome();
 
       expect(screen.getByTestId('task-row-task-1-column-workflow-name')).toHaveTextContent('Ship the checkout');
-      expect(screen.queryByTestId('task-row-task-1-column-project')).toBeNull();
+      expect(screen.getByTestId('task-row-task-1-column-project')).toHaveTextContent('Alpha');
       expect(screen.getByTestId('task-row-task-1-column').props.accessibilityLabel).toBe(
-        'Workflow Ship the checkout, Alpha, In Progress, step 2 of 3',
+        'Alpha, Workflow Ship the checkout, In Progress, step 2 of 3',
       );
       expect(screen.getByTestId('task-row-task-1-column-track').children).toHaveLength(3);
       expect(screen.queryByTestId('task-row-task-1-column-step-p1-review-ahead')).toBeNull();

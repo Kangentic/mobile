@@ -130,7 +130,7 @@ const BRANDMARK_SOURCES = [
 /**
  * The activity marks this app renders, and only those.
  *
- * The package ships twelve. An agent session wears the working ring or one of
+ * The package ships more. An agent session wears the working ring or one of
  * its three waits (2.12.0): the envelope for a finished turn, the speech
  * bubble (`agent-question`) for a question or a wait of unknown kind, and the
  * quartered shield (`agent-approval`) for a tool or plan to approve. The shield's
@@ -148,10 +148,16 @@ const BRANDMARK_SOURCES = [
  *   both states and no blink is generated or implemented.
  * - `control-pause-*`: the phone's Pause is a sheet row, not the desktop's
  *   ring control.
+ * - `workflow-*`: a workflow's strip draws the workflow's own glyph.
  *
  * `agent-stopped` (2.13.0, the board has stopped and wants a person) was left
  * out here until a feature paired it with a reason; protocol 0.28.0's
  * `stopped` idle reason is that reason (AgentStatusIcon's `stopped` kind).
+ *
+ * `agent-paused` (2.19.0) is the gray pause ring the desktop draws for a paused
+ * session: the card's footer, the section filter's Paused row and the project
+ * picker's paused count. A workflow's own Paused chip stays a lucide icon, as
+ * on the desktop.
  *
  * Same reason BRANDMARK_SOURCES omits brandmark-filled.svg: geometry nothing
  * draws stays out of the bundle. Adding a mark here is all it takes when a
@@ -164,6 +170,7 @@ const ACTIVITY_MARKS = [
   'agent-question',
   'agent-approval',
   'agent-stopped',
+  'agent-paused',
   'terminal-idle',
   'terminal-new',
   'control-stop-idle',

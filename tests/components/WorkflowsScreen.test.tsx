@@ -38,8 +38,8 @@ jest.mock('@/connection/workflowActions', () => ({
 }));
 
 const PROJECT_ID = 'project-1';
-const SHIPPING: WorkflowListEntry = { id: 'workflow-1', title: 'Ship the checkout', state: 'running' };
-const REFACTOR: WorkflowListEntry = { id: 'workflow-2', title: 'Refactor the cart', state: 'draft' };
+const SHIPPING: WorkflowListEntry = { id: 'workflow-1', title: 'Ship the checkout', state: 'running', shownState: 'running' };
+const REFACTOR: WorkflowListEntry = { id: 'workflow-2', title: 'Refactor the cart', state: 'draft', shownState: 'draft' };
 
 /** `count` tasks of a workflow, the first `doneCount` of them done. */
 function membersOf(count: number, doneCount: number): WorkflowMember[] {
@@ -80,7 +80,15 @@ describe('WorkflowsScreen', () => {
 
     const refactorRow = screen.getByTestId('workflows-row-workflow-2');
     expect(within(refactorRow).getByText('Refactor the cart')).toBeTruthy();
-    expect(within(screen.getByTestId('workflows-row-workflow-2-summary-state')).getByText('Not started')).toBeTruthy();
+    expect(within(screen.getByTestId('workflows-row-workflow-2-summary-state')).getByText('Draft')).toBeTruthy();
+  });
+
+  /** A running workflow whose every agent is paused: the desktop's list says Paused, and so does this one. */
+  it('reads the shown state, not the stored one', async () => {
+    useWorkflowStore.getState().setList(PROJECT_ID, [{ ...SHIPPING, shownState: 'paused' }]);
+    await renderSheet();
+
+    expect(within(screen.getByTestId('workflows-row-workflow-1-summary-state')).getByText('Paused')).toBeTruthy();
   });
 
   /**

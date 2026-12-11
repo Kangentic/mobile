@@ -32,9 +32,9 @@ export function workflowStateLabel(state: WorkflowStateName): string {
     case 'paused':
       return 'Paused';
     case 'draft':
-      return 'Not started';
+      return 'Draft';
     case 'done':
-      return 'Complete';
+      return 'Finished';
   }
 }
 

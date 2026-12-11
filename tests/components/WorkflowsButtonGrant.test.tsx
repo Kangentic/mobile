@@ -28,7 +28,7 @@ jest.mock('@/connection/workflowActions', () => ({
 
 const PROJECT_ID = 'project-1';
 const DIMMED_OPACITY = 0.4;
-const SHIPPING: WorkflowListEntry = { id: 'workflow-1', title: 'Ship the checkout', state: 'running' };
+const SHIPPING: WorkflowListEntry = { id: 'workflow-1', title: 'Ship the checkout', state: 'running', shownState: 'running' };
 
 function applyGrant(grantedCapabilities: CapabilityVerb[]): void {
   useBoardStore.getState().applyBoardSnapshot(boardSnapshotFixture({ projectId: PROJECT_ID, grantedCapabilities }));

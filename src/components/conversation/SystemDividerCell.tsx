@@ -9,10 +9,19 @@ export interface SystemDividerCellProps {
   cell: SystemDividerCellModel;
 }
 
+/** The desktop's word for a compaction, whose own text is the agent's raw payload. */
+const COMPACTION_LABEL = 'Conversation compacted';
+/** A session boundary that arrived with no text. */
+const SESSION_BOUNDARY_FALLBACK_LABEL = 'New session';
+
 /**
  * System transcript entries rendered as quiet dividers: compaction and
  * session boundaries get a centered hairline + caption label, commands show
  * their text in mono, command output collapses to three dim mono lines.
+ *
+ * A session boundary's text is ready to read, so it is drawn as sent: "New
+ * session", "Resumed session", or the desktop's notice that earlier messages
+ * are left out, which is long enough to wrap.
  */
 export function SystemDividerCell({ cell }: SystemDividerCellProps): React.JSX.Element {
   const theme = useTheme();
@@ -27,7 +36,9 @@ export function SystemDividerCell({ cell }: SystemDividerCellProps): React.JSX.E
     );
   }
 
-  const label = cell.subtype === 'compaction' ? 'context compacted' : 'new session';
+  const boundaryText = cell.text.trim();
+  const label =
+    cell.subtype === 'compaction' ? COMPACTION_LABEL : boundaryText.length > 0 ? boundaryText : SESSION_BOUNDARY_FALLBACK_LABEL;
 
   return (
     <View
@@ -42,7 +53,7 @@ export function SystemDividerCell({ cell }: SystemDividerCellProps): React.JSX.E
           {cell.text}
         </MonoText>
       ) : (
-        <Text variant="caption" color="muted">
+        <Text variant="caption" color="muted" style={[styles.dividerLabel, styles.centered]}>
           {label}
         </Text>
       )}
@@ -62,5 +73,8 @@ const styles = StyleSheet.create({
   },
   dividerLabel: {
     flexShrink: 1,
+  },
+  centered: {
+    textAlign: 'center',
   },
 });

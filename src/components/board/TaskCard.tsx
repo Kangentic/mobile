@@ -81,8 +81,8 @@ export interface TaskCardProps {
    * the user, or null while it works. Shown at its `-wait` testID.
    *
    * A workflow task's board card draws the band too (protocol 0.21.0, design
-   * screen 1), naming its `workflow` where an Agents card names its project;
-   * see ColumnStrip.
+   * screen 1), naming its `workflow` and no project, which is the board being
+   * viewed. Its Agents card names both, the project first; see ColumnStrip.
    */
   columnStrip?: {
     column: BoardColumnWire | null;

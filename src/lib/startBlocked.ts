@@ -20,6 +20,8 @@ const START_BLOCKED_COPY: Record<string, StartBlockedCopy> = {
   'never-started': { label: "Didn't start", tip: 'The agent never reported that it started.' },
   'spawn-failed': { label: "Didn't start", tip: 'The terminal could not start. Its window shows why.' },
   'prompt-too-long': { label: "Didn't start", tip: 'Its prompt is too long for this agent to start with.' },
+  'shim-unreadable': { label: "Didn't start", tip: 'Its launcher could not be read, so it could not start safely from this shell.' },
+  'host-terminal-live': { label: "Didn't start", tip: 'A terminal for this task is still running on its host.' },
 };
 
 export function startBlockedCopy(reason: string | null | undefined): StartBlockedCopy | null {

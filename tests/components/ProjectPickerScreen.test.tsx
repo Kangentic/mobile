@@ -2,6 +2,7 @@ import React from 'react';
 import { Dimensions, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { fireEvent, render, screen, within } from '@testing-library/react-native';
 import type { TestInstance } from 'test-renderer';
+import type { BoardTaskWire } from '@kangentic/protocol';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider } from '@/components';
 import { darkTerminalTheme } from '@/components/theme/tokens';
@@ -226,7 +227,7 @@ describe('ProjectPickerScreen per-project agent counts', () => {
     expect(screen.getByTestId('board-project-project-1').props.accessibilityLabel).toBe('Alpha, current project, 1 working');
     // The terminal reaches project 2 with no task to resolve through.
     const terminalProjectRow = screen.getByTestId('board-project-project-2');
-    expect(terminalProjectRow.props.accessibilityLabel).toBe('Beta, 1 needing you');
+    expect(terminalProjectRow.props.accessibilityLabel).toBe('Beta, 1 idle');
     expect(within(terminalProjectRow).getByText('1')).toBeTruthy();
   });
 
@@ -236,6 +237,77 @@ describe('ProjectPickerScreen per-project agent counts', () => {
 
     expect(screen.getByTestId('board-project-project-2').props.accessibilityLabel).toBe('Beta, 1 working');
     expect(screen.getByTestId('board-project-project-1').props.accessibilityLabel).toBe('Alpha, current project');
+  });
+
+  function seedProjectOneTasks(tasks: BoardTaskWire[]): void {
+    useBoardStore.setState((state) => ({
+      boardsByProjectId: {
+        'project-1': { ...state.boardsByProjectId['project-1'], tasksById: Object.fromEntries(tasks.map((task) => [task.id, task])) },
+      },
+    }));
+  }
+
+  function observeTaskSession(
+    taskId: string,
+    state: 'idle' | 'thinking' | 'permission',
+    sessionStatus: 'running' | 'queued' | 'suspended' = 'running',
+  ): void {
+    const sessionId = `session-${taskId}`;
+    useActivityStore.getState().registerSession(sessionId, taskId, 'project-1');
+    useActivityStore
+      .getState()
+      .applySnapshot(sessionId, taskId, 'project-1', streamSnapshotFixture({ activity: { state, reason: null }, sessionStatus }));
+  }
+
+  /**
+   * The desktop sidebar's envelope (ProjectListItem.tsx): every running agent
+   * that is not working, whether it asked something or finished its turn.
+   * Seen failing against the count that took only the questions: "Alpha,
+   * current project, 1 needing you, 1 working".
+   */
+  it('counts a finished turn with the questions, and leaves out what is not running', async () => {
+    seedProjectOneTasks(['asking', 'finished', 'working', 'queued', 'suspended', 'unseen'].map((id) => boardTaskFixture({ id })));
+    observeTaskSession('asking', 'permission');
+    observeTaskSession('finished', 'idle');
+    observeTaskSession('working', 'thinking');
+    observeTaskSession('queued', 'idle', 'queued');
+    observeTaskSession('suspended', 'idle', 'suspended');
+    // Named by the board, its first snapshot still on the way: nothing is known of it yet.
+    useActivityStore.getState().registerSession('session-unseen', 'unseen', 'project-1');
+    await renderProjectPicker();
+
+    const row = screen.getByTestId('board-project-project-1');
+    expect(row.props.accessibilityLabel).toBe('Alpha, current project, 2 idle, 1 working');
+    expect(within(screen.getByTestId('board-project-project-1-idle')).getByText('2')).toBeTruthy();
+  });
+
+  it('drops a session that ended', async () => {
+    observeTaskAgent();
+    useActivityStore.getState().applyActivityEvent({ kind: 'activity', sessionId: 'session-1', taskId: 'task-1', payload: { type: 'session-ended', intentional: false } });
+    await renderProjectPicker();
+
+    expect(screen.getByTestId('board-project-project-1').props.accessibilityLabel).toBe('Alpha, current project');
+  });
+
+  it('draws the paused cards last, counting only one that offers Resume and waits on nothing else', async () => {
+    seedProjectOneTasks([
+      boardTaskFixture({ id: 'paused-one', paused: true, resumable: true }),
+      boardTaskFixture({ id: 'paused-two', paused: true, resumable: true }),
+      boardTaskFixture({ id: 'cannot-resume', paused: true, resumable: false }),
+      boardTaskFixture({ id: 'start-failed', resumable: true, start_blocked_reason: 'worktree-missing' }),
+      boardTaskFixture({ id: 'starting', resumable: true, spawn_progress: 'Creating worktree...' }),
+      boardTaskFixture({ id: 'in-done', resumable: true, archived_at: '2026-12-01T00:00:00.000Z' }),
+      boardTaskFixture({ id: 'task-1' }),
+    ]);
+    observeTaskAgent();
+    await renderProjectPicker();
+
+    const row = screen.getByTestId('board-project-project-1');
+    expect(row.props.accessibilityLabel).toBe('Alpha, current project, 1 working, 2 paused');
+    const renderOrder = screen.container.queryAll(() => true);
+    expect(renderOrder.indexOf(screen.getByTestId('board-project-project-1-working'))).toBeLessThan(
+      renderOrder.indexOf(screen.getByTestId('board-project-project-1-paused')),
+    );
   });
 });
 

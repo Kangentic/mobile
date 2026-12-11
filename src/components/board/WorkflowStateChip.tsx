@@ -1,13 +1,14 @@
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
-import { CircleCheckBig, CircleDashed, Pause } from 'lucide-react-native';
+import { CircleCheckBig, CirclePause, PencilSparkles } from 'lucide-react-native';
 import { AgentStatusIcon, Badge, Row, Text, hexWithAlpha, useTheme } from '@/components';
 import { workflowCountLabel, workflowStateLabel, type WorkflowStateName } from '@/workflow/workflowState';
 
 /*
- * The desktop's `WorkflowStateChip` (WorkflowPicker.tsx), measured 1:1: 20 high,
- * 6 across, radius 4, a 4 gap. Running is the working tint and ring at 10% and
- * 25%; Paused and Not started the same in grey; Complete a plain raised fill.
+ * The desktop's `WorkflowStateChip` (WorkflowStateChip.tsx), measured 1:1: 20
+ * high, 6 across, radius 4, a 4 gap, a 12 glyph. Running is the working tint
+ * and ring at 10% and 25%; Paused and Draft the same in grey; Finished a plain
+ * raised fill.
  * The one deviation is the text, 12 px where the desktop's is 11: 12 is the
  * phone's floor for a badge (ui-conventions.md).
  */
@@ -17,12 +18,11 @@ const CHIP_RADIUS = 4;
 const CHIP_GAP = 4;
 const TINT_FILL_ALPHA = 0.1;
 const TINT_RING_ALPHA = 0.25;
-const STILL_GLYPH_SIZE = 11;
-const RUNNING_RING_SIZE = 12;
+const GLYPH_SIZE = 12;
 
 /**
  * A workflow's state, as the desktop's chip says it: Running (the working ring,
- * turning), Paused, Not started (a draft), or Complete. The ring is
+ * turning), Paused, Draft, or Finished. The ring is
  * AgentStatusIcon's own, so it takes the same gates every other working mark
  * does (reduced motion, the screen's motion provider; read from that
  * component's source, not measured). A form sheet has no motion provider, so
@@ -43,10 +43,10 @@ export function WorkflowStateChip({ state, testID }: { state: WorkflowStateName;
         };
   return (
     <View testID={testID} style={[styles.chip, chipStyle]}>
-      {state === 'running' ? <AgentStatusIcon kind="working" size={RUNNING_RING_SIZE} /> : null}
-      {state === 'paused' ? <Pause size={STILL_GLYPH_SIZE} color={glyphColor} /> : null}
-      {state === 'draft' ? <CircleDashed size={STILL_GLYPH_SIZE} color={glyphColor} /> : null}
-      {state === 'done' ? <CircleCheckBig size={STILL_GLYPH_SIZE} color={glyphColor} /> : null}
+      {state === 'running' ? <AgentStatusIcon kind="working" size={GLYPH_SIZE} /> : null}
+      {state === 'paused' ? <CirclePause size={GLYPH_SIZE} color={glyphColor} /> : null}
+      {state === 'draft' ? <PencilSparkles size={GLYPH_SIZE} color={glyphColor} /> : null}
+      {state === 'done' ? <CircleCheckBig size={GLYPH_SIZE} color={glyphColor} /> : null}
       <Text variant="caption" color={running ? 'success' : 'secondary'} style={styles.label}>
         {workflowStateLabel(state)}
       </Text>

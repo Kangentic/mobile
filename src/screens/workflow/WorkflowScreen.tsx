@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { FlashList } from '@shopify/flash-list';
-import { CirclePause } from 'lucide-react-native';
+import { CirclePause, CirclePlay } from 'lucide-react-native';
 import type { BoardColumnWire, BoardTaskWire } from '@kangentic/protocol';
 import {
   Badge,
@@ -35,6 +35,8 @@ import { BoardTaskCard } from '../board/BoardTaskCard';
 const HEADER_GLYPH_SIZE = 18;
 const SECTION_GLYPH_SIZE = 18;
 const BUTTON_GLYPH_SIZE = 16;
+/** The desktop's Resume glyph (WorkflowHeader). */
+const RESUME_GLYPH_SIZE = 14;
 const SKELETON_KEYS = ['workflow-skeleton-1', 'workflow-skeleton-2', 'workflow-skeleton-3'];
 /** How long the view waits after a board change before re-reading the workflow, so a burst of task events costs one read. */
 const REREAD_DEBOUNCE_MS = 400;
@@ -73,7 +75,7 @@ function rowOf(boardsByProjectId: Record<string, ProjectBoard>, member: Workflow
  *   variant). A done task is the Done column's compact card.
  *
  * Live: the board rows and activity drive every card, and the workflow is read
- * again whenever one of its tasks moves or its state changes.
+ * again whenever one of its tasks moves, pauses or its state changes.
  */
 export function WorkflowScreen(): React.JSX.Element {
   const theme = useTheme();
@@ -114,7 +116,15 @@ export function WorkflowScreen(): React.JSX.Element {
     return detail.members
       .map((member) => {
         const row = rowOf(boardsByProjectId, member);
-        return `${member.key}:${row?.swimlane_id ?? ''}:${row?.archived_at ?? ''}:${row?.workflow?.state ?? ''}`;
+        return [
+          member.key,
+          row?.swimlane_id ?? '',
+          row?.archived_at ?? '',
+          row?.workflow?.state ?? '',
+          // A task pausing can turn the whole workflow's shown state to Paused.
+          row?.paused ?? '',
+          row?.paused_by ?? '',
+        ].join(':');
       })
       .join('|');
   }, [detail, boardsByProjectId]);
@@ -137,7 +147,12 @@ export function WorkflowScreen(): React.JSX.Element {
     }
     return null;
   }, [detail, boardsByProjectId]);
-  const state: WorkflowStateName | null = liveWorkflow ? normalizeWorkflowState(liveWorkflow.state) : (detail?.state ?? null);
+  // A row carries only the stored state. The read's shown state stands in for
+  // it while the two agree the workflow is stored as running, so a workflow
+  // whose agents are all paused reads Paused, and a read older than the row
+  // never holds it there.
+  const storedState: WorkflowStateName | null = liveWorkflow ? normalizeWorkflowState(liveWorkflow.state) : (detail?.state ?? null);
+  const state: WorkflowStateName | null = detail !== null && storedState === detail.state ? detail.shownState : storedState;
 
   const columnsByProjectId = useMemo(() => {
     const byProject: Record<string, readonly BoardColumnWire[]> = {};
@@ -312,7 +327,11 @@ function WorkflowControlButton({
       ]}
     >
       <Row gap="xs" style={styles.centered}>
-        {resume ? null : <CirclePause size={BUTTON_GLYPH_SIZE} color={theme.colors.textSecondary} />}
+        {resume ? (
+          <CirclePlay size={RESUME_GLYPH_SIZE} color={theme.colors.onAccent} />
+        ) : (
+          <CirclePause size={BUTTON_GLYPH_SIZE} color={theme.colors.textSecondary} />
+        )}
         <Text variant="bodyStrong" style={resume ? { color: theme.colors.onAccent } : undefined}>
           {label}
         </Text>

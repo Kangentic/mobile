@@ -66,6 +66,12 @@ describe('mock desktop workflows', () => {
   it('lists a running, a paused and a not-started workflow on checkout-api', async () => {
     const result = await controller.verbs.boardToolRead('list_workflows', { project: MOCK_PROJECT_2_ID });
     expect(parseWorkflowList(result).map((entry) => entry.state)).toEqual(['running', 'paused', 'draft']);
+    // Sent as the desktop sends it, so the phone never falls back to the stored state here.
+    expect(result).toEqual([
+      expect.objectContaining({ shownState: 'running' }),
+      expect.objectContaining({ shownState: 'paused' }),
+      expect.objectContaining({ shownState: 'draft' }),
+    ]);
   });
 
   it('carries no workflow on storefront-web rows and a workflow on checkout-api workflow rows', async () => {

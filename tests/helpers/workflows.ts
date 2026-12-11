@@ -46,6 +46,7 @@ export function workflowDetailFixture(overrides: Partial<WorkflowDetail> = {}): 
     id: 'workflow-1',
     title: 'Ship the checkout',
     state: 'running',
+    shownState: overrides.state ?? 'running',
     colorSlot: 2,
     homeProjectId: 'project-1',
     members: [],

@@ -32,6 +32,13 @@ const PROJECT_ICON_GAP = 6;
 /** The desktop board strip's workflow label (WorkflowTaskCardBody.tsx): a 12 glyph and a 5 gap. */
 const WORKFLOW_ICON_SIZE = 12;
 const WORKFLOW_LABEL_GAP = 5;
+/**
+ * How much harder the workflow gives up room than the project beside it: large
+ * enough that it has shrunk to its glyph before the project loses a letter.
+ * The desktop shrinks both alike, but a phone card is too narrow to read two
+ * shortened names (signed off 2026-12-10).
+ */
+const WORKFLOW_SHRINK_WEIGHT = 1000;
 const GLYPH_SIZE = 12;
 const GLYPH_STROKE = 1.75;
 /** The Board chip bar's and session header's dot (ColumnChipBar, TaskHeader), so the fallback is one shape everywhere. */
@@ -58,11 +65,12 @@ export interface ColumnStripProps {
   /** Where the task lives. Known from the session even before its task reaches a board, so the band is rarely empty. */
   projectName: string | null;
   /**
-   * The task's workflow, which takes the left side in place of the project
-   * (design screen 1, decision A1): the workflow's glyph in its color and its
-   * name. The project is then only spoken. Absent or null for an ordinary task,
-   * and in the workflow view, whose cards name their project as the desktop's
-   * canvas does.
+   * The task's workflow, drawn after the project as the desktop's Agent
+   * Monitor card draws it (MonitorCardStrips): the workflow's glyph in its
+   * color and its name. When the two do not fit, the workflow's name shortens
+   * first, down to its glyph. Absent or null for an ordinary task, and in the
+   * workflow view, whose cards name only their project as the desktop's canvas
+   * does. The Board's cards pass the workflow with no project.
    *
    * No pause glyph while the workflow is paused, as the desktop draws none on
    * either of its cards since kangentic #877 (signed off 2026-10-21: at 11 px
@@ -94,7 +102,7 @@ export interface ColumnStripProps {
 
 /**
  * The Agents row's column band, the card's status line: where the task lives on
- * the left (the project); how long it has waited on you, then where it is in
+ * the left (the project, then its workflow); how long it has waited on you, then where it is in
  * the flow, on the right (the wait time, then the step track with its current
  * step marked by the column's own icon). The desktop's rule for its strip
  * carries over: new information goes in this band, never into the card rows
@@ -147,18 +155,21 @@ export const ColumnStrip = React.memo(function ColumnStrip({
   const visibleSteps = track.filter((step) => step.state !== 'skipped');
   return (
     <CardStrip testID={testID} accessibilityLabel={stripAccessibilityLabel(projectName, workflow, column, visibleSteps)}>
-      {workflow !== null ? (
-        <View style={styles.workflow} testID={`${testID}-workflow`}>
-          <WorkflowGlyph colorSlot={workflow.colorSlot} size={WORKFLOW_ICON_SIZE} testID={`${testID}-workflow-glyph`} />
-          <Text variant="caption" color="secondary" numberOfLines={1} style={styles.projectName} testID={`${testID}-workflow-name`}>
-            {workflow.title}
-          </Text>
-        </View>
-      ) : projectName !== null ? (
+      {projectName !== null ? (
         <View style={styles.project}>
           <Folder size={PROJECT_ICON_SIZE} color={theme.colors.textSecondary} />
-          <Text variant="caption" color="primary" numberOfLines={1} style={styles.projectName} testID={`${testID}-project`}>
+          <Text variant="caption" color="primary" numberOfLines={1} style={styles.name} testID={`${testID}-project`}>
             {projectName}
+          </Text>
+        </View>
+      ) : null}
+      {workflow !== null ? (
+        <View style={styles.workflow} testID={`${testID}-workflow`}>
+          <View style={styles.workflowGlyph}>
+            <WorkflowGlyph colorSlot={workflow.colorSlot} size={WORKFLOW_ICON_SIZE} testID={`${testID}-workflow-glyph`} />
+          </View>
+          <Text variant="caption" color="secondary" numberOfLines={1} style={styles.name} testID={`${testID}-workflow-name`}>
+            {workflow.title}
           </Text>
         </View>
       ) : null}
@@ -247,10 +258,9 @@ function stripAccessibilityLabel(
   // the band draws no track, so a step count would describe nothing on screen.
   const currentStepIndex = column === null ? -1 : visibleSteps.findIndex((step) => step.state === 'current');
   const parts = [
-    // A workflow's band draws the workflow, not the project, so the project is
-    // spoken after it rather than lost.
-    workflow !== null ? `Workflow ${workflow.title}${workflow.paused ? ', paused' : ''}` : null,
+    // In the order the band draws them.
     projectName,
+    workflow !== null ? `Workflow ${workflow.title}${workflow.paused ? ', paused' : ''}` : null,
     column?.name ?? null,
     currentStepIndex === -1 ? null : `step ${currentStepIndex + 1} of ${visibleSteps.length}`,
   ].filter((part): part is string => part !== null);
@@ -270,15 +280,20 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     minWidth: 0,
   },
-  projectName: {
+  name: {
     flexShrink: 1,
   },
   workflow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: WORKFLOW_LABEL_GAP,
-    flexShrink: 1,
-    minWidth: 0,
+    flexShrink: WORKFLOW_SHRINK_WEIGHT,
+    // Never narrower than its glyph, the part that carries its color.
+    minWidth: WORKFLOW_ICON_SIZE,
+    overflow: 'hidden',
+  },
+  workflowGlyph: {
+    flexShrink: 0,
   },
   trailing: {
     flexDirection: 'row',

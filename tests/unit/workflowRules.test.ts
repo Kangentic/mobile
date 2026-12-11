@@ -73,8 +73,8 @@ describe('normalizeWorkflowState', () => {
     expect(['running', 'paused', 'draft', 'done'].map((state) => workflowStateLabel(normalizeWorkflowState(state)))).toEqual([
       'Running',
       'Paused',
-      'Not started',
-      'Complete',
+      'Draft',
+      'Finished',
     ]);
   });
 });
@@ -377,8 +377,15 @@ describe('parseWorkflowList', () => {
       'not a row',
     ];
     expect(parseWorkflowList(value)).toEqual([
-      { id: 'workflow-1', title: 'Checkout hardening', state: 'running' },
-      { id: 'workflow-2', title: 'Pricing', state: 'running' },
+      { id: 'workflow-1', title: 'Checkout hardening', state: 'running', shownState: 'running' },
+      { id: 'workflow-2', title: 'Pricing', state: 'running', shownState: 'running' },
+    ]);
+  });
+
+  /** The desktop's `shownState`: a running workflow whose every working task has a paused agent is shown as paused. */
+  it('keeps the stored state and reads the shown one beside it', () => {
+    expect(parseWorkflowList([{ id: 'workflow-1', title: 'Checkout hardening', state: 'running', shownState: 'paused' }])).toEqual([
+      { id: 'workflow-1', title: 'Checkout hardening', state: 'running', shownState: 'paused' },
     ]);
   });
 
@@ -400,10 +407,18 @@ describe('parseWorkflowDetail', () => {
     };
     const detail = parseWorkflowDetail(value, 'project-asked');
     expect(detail?.state).toBe('paused');
+    expect(detail?.shownState).toBe('paused');
     expect(detail?.homeProjectId).toBe('project-home');
     expect(detail?.members.map((member) => member.key)).toEqual(['#13', '#7']);
     expect(detail?.members[1]?.board).toBe('storefront');
     expect(detail ? workflowDoneCount(detail) : null).toBe(1);
+  });
+
+  it("reads the shown state from beside the workflow, and leaves the stored one alone", () => {
+    const value: JsonValue = { workflow: { id: 'workflow-1', title: 'T', state: 'running' }, shownState: 'paused', tasks: [] };
+    const detail = parseWorkflowDetail(value, 'project-asked');
+    expect(detail?.state).toBe('running');
+    expect(detail?.shownState).toBe('paused');
   });
 
   it('falls back to the asked project and slot 1, and is null without a readable workflow', () => {
@@ -454,7 +469,7 @@ describe('groupWorkflowMembers (design V6)', () => {
   ];
 
   function detailOf(members: WorkflowMember[], state: WorkflowDetail['state'] = 'running'): WorkflowDetail {
-    return { id: 'workflow-1', title: 'Checkout hardening', state, colorSlot: 5, homeProjectId: 'project-1', members };
+    return { id: 'workflow-1', title: 'Checkout hardening', state, shownState: state, colorSlot: 5, homeProjectId: 'project-1', members };
   }
 
   it('groups by board column in board order, only the columns holding a task, Done last', () => {

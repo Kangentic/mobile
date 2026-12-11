@@ -9,6 +9,7 @@ export { Badge, type BadgeProps } from './Badge';
 export { StatusDot, type StatusDotProps, type StatusDotVariant } from './StatusDot';
 export { AgentStatusIcon, agentStatusKindFor, type AgentStatusIconProps, type AgentStatusKind } from './AgentStatusIcon';
 export { ActivityMarkIcon, type ActivityMarkIconProps, type ActivityMarkTone, type CommandTerminalMarkName } from './ActivityMarkIcon';
+export { PausedMark, type PausedMarkProps } from './PausedMark';
 export { StatusSpinner, type StatusSpinnerProps } from './StatusSpinner';
 export { Row, type RowProps } from './Row';
 export { Stack, type StackProps } from './Stack';
