@@ -32,7 +32,7 @@ describe('TurnFrame', () => {
 
     const badge = screen.getByTestId('turn-role-assistant');
     expect(within(badge).getByText('Claude Code')).toBeTruthy();
-    expect(screen.getByText('claude-fable-5')).toBeTruthy();
+    expect(screen.getByText('Fable 5')).toBeTruthy();
   });
 
   // The output-token caption is new, and every OTHER fixture in this file and
@@ -104,10 +104,10 @@ describe('TurnFrame', () => {
 
     const badge = screen.getByTestId('turn-role-assistant');
     expect(within(badge).getByText('Agent')).toBeTruthy();
-    // 'claude-fable-5' is proven renderable (the previous test asserts it
-    // appears when the header carries a model) - its absence here is the
-    // conditional actually firing, not just an unused string.
-    expect(screen.queryByText('claude-fable-5')).toBeNull();
+    // 'Fable 5' is proven renderable (the test above asserts it appears when
+    // the header carries a model) - its absence here is the conditional
+    // actually firing, not just an unused string.
+    expect(screen.queryByText('Fable 5')).toBeNull();
   });
 
   it('renders no header row for a middle-position cell (the turn\'s header lives only on its first cell)', async () => {

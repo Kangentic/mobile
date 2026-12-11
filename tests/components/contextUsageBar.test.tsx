@@ -1,11 +1,14 @@
 import type { SessionUsageWire } from '@kangentic/protocol';
 import { StyleSheet } from 'react-native';
 import { render, screen } from '@testing-library/react-native';
-import { ContextUsageBar, isContextWindowKnown, ThemeProvider, darkTerminalTheme } from '@/components';
-// contextUsageColor and contextWindowDisplayPercent are internal to the bar -
-// nothing outside it consumes them, so they stay off the design-system barrel
-// and are imported directly here rather than widening the public surface.
-import { contextUsageColor, contextWindowDisplayPercent } from '@/components/ContextUsageBar';
+import {
+  ContextUsageBar,
+  contextUsageColor,
+  contextWindowDisplayPercent,
+  isContextWindowKnown,
+  ThemeProvider,
+  darkTerminalTheme,
+} from '@/components';
 
 /**
  * These are pure predicates, but ContextUsageBar.tsx imports react-native

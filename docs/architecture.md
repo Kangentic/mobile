@@ -222,8 +222,8 @@ bootstrap that `grant-changed` re-runs repairs it instead: its project list repo
 ```
 app/              # expo-router route wrappers (thin - render the src/screens/ implementation)
   task/[taskId]/  # index = the Session view (terminal/chat lenses; the header's column chip
-                  #   opens the move-task sheet); changes = the diff destination;
-                  #   file-diff.tsx hosts the per-file diff on the stack
+                  #   opens the move-task sheet, its title the task-details sheet)
+  file-diff.tsx   # the per-file diff, pushed over the session's Changes
   command-terminal.tsx  # an open Command Terminal (its own screen); command-terminals.tsx and
                   #   command-terminal-actions.tsx are its two form sheets
   workflow.tsx    # one workflow's view (its own screen); workflows.tsx is the form sheet
@@ -662,6 +662,30 @@ adapter (react-native-enriched-markdown, swappable in one file). The library nev
 itself, so the adapter does: a tapped link goes to the OS handler only when it is https
 (`src/lib/httpsUrl.ts`), and any other scheme is ignored, because link URLs are agent-authored and
 a `kangentic-pair://` link must never reach the app's own deep-link router.
+
+**Reading and searching Chat** (task #180). Everything in the feed is selectable text, so the
+phone's own long-press selects and copies; the app adds no menu. A tool result that folds keeps its
+tap on the header row once it is open ("Output"), so a press on the text under it selects rather
+than folding. An agent's replies name their model as the desktop does (`humanizeModelId`:
+`claude-opus-5-5` reads "Opus 5.5"). The bar over the feed is the desktop's search
+(`ConversationSearchBar`, `findConversationMatches`): it finds the typed text in the loaded window,
+one match an entry, 200 at most, and steps through them. Going to a match aims with `scrollToOffset`
+over several frames, because FlashList only knows a far row's place once it has drawn the rows before
+it, and takes the feed over from following the newest entry. It never calls `scrollToIndex` or
+`scrollToEnd`, whose nested updates crashed the feed (Sentry MOBILE-F).
+
+**Changes** opens, for a task, with the branch the diff is on: the branch, its base when the task
+names one, and "Project folder" when the task has no worktree. It reads the board row, where the
+desktop reads live git. In a file's diff a tap picks a line and a second tap the rest of a range,
+which never crosses into another hunk; the bar that comes up names the lines, moves the last one by
+a line (the rows are a line tall, under the 44 pt floor, so that a diff stays readable), and sends
+the agent a comment on them. The message is the desktop's own (`src/diff/diffComment.ts`, after its
+`comment-payload.ts`): the comment, then the branch, the view and the picked lines as an escaped
+`<changes_context>` block. It goes by `send-user-message` to the task's session, or to the one a
+paused task's messages are held for, so a task with no agent picks nothing, and neither does a
+Command Terminal's project folder. One difference is forced: the desktop writes a long diff to a
+file beside the agent, and the phone, which can write none, cuts it to the 20,000 characters the
+desktop holds.
 
 The raw interactive terminal is the full-fidelity view: xterm.js bundled offline in a WebView
 (`src/terminal/xterm.html`, assembled by `scripts/buildXtermHtml.mjs` from the page fragments
@@ -1654,8 +1678,8 @@ They are `TaskCard`'s own `showPriority` and `showLabels`, apart from `showMetaR
 switches leave the link row and the attachment count alone. Each card reads its task's own board
 (`selectShowTaskPriority`, `selectShowTaskLabels`), which reads on until that board loads and when
 an older desktop sends neither key, the desktop default. The desktop raises no board event for its
-settings, so a change arrives with the next snapshot. Surfaces outside the card draw neither today
-(the long-press hub, the completed task), as the desktop's task window keeps both.
+settings, so a change arrives with the next snapshot. The switches are the card's alone: an open
+task's details sheet draws both, as the desktop's task window does.
 Under the title row is the desktop's **link row** (kangentic #1317 and #1342, task #180): a task's
 artifacts and then its pull request, 22 dp pills that share the row equally, drawn by `CardLinkRow`
 and wired by `useCardLinks`. The pull request pill reads `#N | icon Word` in the desktop's
@@ -1706,6 +1730,16 @@ for each state (`TaskDetailHeader.tsx`): the agent icon while running, a still c
 the spinner while a step label is in flight, the Resume control for a paused task the desktop
 offers Resume for (with or without a session the phone holds), nothing once the session has ended.
 No surface draws an agent icon for a session that is not running.
+
+Under it an open task has the **usage strip** (`SessionUsageStrip`, the desktop's `ContextBar`, task
+#180): the model, its effort, the tokens in its context window, the bar and the percent, in the
+card's colors. The strip is 32 dp from the screen's first frame and blank until the agent reports
+usage, because the terminal's cell is fitted to the room under the header and a strip that arrived
+later would refit it under the reader. Through a session swap it keeps the last figures. The strip
+and the title each open the **task details sheet** (`task-details`): the title in full, the
+priority, the labels, the description, and what the session has cost, read only. A Command Terminal
+and a completed task have neither: the first has no task, and the second's Summary and Description
+already say it.
 
 A **queued** session's terminal lens shows the desktop's queued task window (`QueuedPanel`, after
 `QueuedPlaceholder.tsx`, protocol 0.28.0) over the pane, as the Resume panel does, with the quick

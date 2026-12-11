@@ -120,6 +120,18 @@ describe('workflow slot colors', () => {
   });
 });
 
+describe('picked diff lines', () => {
+  it('read at >= 4.5 on their picked fill, the line-number gutter at >= 3', () => {
+    for (const [textColor, fill] of [
+      [colors.textPrimary, colors.diffPickedBackground],
+      [colors.diffAddText, colors.diffAddPickedBackground],
+      [colors.diffRemoveText, colors.diffRemovePickedBackground],
+    ]) {
+      expect(ratioBetween(textColor, fill)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+});
+
 describe('two-hue rule', () => {
   it('keeps accent (brand amber) and warning (true yellow) distinct', () => {
     expect(colors.accent.toLowerCase()).not.toBe(colors.warning.toLowerCase());

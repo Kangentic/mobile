@@ -9,11 +9,11 @@ export interface UserMessageCellProps {
   cell: UserMessageCellModel;
 }
 
-/** A user turn's body text - the turn header's "You" badge already names the speaker. */
+/** A user turn's body text, selectable as the agent's is - the turn header's "You" badge already names the speaker. */
 export function UserMessageCell({ cell }: UserMessageCellProps): React.JSX.Element {
   return (
     <TurnFrame turn={cell.turn}>
-      <Text variant="body" color="primary">
+      <Text variant="body" color="primary" selectable>
         {cell.entry.text}
       </Text>
     </TurnFrame>

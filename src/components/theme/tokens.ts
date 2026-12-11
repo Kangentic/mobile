@@ -64,6 +64,10 @@ export interface ColorTokens {
   diffAddText: string;
   diffRemoveBackground: string;
   diffRemoveText: string;
+  /** A diff line picked for a comment, per what it sits on: the amber tint over the line's own fill. */
+  diffPickedBackground: string;
+  diffAddPickedBackground: string;
+  diffRemovePickedBackground: string;
   codeBackground: string;
   terminalBackground: string;
 }
@@ -374,6 +378,11 @@ const BACKGROUND = '#0f0d0a';
 /** The card surface; named because `surfaceInset` is derived from it. */
 const SURFACE = '#16120d';
 
+/** What a diff line sits on, named because a picked line's fill is mixed from each. */
+const CODE_BACKGROUND = '#13100b';
+const DIFF_ADD_BACKGROUND = '#10291b';
+const DIFF_REMOVE_BACKGROUND = '#301518';
+
 /**
  * Body text floors at 14, dense/caption text floors at 12, and nothing goes
  * below 11 without an explicit UI-conventions exception (.claude/rules/ui-conventions.md).
@@ -412,11 +421,14 @@ export const darkTerminalTheme: Theme = {
     merged: '#c084fc',
     // Diff tints are solid dark blends (not alpha overlays) so mono 12px text
     // keeps full contrast regardless of what the row sits on.
-    diffAddBackground: '#10291b',
+    diffAddBackground: DIFF_ADD_BACKGROUND,
     diffAddText: '#7ee2a8',
-    diffRemoveBackground: '#301518',
+    diffRemoveBackground: DIFF_REMOVE_BACKGROUND,
     diffRemoveText: '#f09a9a',
-    codeBackground: '#13100b',
+    diffPickedBackground: mixHex(brandTokens.amber, CODE_BACKGROUND, 0.84),
+    diffAddPickedBackground: mixHex(brandTokens.amber, DIFF_ADD_BACKGROUND, 0.84),
+    diffRemovePickedBackground: mixHex(brandTokens.amber, DIFF_REMOVE_BACKGROUND, 0.84),
+    codeBackground: CODE_BACKGROUND,
     terminalBackground: '#0c0a07',
   },
   terminalPalette: {

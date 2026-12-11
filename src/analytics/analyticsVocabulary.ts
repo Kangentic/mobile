@@ -140,6 +140,7 @@ const ROUTE_PAGES: Record<RouteScreenName, { title: string; url?: string }> = {
   '/move-task': { title: 'Move task' },
   '/task-actions': { title: 'Task actions' },
   '/task-artifacts': { title: 'Artifacts' },
+  '/task-details': { title: 'Task details' },
   '/project-picker': { title: 'Projects' },
   '/attach-source': { title: 'Attach' },
   '/section-filter': { title: 'Show sections' },

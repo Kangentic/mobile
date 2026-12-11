@@ -16,6 +16,7 @@ import {
   PICKER_SHEET_RESERVED_HEIGHT,
   SHEET_CONTENT_CEILING,
   SHEET_KEYBOARD_ALLOWANCE,
+  TASK_DETAILS_SHEET_RESERVED_HEIGHT,
   terminalsSheetReservedHeight,
 } from '@/lib/sheetContentHeights';
 import { darkTerminalTheme } from '@/components/theme/tokens';
@@ -90,6 +91,20 @@ describe('clampSheetContentHeight', () => {
           floorHeight: LIST_FLOOR_HEIGHT,
         }),
       ).toBe(SHEET_CONTENT_CEILING);
+    });
+
+    it('keeps the task details at the ceiling, read only and so with no keyboard to clear', () => {
+      const detailsReservedHeight = TASK_DETAILS_SHEET_RESERVED_HEIGHT + TESTER_BOTTOM_INSET;
+      expect(TASK_DETAILS_SHEET_RESERVED_HEIGHT).toBe(239);
+      expect(
+        clampSheetContentHeight({
+          windowHeight: TESTER_WINDOW_HEIGHT,
+          reservedHeight: detailsReservedHeight,
+          floorHeight: LIST_FLOOR_HEIGHT,
+        }),
+      ).toBe(SHEET_CONTENT_CEILING);
+      // The ceiling and the rest of the sheet still fit the window.
+      expect(SHEET_CONTENT_CEILING + detailsReservedHeight).toBeLessThanOrEqual(TESTER_WINDOW_HEIGHT);
     });
 
     it('shrinks the Edit description so the sheet clears the keyboard', () => {

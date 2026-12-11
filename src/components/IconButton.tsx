@@ -5,7 +5,7 @@ import type { Theme } from './theme/tokens';
 import { Icon, type IconProps } from './Icon';
 import { PressScale } from './motion/PressScale';
 
-export type IconButtonVariant = 'plain' | 'raised' | 'fab';
+export type IconButtonVariant = 'plain' | 'raised' | 'fab' | 'accent';
 
 export interface IconButtonProps {
   iconName: IconProps['name'];
@@ -22,7 +22,7 @@ export interface IconButtonProps {
    * apart from one waiting on input.
    */
   dimmed?: boolean;
-  /** The glyph's colour role on a plain or raised button (the fab always uses onAccent). */
+  /** The glyph's colour role on a plain or raised button (one on the accent fill always uses onAccent). */
   iconColor?: IconProps['color'];
   /**
    * A small status mark drawn over the button's top-right edge (the section
@@ -47,7 +47,8 @@ export function fabDiameter(theme: Theme): number {
  * ui-conventions.md (visible tap targets): a circular raised surface with a
  * hairline outline. `plain` is a transparent target for dense toolbars where
  * the container already frames the control; `fab` is the accent circular
- * action button meant to be absolutely positioned.
+ * action button meant to be absolutely positioned; `accent` is that fill at
+ * the raised button's size, for the one action in a row that sends.
  */
 export function IconButton({
   iconName,
@@ -63,6 +64,7 @@ export function IconButton({
   const theme = useTheme();
   const isFab = variant === 'fab';
   const isRaised = variant === 'raised';
+  const isAccent = variant === 'accent';
   const diameter = fabDiameter(theme);
   const inert = disabled || dimmed;
 
@@ -89,6 +91,7 @@ export function IconButton({
           borderRadius: theme.minTouchSize / 2,
           borderWidth: StyleSheet.hairlineWidth,
         },
+        isAccent && { backgroundColor: theme.colors.accent, borderRadius: theme.minTouchSize / 2 },
         isFab && [
           styles.fabShadow,
           {
@@ -104,6 +107,8 @@ export function IconButton({
         // The fab glyph sits on the accent fill, so it uses onAccent (same
         // pattern as Button's primary label).
         <Icon name={iconName} size={FAB_ICON_SIZE} colorOverride={theme.colors.onAccent} />
+      ) : isAccent ? (
+        <Icon name={iconName} colorOverride={theme.colors.onAccent} />
       ) : (
         <Icon name={iconName} color={iconColor} />
       )}

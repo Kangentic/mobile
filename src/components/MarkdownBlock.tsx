@@ -10,8 +10,9 @@ import type { Theme } from './theme/tokens';
 /**
  * `commonmark` is the library's single-TextView renderer and every surface's
  * default. `github` is its container-based GFM renderer, the only one that
- * draws task-list checkboxes (`- [ ]`); a completed task's Description uses it
- * to match the desktop, and nothing else does until it is measured there.
+ * draws task-list checkboxes (`- [ ]`); a task's description uses it to match
+ * the desktop (the completed task's Description and the session's details
+ * sheet, one block each), and nothing else does until it is measured there.
  */
 export type MarkdownFlavor = 'commonmark' | 'github';
 

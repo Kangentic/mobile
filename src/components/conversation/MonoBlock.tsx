@@ -13,7 +13,7 @@ export interface MonoBlockProps {
   testID?: string;
 }
 
-/** A padded codeBackground block of monospace text, shared by the tool and prompt cards. */
+/** A padded codeBackground block of selectable monospace text, shared by the tool and prompt cards. */
 export function MonoBlock({
   text,
   size = 'caption',
@@ -29,7 +29,7 @@ export function MonoBlock({
     padding: theme.spacing.sm,
   };
   const textNode = (
-    <MonoText size={size} color={color} numberOfLines={maxLines}>
+    <MonoText size={size} color={color} numberOfLines={maxLines} selectable>
       {text}
     </MonoText>
   );

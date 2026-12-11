@@ -1,7 +1,14 @@
 import React from 'react';
-import { cleanup, render, screen } from '@testing-library/react-native';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-native';
+import { UNKNOWN_SESSION_ERROR_CODE, NOT_GRANTED_ERROR_CODE, type BoardTaskWire, type CapabilityVerb } from '@kangentic/protocol';
+import { CapabilityError } from '@/channel';
 import { ThemeProvider } from '@/components';
+import { darkTerminalTheme } from '@/components/theme/tokens';
+import { sendUserMessage } from '@/connection/actions';
+import { boardSnapshotFixture, boardTaskFixture } from '@/devsupport/desktopFixtures';
 import { FileDiffScreen } from '@/screens/FileDiffScreen';
+import { useBoardStore } from '@/state/boardStore';
+import { useChannelStore } from '@/state/channelStore';
 import { useDiffStore } from '@/state/diffStore';
 
 /** Every options object handed to Stack.Screen this render, newest last. */
@@ -30,8 +37,22 @@ jest.mock('expo-router', () => ({
   },
 }));
 
+// The navigator's own header, which the keyboard offset is measured from.
+jest.mock('expo-router/react-navigation', () => ({ useHeaderHeight: () => 92 }));
+
 jest.mock('@/connection/actions', () => ({
   fetchDiffFileContent: jest.fn().mockResolvedValue(undefined),
+  sendUserMessage: jest.fn().mockResolvedValue(undefined),
+}));
+
+const mockReportHandledError = jest.fn();
+jest.mock('@/observability/crashReporting', () => ({
+  reportHandledError: (site: string, error: unknown) => mockReportHandledError(site, error),
+}));
+
+const mockTrackAnalyticsEvent = jest.fn();
+jest.mock('@/analytics/analytics', () => ({
+  trackAnalyticsEvent: (name: string, data: unknown) => mockTrackAnalyticsEvent(name, data),
 }));
 
 function seedFileContent(): void {
@@ -151,6 +172,219 @@ describe('FileDiffScreen', () => {
 
     expect(screen.getByTestId('file-diff-skeleton')).toBeTruthy();
     expect(screen.queryByTestId('file-diff-lines')).toBeNull();
+  });
+
+  /** Task #180 item 20: tap lines, write about them, and the agent gets both. */
+  describe('a comment on picked lines', () => {
+    function seedTask(overrides: Partial<BoardTaskWire> = {}, grantedCapabilities?: CapabilityVerb[]): void {
+      useBoardStore.getState().applyBoardSnapshot(
+        boardSnapshotFixture({
+          projectId: 'project-1',
+          tasks: [boardTaskFixture({ id: 'task-1', session_id: 'sess-1', branch_name: 'fix/alpha', ...overrides })],
+          ...(grantedCapabilities !== undefined ? { grantedCapabilities } : {}),
+        }),
+      );
+    }
+
+    async function renderDiff(): Promise<void> {
+      await render(
+        <ThemeProvider>
+          <FileDiffScreen />
+        </ThemeProvider>,
+      );
+    }
+
+    // Row 0 is the hunk header, 1 the removed line, 2 the added one, 3 the shared one.
+    async function tapRow(index: number): Promise<void> {
+      await fireEvent.press(screen.getByTestId(`file-diff-line-${index}`));
+    }
+
+    async function writeAndSend(comment: string): Promise<void> {
+      await fireEvent.changeText(screen.getByTestId('diff-comment-input'), comment);
+      await fireEvent.press(screen.getByTestId('diff-comment-send'));
+    }
+
+    beforeEach(() => {
+      jest.mocked(sendUserMessage).mockResolvedValue(undefined);
+      useChannelStore.setState({ established: true });
+      seedTask();
+    });
+
+    afterEach(async () => {
+      await cleanup();
+      useBoardStore.getState().reset();
+    });
+
+    it('shows the bar only while lines are picked', async () => {
+      await renderDiff();
+      expect(screen.queryByTestId('diff-comment-bar')).toBeNull();
+
+      await tapRow(2);
+      expect(screen.getByTestId('diff-comment-lines')).toHaveTextContent('Line 1');
+
+      await fireEvent.press(screen.getByTestId('diff-comment-close'));
+      expect(screen.queryByTestId('diff-comment-bar')).toBeNull();
+    });
+
+    it('tints every picked line', async () => {
+      await renderDiff();
+      await tapRow(1);
+      await tapRow(3);
+
+      const { colors } = darkTerminalTheme;
+      for (const [index, fill] of [
+        [1, colors.diffRemovePickedBackground],
+        [2, colors.diffAddPickedBackground],
+        [3, colors.diffPickedBackground],
+      ] as const) {
+        const row = screen.getByTestId(`file-diff-line-${index}`);
+        expect(row).toHaveStyle({ backgroundColor: fill });
+        expect(row).toBeSelected();
+      }
+    });
+
+    it('moves the last line with the arrows, and stops where there is none', async () => {
+      await renderDiff();
+      await tapRow(2);
+      expect(screen.getByTestId('diff-comment-up')).toBeDisabled();
+
+      await fireEvent.press(screen.getByTestId('diff-comment-down'));
+      expect(screen.getByTestId('diff-comment-lines')).toHaveTextContent('Lines 1-2');
+      expect(screen.getByTestId('diff-comment-down')).toBeDisabled();
+
+      await fireEvent.press(screen.getByTestId('diff-comment-up'));
+      expect(screen.getByTestId('diff-comment-lines')).toHaveTextContent('Line 1');
+    });
+
+    it('sends the agent the comment with the lines, and puts the bar away', async () => {
+      await renderDiff();
+      await tapRow(2);
+      await writeAndSend('Why two?');
+
+      expect(sendUserMessage).toHaveBeenCalledTimes(1);
+      const [sessionId, message] = jest.mocked(sendUserMessage).mock.calls[0];
+      expect(sessionId).toBe('sess-1');
+      expect(message).toBe(
+        [
+          'Why two?',
+          '',
+          '<changes_context>',
+          '  <branch>fix/alpha</branch>',
+          '  <view>unstaged changes</view>',
+          '  <picked_lines file="src/alpha.ts" lines="1">',
+          '-const value = 1;',
+          '+const value = 2;',
+          '  </picked_lines>',
+          '</changes_context>',
+        ].join('\n'),
+      );
+      expect(screen.queryByTestId('diff-comment-bar')).toBeNull();
+      expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('message_sent', { dictated: false, attachments: 0 });
+      expect(mockReportHandledError).not.toHaveBeenCalled();
+
+      // The next pick starts on an empty comment.
+      await tapRow(3);
+      expect(screen.getByTestId('diff-comment-input').props.value).toBe('');
+    });
+
+    it('sends to the session a paused task\'s messages are held for', async () => {
+      seedTask({ session_id: null, resumable: true, paused_session_id: 'paused-1' });
+      await renderDiff();
+      await tapRow(2);
+      await writeAndSend('Why two?');
+
+      expect(jest.mocked(sendUserMessage).mock.calls[0][0]).toBe('paused-1');
+    });
+
+    it('keeps what was written when the lines are let go', async () => {
+      await renderDiff();
+      await tapRow(2);
+      await fireEvent.changeText(screen.getByTestId('diff-comment-input'), 'Why');
+      await fireEvent.press(screen.getByTestId('diff-comment-close'));
+      await tapRow(3);
+
+      expect(screen.getByTestId('diff-comment-input').props.value).toBe('Why');
+    });
+
+    it('waits for something to send, and for the connection', async () => {
+      await renderDiff();
+      await tapRow(2);
+      expect(screen.getByTestId('diff-comment-send')).toBeDisabled();
+
+      await fireEvent.changeText(screen.getByTestId('diff-comment-input'), 'Why two?');
+      expect(screen.getByTestId('diff-comment-send')).not.toBeDisabled();
+      await act(async () => {
+        useChannelStore.setState({ established: false });
+      });
+      expect(screen.getByTestId('diff-comment-send')).toBeDisabled();
+    });
+
+    it('keeps the comment and says why when it did not go, and reports it', async () => {
+      const failure = new Error('No room in the queue');
+      jest.mocked(sendUserMessage).mockRejectedValue(failure);
+      await renderDiff();
+      await tapRow(2);
+      await writeAndSend('Why two?');
+
+      expect(screen.getByTestId('diff-comment-note')).toHaveTextContent('No room in the queue');
+      expect(screen.getByTestId('diff-comment-input').props.value).toBe('Why two?');
+      expect(mockReportHandledError).toHaveBeenCalledWith('diff-comment-send', failure);
+    });
+
+    it('says a session ended without reporting it', async () => {
+      jest.mocked(sendUserMessage).mockRejectedValue(new CapabilityError('send-user-message', 'gone', UNKNOWN_SESSION_ERROR_CODE));
+      await renderDiff();
+      await tapRow(2);
+      await writeAndSend('Why two?');
+
+      expect(screen.getByTestId('diff-comment-note')).toHaveTextContent('Session ended');
+      expect(mockReportHandledError).not.toHaveBeenCalled();
+    });
+
+    it('says nothing when the phone was narrowed meanwhile', async () => {
+      jest.mocked(sendUserMessage).mockRejectedValue(new CapabilityError('send-user-message', 'no', NOT_GRANTED_ERROR_CODE));
+      await renderDiff();
+      await tapRow(2);
+      await writeAndSend('Why two?');
+
+      expect(screen.queryByTestId('diff-comment-note')).toBeNull();
+      expect(mockReportHandledError).not.toHaveBeenCalled();
+    });
+
+    it('dims Send on a phone not granted messages', async () => {
+      seedTask({}, ['read-board', 'read-diff']);
+      await renderDiff();
+      await tapRow(2);
+      await fireEvent.changeText(screen.getByTestId('diff-comment-input'), 'Why two?');
+
+      expect(screen.getByTestId('diff-comment-send')).toHaveStyle({ opacity: darkTerminalTheme.dimmedOpacity });
+      await fireEvent.press(screen.getByTestId('diff-comment-send'));
+      expect(sendUserMessage).not.toHaveBeenCalled();
+    });
+
+    it('picks nothing on a task with no agent to tell', async () => {
+      seedTask({ session_id: null });
+      await renderDiff();
+      await tapRow(2);
+
+      expect(screen.queryByTestId('diff-comment-bar')).toBeNull();
+    });
+
+    it('picks no hunk header', async () => {
+      await renderDiff();
+      await tapRow(0);
+
+      expect(screen.queryByTestId('diff-comment-bar')).toBeNull();
+    });
+
+    it('picks nothing in the project folder\'s diff, which belongs to no agent', async () => {
+      mockSearchParams = { target: 'project', projectId: 'project-1', path: 'src/alpha.ts', scope: 'working' };
+      useDiffStore.setState({ byKey: { [PROJECT_FOLDER_DIFF_KEY]: projectFolderDiffState() } });
+      await renderDiff();
+      await tapRow(2);
+
+      expect(screen.queryByTestId('diff-comment-bar')).toBeNull();
+    });
   });
 
   describe('for a project folder (a Command Terminal\'s Changes)', () => {

@@ -171,6 +171,10 @@ function RootStack(): React.JSX.Element {
             than one: from a card's artifacts pill, or the long-press hub's
             Artifacts row. */}
         <Stack.Screen name="task-artifacts" options={formSheetOptions} />
+        {/* An open task's details (task #180), from the session's title or the
+            strip under it. Its cost row can arrive while it is open, so it
+            grows, as the sheets above do. */}
+        <Stack.Screen name="task-details" options={{ ...formSheetOptions, sheetResizeAnimationEnabled: false }} />
         <Stack.Screen name="section-filter" options={formSheetOptions} />
         {/* Command Terminals (task #113): a project's terminals as a sheet, a
             terminal's long-press actions as another, and the open terminal as

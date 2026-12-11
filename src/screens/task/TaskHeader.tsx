@@ -11,6 +11,7 @@ import { getColumnIcon } from '@/components/board/columnIcons';
 import { selectTaskRespawn, useActivityStore } from '@/state/activityStore';
 import { findTaskById, selectTaskColumn, selectTaskRow, useBoardStore, useGranted } from '@/state/boardStore';
 import { resumeTaskSession } from '@/connection/actions';
+import { SessionUsageStrip } from './SessionUsageStrip';
 import { useResumeOffer } from './useResumeOffer';
 
 export interface TaskHeaderProps {
@@ -28,6 +29,12 @@ export interface TaskHeaderProps {
   taskId?: string | null;
   /** When set, the header shows the Changes chip (the Session screen's second destination). */
   onOpenChanges?: () => void;
+  /**
+   * The session screen's two extras (task #180 items 18 and 19): the usage
+   * strip under the title, and a tap on the title or the strip opening the
+   * task's details. Off everywhere else, where the title is plain text.
+   */
+  taskDetails?: boolean;
 }
 
 /** The header's status glyph size, the agent icon's own. */
@@ -38,7 +45,14 @@ const COLUMN_CHIP_DOT_SIZE = 8;
 /** The approved card's ring: 2 dp of padding inside a hairline circle. */
 const RESUME_RING_PADDING = 2;
 
-export function TaskHeader({ taskTitle, sessionId, displayId = null, taskId = null, onOpenChanges }: TaskHeaderProps): React.JSX.Element {
+export function TaskHeader({
+  taskTitle,
+  sessionId,
+  displayId = null,
+  taskId = null,
+  onOpenChanges,
+  taskDetails = false,
+}: TaskHeaderProps): React.JSX.Element {
   const theme = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -77,6 +91,13 @@ export function TaskHeader({ taskTitle, sessionId, displayId = null, taskId = nu
     if (!taskId || !locatedProjectId) return;
     router.push({ pathname: '/task-actions', params: { taskId, projectId: locatedProjectId } });
   }, [router, taskId, locatedProjectId]);
+
+  const openDetailsSheet = useCallback(() => {
+    if (!taskId) return;
+    router.push({ pathname: '/task-details', params: { taskId } });
+  }, [router, taskId]);
+  // Nothing to show until a board holds the task.
+  const detailsOpenable = taskDetails && locatedProjectId !== null;
 
   return (
     <>
@@ -117,9 +138,26 @@ export function TaskHeader({ taskTitle, sessionId, displayId = null, taskId = nu
         ) : activityEntry !== null && sessionDisplay.kind === 'running' ? (
           <AgentStatusIcon kind={agentStatusKindFor(activityEntry.state, activityEntry.reason, false)} testID="task-header-status" />
         ) : null}
-        <Text variant="bodyStrong" numberOfLines={1} style={styles.title}>
-          {taskTitle}
-        </Text>
+        {taskDetails ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={taskTitle}
+            accessibilityHint="Shows the task's details"
+            accessibilityState={{ disabled: !detailsOpenable }}
+            disabled={!detailsOpenable}
+            onPress={openDetailsSheet}
+            testID="task-header-title"
+            style={({ pressed }) => [styles.titleTarget, { minHeight: theme.minTouchSize, opacity: pressed ? 0.7 : 1 }]}
+          >
+            <Text variant="bodyStrong" numberOfLines={1}>
+              {taskTitle}
+            </Text>
+          </Pressable>
+        ) : (
+          <Text variant="bodyStrong" numberOfLines={1} style={styles.title}>
+            {taskTitle}
+          </Text>
+        )}
         {displayId !== null ? (
           // The header row's own padding is only xs; whichever element is
           // last carries an sm margin so it does not kiss the screen edge -
@@ -159,6 +197,7 @@ export function TaskHeader({ taskTitle, sessionId, displayId = null, taskId = nu
           </Pressable>
         ) : null}
       </Row>
+      {taskDetails ? <SessionUsageStrip sessionId={sessionId} onPress={detailsOpenable ? openDetailsSheet : null} /> : null}
       <ConnectionBanner />
     </>
   );
@@ -293,6 +332,10 @@ const styles = StyleSheet.create({
   },
   title: {
     flex: 1,
+  },
+  titleTarget: {
+    flex: 1,
+    justifyContent: 'center',
   },
   changesButton: {
     alignItems: 'center',

@@ -29,6 +29,46 @@ jest.mock('@/connection/actions', () => ({
 }));
 
 /**
+ * The session screen's two extras (task #180): the usage strip, and a title
+ * that opens the task's details. Every other host gets neither.
+ */
+describe('TaskHeader task details', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    useBoardStore.getState().reset();
+    useActivityStore.getState().reset();
+  });
+
+  it('opens the details sheet from the title and from the strip', async () => {
+    seedLocatedTask();
+    await renderTaskHeader({ taskDetails: true });
+    const expected = { pathname: '/task-details', params: { taskId: 'task-1' } };
+
+    await fireEvent.press(screen.getByTestId('task-header-title'));
+    expect(mockPush).toHaveBeenLastCalledWith(expected);
+    await fireEvent.press(screen.getByTestId('session-usage-strip'));
+    expect(mockPush).toHaveBeenCalledTimes(2);
+    expect(mockPush).toHaveBeenLastCalledWith(expected);
+  });
+
+  it('is inert until a board holds the task', async () => {
+    await renderTaskHeader({ taskDetails: true });
+
+    expect(screen.getByTestId('task-header-title')).toBeDisabled();
+    expect(screen.getByTestId('session-usage-strip')).toBeDisabled();
+  });
+
+  it('is absent on a screen that did not ask for it', async () => {
+    seedLocatedTask();
+    await renderTaskHeader();
+
+    expect(screen.queryByTestId('task-header-title')).toBeNull();
+    expect(screen.queryByTestId('session-usage-strip')).toBeNull();
+    expect(screen.getByText('Fix the login bug')).toBeTruthy();
+  });
+});
+
+/**
  * The header's current-column chip: status (which column the task sits in)
  * and affordance (tap = the move sheet, long-press = the actions hub) in one
  * element. It renders only once a cached board locates the task, because

@@ -210,6 +210,7 @@ export type HandledErrorSite =
   | 'crash-test'
   | 'create-task'
   | 'devices-paired-info'
+  | 'diff-comment-send'
   | 'task-artifact-open'
   | 'task-automations';
 
