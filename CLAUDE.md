@@ -224,7 +224,7 @@ src/
                   #   numbers from meter.json) - syncBranding.mjs owns them
   pairing/        # QR validation, device identity, the IKpsk0 pairing state machine, trust anchor storage
   attachments/    # Files from the phone (protocol 0.32.0's upload-attachment, task #172). Pure:
-                  #   the caps from the protocol, the chip caption and the "Not sent" copy, the
+                  #   the caps from the protocol, the chip caption and why a file did not go, the
                   #   names a file goes under (a re-encoded picture ends .jpg: the desktop types
                   #   a stored file by its extension), which pictures are re-encoded, the piece
                   #   plan, and the draft keys. Plus attachmentPicker.ts, the native glue: the

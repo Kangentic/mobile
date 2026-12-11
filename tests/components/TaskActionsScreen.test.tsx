@@ -1501,12 +1501,19 @@ describe('TaskActionsScreen', () => {
   });
 
   /** Delete also kills the task's live desktop session, so one tap must never fire it. */
-  it('requires a second tap to delete', async () => {
+  it('asks before it deletes, naming the task and what goes, and nothing kept', async () => {
     await renderTaskActions();
 
     await fireEvent.press(screen.getByTestId('task-action-delete'));
     expect(mockDeleteTaskFromBoard).not.toHaveBeenCalled();
-    expect(screen.getByText('Removes the task and stops its session on your desktop')).toBeTruthy();
+    const ask = within(screen.getByTestId('task-action-delete-ask'));
+    expect(ask.getByText('Delete task?')).toBeTruthy();
+    expect(ask.getByText('Fix the login bug')).toBeTruthy();
+    expect(ask.getByText('Deleted')).toBeTruthy();
+    expect(ask.getByText('Task, history and any unsaved work')).toBeTruthy();
+    expect(ask.queryByText('Kept')).toBeNull();
+    // The question takes the sheet over: no row is left to press behind it.
+    expect(screen.queryByTestId('task-action-edit')).toBeNull();
 
     await act(async () => {
       await fireEvent.press(screen.getByTestId('task-action-delete-confirm'));
@@ -1515,19 +1522,78 @@ describe('TaskActionsScreen', () => {
     expect(mockBack).toHaveBeenCalled();
   });
 
+  it('goes back to its rows on Cancel, with nothing deleted', async () => {
+    await renderTaskActions();
+
+    await fireEvent.press(screen.getByTestId('task-action-delete'));
+    await fireEvent.press(screen.getByTestId('task-action-delete-cancel'));
+
+    expect(screen.getByTestId('task-action-edit')).toBeTruthy();
+    expect(screen.queryByTestId('task-action-delete-ask')).toBeNull();
+    expect(mockDeleteTaskFromBoard).not.toHaveBeenCalled();
+    expect(mockBack).not.toHaveBeenCalled();
+  });
+
   /**
-   * The armed confirmation must NOT expire on a clock.
-   *
-   * It used to relax after ten seconds, and the E2E flow caught it the only
-   * way it could: Maestro spent 14.8s between the two tap gestures (6.2s of
-   * that waiting for the view hierarchy to settle), so the confirm tap landed
-   * on a row that had quietly disarmed and merely re-armed it. No delete_task
-   * ever reached the desktop and the sheet showed no reason. A human who
-   * stops to read "Removes the task and stops its session on your desktop"
-   * hits the same wall. The old test could not see any of this because it
-   * pressed twice in the same tick.
+   * The safe button is the LAST thing in the sheet, where the Delete row was
+   * the last row, so a double tap on that row lands on Cancel. Mutation seen
+   * failing: the two buttons swapped in `UnsavedWorkAsk`.
    */
-  it('still deletes on the second tap long after the first, with no confirmation deadline', async () => {
+  it('puts Cancel at the bottom of the sheet', async () => {
+    await renderTaskActions();
+    await fireEvent.press(screen.getByTestId('task-action-delete'));
+
+    const buttons = within(screen.getByTestId('task-action-delete-ask')).getAllByRole('button');
+    expect(buttons.map((button) => button.props.testID as string)).toEqual(['task-action-delete-confirm', 'task-action-delete-cancel']);
+  });
+
+  /**
+   * The delete takes the row off the board as it is sent, so the question holds
+   * the name itself. Mutation seen failing: the ask reading the live row's
+   * title ("Unable to find an element with text: Fix the login bug").
+   */
+  it('keeps naming the task while the delete is in flight and its row is already gone', async () => {
+    mockDeleteTaskFromBoard.mockImplementationOnce(() => {
+      useBoardStore.getState().applyOptimisticRemoval({ projectId: 'project-1', taskId: 'task-1' });
+      return new Promise<void>(() => undefined);
+    });
+    await renderTaskActions();
+
+    await fireEvent.press(screen.getByTestId('task-action-delete'));
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('task-action-delete-confirm'));
+    });
+
+    expect(screen.getByText('Fix the login bug')).toBeTruthy();
+    expect(screen.getByTestId('task-action-delete-confirm').props.accessibilityState.disabled).toBe(true);
+    expect(screen.getByTestId('task-action-delete-cancel').props.accessibilityState.disabled).toBe(true);
+  });
+
+  it('keeps the question up with the reason when the delete fails', async () => {
+    mockDeleteTaskFromBoard.mockRejectedValueOnce(new Error('The desktop refused'));
+    await renderTaskActions();
+
+    await fireEvent.press(screen.getByTestId('task-action-delete'));
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('task-action-delete-confirm'));
+    });
+
+    expect(within(screen.getByTestId('task-action-delete-ask')).getByText('The desktop refused')).toBeTruthy();
+    expect(screen.getByTestId('task-action-delete-confirm').props.accessibilityState.disabled).toBe(false);
+    expect(mockBack).not.toHaveBeenCalled();
+  });
+
+  /**
+   * The question must NOT expire on a clock.
+   *
+   * The two-tap confirm before it used to relax after ten seconds, and the E2E
+   * flow caught it the only way it could: Maestro spent 14.8s between the two
+   * tap gestures (6.2s of that waiting for the view hierarchy to settle), so
+   * the confirm tap landed on a row that had quietly disarmed and merely
+   * re-armed it. No delete_task ever reached the desktop and the sheet showed
+   * no reason. A person who stops to read what goes hits the same wall.
+   */
+  it('still deletes long after it asked, with no confirmation deadline', async () => {
     jest.useFakeTimers();
     try {
       await renderTaskActions();
@@ -1566,8 +1632,105 @@ describe('TaskActionsScreen', () => {
     });
 
     expect(mockDeleteTaskFromBoard).not.toHaveBeenCalled();
-    expect(screen.getByTestId('task-action-error')).toBeTruthy();
+    expect(screen.getByTestId('task-action-delete-ask-error')).toBeTruthy();
     expect(mockBack).not.toHaveBeenCalled();
+  });
+
+  /**
+   * A finished task (design item 3): its row is in the project's archive, not
+   * on the board, and its hub is the desktop's ArchivedTaskContextMenu. The
+   * hub used to look on the boards alone, so it was titled "Task" and offered
+   * Edit and Archive on a task that was already archived.
+   */
+  describe('a finished task', () => {
+    const FINISHED_TITLE = 'Add pagination to the orders endpoint';
+
+    function seedFinished(overrides: Partial<BoardTaskWire> = {}): void {
+      mockParams = { taskId: 'task-9', projectId: 'project-1' };
+      seedBoard({ withDoneColumn: true });
+      useBoardStore.getState().applyArchivedPage(
+        {
+          projectId: 'project-1',
+          archivedTasks: [
+            boardTaskFixture({
+              id: 'task-9',
+              title: FINISHED_TITLE,
+              swimlane_id: 'lane-done',
+              archived_at: '2026-12-01T10:00:00.000Z',
+              paused: true,
+              pausable: true,
+              automations_disabled: false,
+              artifacts: [{ url: 'https://www.figma.com/design/x', name: 'Orders design' }],
+              ...overrides,
+            }),
+          ],
+          archivedTotalCount: 1,
+          summariesByTaskId: {},
+        },
+        { append: false },
+      );
+    }
+
+    /** Mutation seen failing: `useHeldTask` reading the live boards alone ("Unable to find an element with text"). */
+    it('is named, and offers only what a finished task can do', async () => {
+      seedFinished({ pr_number: 41, pr_url: 'https://github.com/Kangentic/kangentic-mobile/pull/41', pr_state: 'merged' });
+      await renderTaskActions();
+
+      expect(screen.getByText(FINISHED_TITLE)).toBeTruthy();
+      const rows = within(screen.getByTestId('task-actions-sheet'))
+        .getAllByRole('button')
+        .map((row) => row.props.testID as string);
+      expect(rows).toEqual([
+        'task-action-view-conversation',
+        'task-action-view-pr',
+        'task-action-move',
+        'task-action-delete',
+      ]);
+      expect(screen.getByText('#41 - merged')).toBeTruthy();
+    });
+
+    it('opens its conversation in place of the sheet', async () => {
+      seedFinished();
+      await renderTaskActions();
+
+      await fireEvent.press(screen.getByTestId('task-action-view-conversation'));
+
+      expect(mockReplace).toHaveBeenCalledWith({ pathname: '/completed-task', params: { taskId: 'task-9', projectId: 'project-1' } });
+    });
+
+    it('opens the Move sheet, which is how it leaves Done', async () => {
+      seedFinished();
+      await renderTaskActions();
+
+      await fireEvent.press(screen.getByTestId('task-action-move'));
+
+      expect(mockReplace).toHaveBeenCalledWith({ pathname: '/move-task', params: { taskId: 'task-9', projectId: 'project-1' } });
+    });
+
+    it('asks before it deletes one too', async () => {
+      seedFinished();
+      await renderTaskActions();
+
+      await fireEvent.press(screen.getByTestId('task-action-delete'));
+      expect(within(screen.getByTestId('task-action-delete-ask')).getByText(FINISHED_TITLE)).toBeTruthy();
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('task-action-delete-confirm'));
+      });
+
+      expect(mockDeleteTaskFromBoard).toHaveBeenCalledWith({ projectId: 'project-1', taskId: 'task-9' });
+    });
+
+    it('dims View conversation on a phone without read-stream', async () => {
+      seedFinished();
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'move-task', 'board-tool-write'] });
+      await renderTaskActions();
+
+      expect(screen.getByTestId('task-action-view-conversation').props.accessibilityState.disabled).toBe(true);
+      expect(screen.getByTestId('task-action-move').props.accessibilityState.disabled).toBe(false);
+      await act(() => {
+        useBoardStore.setState({ grantedCapabilities: undefined });
+      });
+    });
   });
 
   it('keeps the sheet open with the reason when an action fails', async () => {
@@ -1706,7 +1869,7 @@ describe('TaskActionsScreen', () => {
       });
 
       expect(mockDeleteTaskFromBoard).toHaveBeenCalledTimes(1);
-      expect(screen.queryByTestId('task-action-error')).toBeNull();
+      expect(screen.queryByTestId('task-action-delete-ask-error')).toBeNull();
       expect(screen.queryByText('This phone may not do that')).toBeNull();
       expect(mockBack).not.toHaveBeenCalled();
     });

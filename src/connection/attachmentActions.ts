@@ -107,7 +107,7 @@ export function addAttachments(draftKey: string, projectId: string, delivery: At
   attachmentUploader().kick();
 }
 
-/** Retry on a "Not sent" chip: back to sending, and the uploader picks it up. */
+/** Retry on a failed chip: back to sending, and the uploader picks it up. */
 export function retryAttachment(localId: string): void {
   useAttachmentStore.getState().retry(localId);
   attachmentUploader().kick();

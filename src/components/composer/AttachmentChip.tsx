@@ -26,7 +26,7 @@ export interface AttachmentChipProps {
  * One picked file waiting in a draft (task #172, design 2, 4 and 6): its
  * thumbnail (a file glyph for anything that is not a picture), its name, and a
  * line that reads the percent while it is on its way, its size once the
- * desktop holds it, or "Not sent" with the reason when a retry cannot help.
+ * desktop holds it, or the reason it did not go.
  * X takes it back; a failed file also offers Retry.
  *
  * The chip itself is the bounded surface its two buttons sit in, so they are

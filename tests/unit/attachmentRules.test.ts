@@ -8,9 +8,9 @@ import { base64UrlDecode, UPLOAD_ATTACHMENT_MAX_BYTES, UPLOAD_IDS_PER_REQUEST_MA
 import {
   ATTACHMENT_MAX_BYTES,
   ATTACHMENTS_PER_DRAFT_MAX,
-  NOT_SENT,
-  NOT_SENT_TOO_LARGE,
-  NOT_SENT_UPDATE_DESKTOP,
+  UPLOAD_FAILED,
+  UPLOAD_TOO_LARGE,
+  uploadRefusalCopy,
   attachmentCaption,
   attachmentOriginFor,
   baseAttachmentName,
@@ -64,28 +64,41 @@ describe('formatAttachmentSize (the desktop renderer formatBytes, ported)', () =
   });
 });
 
+/** The words the owner signed off (design item 12), so each is written out rather than read from its constant. */
 describe('failure copy', () => {
-  it('names the cap for an oversized file and the desktop for a missing verb', () => {
-    expect(NOT_SENT_TOO_LARGE).toBe('Not sent: over 10 MB');
-    expect(NOT_SENT_UPDATE_DESKTOP).toBe('Not sent: update the desktop');
-    expect(failureCopyForCode('attachment-too-large')).toBe(NOT_SENT_TOO_LARGE);
-    expect(failureCopyForCode('unsupported-verb')).toBe(NOT_SENT_UPDATE_DESKTOP);
+  it.each([
+    ['upload-needs-live-session', 'Agent not running'],
+    ['unknown-session', 'Agent not running'],
+    ['upload-not-on-host', 'Host not reachable'],
+    ['upload-limit', 'Too many files'],
+    ['attachment-too-large', 'Over 10 MB'],
+    ['unsupported-verb', 'Update the desktop'],
+    ['upload-incomplete', 'Upload failed'],
+    ['unknown-upload', 'Upload failed'],
+    ['unknown-project', 'Upload failed'],
+    // Narrowed (protocol 0.33.0): the file did not go, and nothing says why.
+    ['not-granted', 'Upload failed'],
+    [undefined, 'Upload failed'],
+  ] as const)('reads %s as "%s"', (code, copy) => {
+    expect(failureCopyForCode(code)).toBe(copy);
   });
 
-  it.each(['upload-limit', 'unknown-project', 'unknown-upload', 'upload-not-on-host', undefined] as const)(
-    'reads a plain Not sent for %s',
-    (code) => {
-      expect(failureCopyForCode(code)).toBe(NOT_SENT);
-    },
-  );
+  it('takes over a request refused for its files, and leaves any other refusal its own sentence', () => {
+    expect(uploadRefusalCopy('upload-limit')).toBe('Too many files');
+    expect(uploadRefusalCopy('unknown-upload')).toBe('Upload failed');
+    expect(uploadRefusalCopy('unknown-session')).toBeNull();
+    expect(uploadRefusalCopy('unknown-project')).toBeNull();
+    expect(uploadRefusalCopy('not-granted')).toBeNull();
+    expect(uploadRefusalCopy(undefined)).toBeNull();
+  });
 });
 
 describe('attachmentCaption', () => {
   it('reads the percent while sending, the size once ready, the failure when failed', () => {
     expect(attachmentCaption({ status: 'sending', progress: 40, sizeBytes: 421_888, failure: null })).toBe('40%');
     expect(attachmentCaption({ status: 'ready', progress: 100, sizeBytes: 421_888, failure: null })).toBe('412 KB');
-    expect(attachmentCaption({ status: 'failed', progress: 60, sizeBytes: 421_888, failure: NOT_SENT_TOO_LARGE })).toBe(NOT_SENT_TOO_LARGE);
-    expect(attachmentCaption({ status: 'failed', progress: 0, sizeBytes: null, failure: null })).toBe(NOT_SENT);
+    expect(attachmentCaption({ status: 'failed', progress: 60, sizeBytes: 421_888, failure: UPLOAD_TOO_LARGE })).toBe(UPLOAD_TOO_LARGE);
+    expect(attachmentCaption({ status: 'failed', progress: 0, sizeBytes: null, failure: null })).toBe(UPLOAD_FAILED);
   });
 });
 

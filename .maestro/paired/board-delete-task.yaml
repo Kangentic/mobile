@@ -2,7 +2,7 @@ appId: com.kangentic.mobile
 ---
 # Precondition: paired to scripts/stubDesktopPeer.mjs (see open-task-from-triage.yaml).
 # Self-contained delete: create a throwaway card, then delete it through the
-# two-step confirm and assert it leaves the board.
+# sheet's own question and assert it leaves the board.
 - launchApp
 # 60s: the dev client cold-boots the bundle after launchApp's force-stop;
 # wait for the tab bar instead of tapping into a still-booting app.
@@ -35,11 +35,8 @@ appId: com.kangentic.mobile
     id: "task-actions-sheet"
 - tapOn:
     id: "task-action-delete"
-# Assert the row actually ARMED before confirming. The delete row swaps its
-# own testID when armed, so without this the flow cannot tell "armed" from
-# "the tap landed during the sheet's presentation animation and did nothing" -
-# the second tap then arms it instead of confirming, the window relaxes, and
-# the failure surfaces two steps later as a card that would not delete.
+# Assert the question is up before answering it, so a tap that landed during the
+# sheet's presentation animation and did nothing fails here, where it happened.
 - extendedWaitUntil:
     visible:
       id: "task-action-delete-confirm"

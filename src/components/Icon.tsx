@@ -25,6 +25,7 @@ import {
   History,
   Image,
   ListFilter,
+  MessageSquareText,
   Mic,
   Move,
   Paperclip,
@@ -85,7 +86,8 @@ export type IconName =
   | 'camera'
   | 'file'
   | 'close'
-  | 'retry';
+  | 'retry'
+  | 'conversation';
 
 const ICON_REGISTRY: Record<IconName, LucideIcon> = {
   'chevron-forward': ChevronRight,
@@ -141,6 +143,8 @@ const ICON_REGISTRY: Record<IconName, LucideIcon> = {
   file: File,
   close: X,
   retry: RotateCw,
+  // A finished task's View conversation row, the desktop menu's own glyph.
+  conversation: MessageSquareText,
 };
 
 export interface IconProps {

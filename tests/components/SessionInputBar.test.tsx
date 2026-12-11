@@ -173,7 +173,7 @@ describe('SessionInputBar', () => {
       const [localId] = useAttachmentStore.getState().addPicked('sess-1', 'project-1', 'paste', [
         { uri: 'file:///cache/a.jpg', name: 'a.jpg', mediaType: 'image/jpeg', sizeBytes: 100, origin: 'photo', source: 'photos', thumbUri: null },
       ]);
-      useAttachmentStore.getState().update(localId, { status: 'failed', failure: 'Not sent', uploadId: 'upload-1', finished: true });
+      useAttachmentStore.getState().update(localId, { status: 'failed', failure: 'Host not reachable', uploadId: 'upload-1', finished: true });
     }
 
     async function renderWithProject(mode: SessionMode, extra: { composerSessionId?: string; notice?: string } = {}): Promise<void> {
@@ -195,13 +195,13 @@ describe('SessionInputBar', () => {
       });
     });
 
-    it('says "File not sent" in danger in the Terminal lens, over a muted notice', async () => {
+    it('says why the file did not go, in danger, in the Terminal lens, over a muted notice', async () => {
       offerAttachments(true);
       failPaste();
       await renderWithProject('terminal', { notice: 'Session could not be resumed.' });
 
       const notice = screen.getByTestId('session-footer-notice');
-      expect(notice).toHaveTextContent('File not sent');
+      expect(notice).toHaveTextContent('Host not reachable');
       expect(StyleSheet.flatten(notice.props.style).color).toBe(darkTerminalTheme.colors.danger);
     });
 

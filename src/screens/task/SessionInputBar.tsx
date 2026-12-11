@@ -4,9 +4,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Stack, Text, useTheme } from '@/components';
 import { ComposerBar } from '@/components/composer/ComposerBar';
 import { QuickKeyBar } from '@/components/terminal/QuickKeyBar';
-import { TERMINAL_FILE_NOT_SENT } from '@/attachments/attachmentRules';
 import { sessionDraftKey, type SessionAttach } from '@/attachments/attachmentTargets';
-import { selectTerminalAttachState, useAttachmentStore } from '@/state/attachmentStore';
+import { selectTerminalAttachFailure, useAttachmentStore } from '@/state/attachmentStore';
 import { selectAttachmentsOffered, useBoardStore, useGranted } from '@/state/boardStore';
 import { SessionModeToggle, type SessionMode } from './SessionModeToggle';
 
@@ -59,7 +58,7 @@ export interface SessionInputBarProps {
    * `text-xs text-fg-muted`), and as the Resume panel does. Null draws nothing.
    *
    * The Terminal lens also uses the line itself, in danger, for a file that did
-   * not reach the agent ("File not sent", task #172 design 4): that lens shows
+   * not reach the agent (its reason in danger, task #180 item 12): that lens shows
    * no chip, so the line is the only place the failure can be read.
    */
   notice?: string | null;
@@ -127,11 +126,11 @@ export function SessionInputBar({
   const attachmentsOffered = useBoardStore((state) => selectAttachmentsOffered(state, projectId));
   const quickKeyAttach: SessionAttach = { projectId, available: attachmentsOffered && projectId !== null };
   const composerAttach: SessionAttach = { ...quickKeyAttach, available: quickKeyAttach.available && composerSessionId === null };
-  const terminalAttachState = useAttachmentStore((state) =>
-    selectTerminalAttachState(state, sessionId === null ? null : sessionDraftKey(sessionId)),
+  const terminalAttachFailure = useAttachmentStore((state) =>
+    selectTerminalAttachFailure(state, sessionId === null ? null : sessionDraftKey(sessionId)),
   );
-  const fileNotSent = mode === 'terminal' && terminalAttachState === 'failed';
-  const footerNotice = fileNotSent ? TERMINAL_FILE_NOT_SENT : notice;
+  const fileFailure = mode === 'terminal' ? terminalAttachFailure : null;
+  const footerNotice = fileFailure ?? notice;
   return (
     <Stack
       gap="sm"
@@ -152,7 +151,7 @@ export function SessionInputBar({
       {footerNotice !== null ? (
         <Text
           variant="caption"
-          color={fileNotSent ? 'danger' : 'muted'}
+          color={fileFailure !== null ? 'danger' : 'muted'}
           style={{ paddingHorizontal: theme.spacing.xs }}
           testID="session-footer-notice"
         >

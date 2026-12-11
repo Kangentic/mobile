@@ -20,6 +20,7 @@ import { useAttachmentStore } from '@/state/attachmentStore';
 import { useChannelStore } from '@/state/channelStore';
 import {
   COMMAND_TERMINAL_LIMIT,
+  findArchivedTaskById,
   isDoneColumn,
   lowestFreeCommandTerminalSlot,
   selectCommandTerminal,
@@ -577,6 +578,21 @@ export async function moveTaskOptimistic(input: {
     });
     if (moveId) useBoardStore.getState().commitMove(moveId);
     // Authoritative positions arrive via the BoardEvent-triggered snapshot refresh.
+    const targetColumn = useBoardStore
+      .getState()
+      .boardsByProjectId[input.projectId]?.columns.find((column) => column.id === input.targetSwimlaneId);
+    // A finished task leaving Done, never one arriving: a read of the archive
+    // that landed while this was in flight may already hold a task just sent
+    // there. It was on no board to move optimistically, so the board is read
+    // again for it.
+    if (
+      targetColumn !== undefined &&
+      !isDoneColumn(targetColumn) &&
+      findArchivedTaskById(useBoardStore.getState(), input.taskId) !== null
+    ) {
+      useBoardStore.getState().removeArchivedTask(input.projectId, input.taskId);
+      refreshProjectBoard(input.projectId);
+    }
   } catch (error) {
     if (moveId) useBoardStore.getState().rollbackMove(moveId);
     throw error;
@@ -670,6 +686,7 @@ export async function deleteTaskFromBoard(input: { projectId: string; taskId: st
     const params: JsonValue = { project: input.projectId, taskId: input.taskId };
     await requireVerbClient().boardToolWrite('delete_task', params);
     if (removalId) useBoardStore.getState().commitRemoval(removalId);
+    useBoardStore.getState().removeArchivedTask(input.projectId, input.taskId);
   } catch (error) {
     if (removalId) useBoardStore.getState().rollbackRemoval(removalId);
     throw error;

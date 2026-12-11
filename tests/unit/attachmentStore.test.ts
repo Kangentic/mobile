@@ -51,7 +51,7 @@ describe('attachmentStore', () => {
     expect(selectDraftBlocksSubmit(useAttachmentStore.getState(), 'edit:task-1')).toBe(true);
 
     store.update(first, { status: 'ready', uploadId: 'upload-a', finished: true });
-    store.update(second, { status: 'failed', failure: 'Not sent' });
+    store.update(second, { status: 'failed', failure: 'Upload failed' });
     expect(selectDraftBlocksSubmit(useAttachmentStore.getState(), 'edit:task-1')).toBe(true);
     expect(selectReadyUploadIds(useAttachmentStore.getState(), 'edit:task-1')).toEqual(['upload-a']);
 
@@ -66,7 +66,7 @@ describe('attachmentStore', () => {
     store.retry(localId);
     expect(useAttachmentStore.getState().itemsById[localId].status).toBe('sending');
 
-    store.update(localId, { status: 'failed', failure: 'Not sent' });
+    store.update(localId, { status: 'failed', failure: 'Upload failed' });
     store.retry(localId);
     expect(useAttachmentStore.getState().itemsById[localId]).toMatchObject({ status: 'sending', failure: null });
   });

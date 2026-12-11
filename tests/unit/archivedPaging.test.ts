@@ -53,6 +53,38 @@ function summaryFixture(overrides: Partial<SessionSummaryWire> = {}): SessionSum
  * browsing a few Done columns could hold more than the entire cold-start saving
  * the MOBILE-8 bound buys, and never give it back.
  */
+describe('a finished task taken out of the archive', () => {
+  beforeEach(() => {
+    useBoardStore.getState().reset();
+    useBoardStore.getState().applyArchivedPage(
+      archivedPage({
+        archivedTasks: ['task-1', 'task-2', 'task-3'].map((id) => boardTaskFixture({ id, archived_at: '2026-07-02T00:00:00.000Z' })),
+        archivedTotalCount: 9,
+      }),
+      { append: false },
+    );
+  });
+
+  /** The desktop's later rows all move up one, so the cursor does too or the next page skips a row. */
+  it('drops its row, its count and one step of the paging cursor', () => {
+    useBoardStore.getState().removeArchivedTask('project-1', 'task-2');
+
+    const archived = selectArchived(useBoardStore.getState(), 'project-1');
+    expect(archived.tasks.map((task) => task.id)).toEqual(['task-1', 'task-3']);
+    expect(archived.totalCount).toBe(8);
+    expect(archived.nextOffset).toBe(2);
+  });
+
+  it('changes nothing for a task it does not hold', () => {
+    const before = useBoardStore.getState().archivedByProjectId;
+
+    useBoardStore.getState().removeArchivedTask('project-1', 'task-99');
+    useBoardStore.getState().removeArchivedTask('project-2', 'task-1');
+
+    expect(useBoardStore.getState().archivedByProjectId).toBe(before);
+  });
+});
+
 describe('archived pages are bounded by project', () => {
   beforeEach(() => {
     useBoardStore.getState().reset();

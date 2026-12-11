@@ -1,8 +1,15 @@
 import {
   ATTACHMENT_TOO_LARGE_ERROR_CODE,
+  UNKNOWN_SESSION_ERROR_CODE,
+  UNKNOWN_UPLOAD_ERROR_CODE,
   UNSUPPORTED_VERB_ERROR_CODE,
   UPLOAD_ATTACHMENT_MAX_BYTES,
   UPLOAD_IDS_PER_REQUEST_MAX,
+  UPLOAD_INCOMPLETE_ERROR_CODE,
+  UPLOAD_LIMIT_ERROR_CODE,
+  UPLOAD_NEEDS_LIVE_SESSION_ERROR_CODE,
+  UPLOAD_NOT_ON_HOST_ERROR_CODE,
+  UPLOAD_OUT_OF_ORDER_ERROR_CODE,
   type CapabilityErrorCode,
 } from '@kangentic/protocol';
 
@@ -36,11 +43,6 @@ export const PHOTO_JPEG_QUALITY = 0.8;
  */
 export const UPLOAD_REQUEST_TIMEOUT_MS = 30_000;
 
-/** The Terminal lens's footer notice when a file did not reach the agent (design 4). */
-export const TERMINAL_FILE_NOT_SENT = 'File not sent';
-
-export const NOT_SENT = 'Not sent';
-
 /**
  * A byte count the way the desktop writes one (`src/renderer/lib/format-bytes.ts`),
  * ported literally: "412 KB", "5.2 MB".
@@ -53,20 +55,64 @@ export function formatAttachmentSize(bytes: number): string {
   return `${(megabytes / 1024).toFixed(2)} GB`;
 }
 
-export const NOT_SENT_TOO_LARGE = `${NOT_SENT}: over ${formatAttachmentSize(ATTACHMENT_MAX_BYTES)}`;
-
+/**
+ * Why a file did not go, the reason alone (design item 12, 2026-12-10). One set
+ * of words for every surface a file can be sent from: the chip in Chat and the
+ * task sheets, and the Terminal lens's notice line.
+ */
+export const UPLOAD_FAILED = 'Upload failed';
+export const UPLOAD_AGENT_NOT_RUNNING = 'Agent not running';
+export const UPLOAD_HOST_NOT_REACHABLE = 'Host not reachable';
+export const UPLOAD_TOO_MANY_FILES = 'Too many files';
+export const UPLOAD_TOO_LARGE = `Over ${formatAttachmentSize(ATTACHMENT_MAX_BYTES)}`;
 /**
  * Defensive only: the paperclip is dimmed on a desktop whose snapshot does not
  * offer attachments, so an `unsupported-verb` refusal means the flag and the
  * desktop disagree.
  */
-export const NOT_SENT_UPDATE_DESKTOP = `${NOT_SENT}: update the desktop`;
+export const UPLOAD_UPDATE_DESKTOP = 'Update the desktop';
 
-/** The chip's line for a send that a retry cannot fix, from the refusal's code when there was one. */
+/**
+ * The reason for a refusal's code, or for a failure that carried none. A
+ * `not-granted` refusal reads as any other failed upload: it says the file did
+ * not go and never why (protocol 0.33.0).
+ */
 export function failureCopyForCode(code: CapabilityErrorCode | undefined): string {
-  if (code === ATTACHMENT_TOO_LARGE_ERROR_CODE) return NOT_SENT_TOO_LARGE;
-  if (code === UNSUPPORTED_VERB_ERROR_CODE) return NOT_SENT_UPDATE_DESKTOP;
-  return NOT_SENT;
+  switch (code) {
+    case UPLOAD_NEEDS_LIVE_SESSION_ERROR_CODE:
+    case UNKNOWN_SESSION_ERROR_CODE:
+      return UPLOAD_AGENT_NOT_RUNNING;
+    case UPLOAD_NOT_ON_HOST_ERROR_CODE:
+      return UPLOAD_HOST_NOT_REACHABLE;
+    case UPLOAD_LIMIT_ERROR_CODE:
+      return UPLOAD_TOO_MANY_FILES;
+    case ATTACHMENT_TOO_LARGE_ERROR_CODE:
+      return UPLOAD_TOO_LARGE;
+    case UNSUPPORTED_VERB_ERROR_CODE:
+      return UPLOAD_UPDATE_DESKTOP;
+    default:
+      return UPLOAD_FAILED;
+  }
+}
+
+/** The codes that are about a file, whichever request carried it. */
+const UPLOAD_ERROR_CODES: ReadonlySet<CapabilityErrorCode> = new Set([
+  ATTACHMENT_TOO_LARGE_ERROR_CODE,
+  UNKNOWN_UPLOAD_ERROR_CODE,
+  UPLOAD_INCOMPLETE_ERROR_CODE,
+  UPLOAD_LIMIT_ERROR_CODE,
+  UPLOAD_NEEDS_LIVE_SESSION_ERROR_CODE,
+  UPLOAD_NOT_ON_HOST_ERROR_CODE,
+  UPLOAD_OUT_OF_ORDER_ERROR_CODE,
+]);
+
+/**
+ * The same reason for a message, a Create or a Save that was refused over the
+ * files it carried, or null when the refusal is about something else, where the
+ * desktop's own sentence says more.
+ */
+export function uploadRefusalCopy(code: CapabilityErrorCode | undefined): string | null {
+  return code !== undefined && UPLOAD_ERROR_CODES.has(code) ? failureCopyForCode(code) : null;
 }
 
 export type AttachmentStatus = 'sending' | 'ready' | 'failed';
@@ -79,7 +125,7 @@ export function attachmentCaption(item: {
   failure: string | null;
 }): string {
   if (item.status === 'sending') return `${item.progress}%`;
-  if (item.status === 'failed') return item.failure ?? NOT_SENT;
+  if (item.status === 'failed') return item.failure ?? UPLOAD_FAILED;
   return item.sizeBytes === null ? '' : formatAttachmentSize(item.sizeBytes);
 }
 

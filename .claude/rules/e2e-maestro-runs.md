@@ -85,11 +85,12 @@ Three failure modes worth knowing without spawning anything:
 - **A testID built from transient state renames itself.** The feed's section header was keyed
   to the SECTION, so the same visible header answered to `-idle` or `-needs-you` depending on
   whether a prompt was pending. Key selectors to something that cannot move.
-- **An armed confirmation must not expire on a clock.** The delete row swaps its own testID when
-  armed and used to relax after 10s. Maestro spends SECONDS between two taps ("settled
+- **A confirmation must not expire on a clock.** The delete row used to arm itself (it swapped its
+  own testID) and relax after 10s. Maestro spends SECONDS between two taps ("settled
   hierarchy" aiming), so the confirm landed 14.8s after the arm, the row had already disarmed,
   and the second tap re-armed instead of confirming - no request, no error, and a screenshot
-  showing an unarmed row.
+  showing an unarmed row. (Since task #180 the delete asks in the sheet instead, with its own
+  Delete and Cancel buttons, and that question stays up until it is answered.)
 
   That screenshot is the trap: **an unarmed row looks identical whether the arm never landed or
   the arm landed and self-expired.** An earlier revision of this rule asserted the first, and it

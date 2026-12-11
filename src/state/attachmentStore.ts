@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { AttachmentOrigin, AttachmentPickSource, AttachmentStatus } from '@/attachments/attachmentRules';
+import { UPLOAD_FAILED, type AttachmentOrigin, type AttachmentPickSource, type AttachmentStatus } from '@/attachments/attachmentRules';
 import type { AttachmentDelivery } from '@/attachments/attachmentTargets';
 
 /**
@@ -192,8 +192,9 @@ export function selectReadyUploadIds(state: AttachmentStoreSnapshot, draftKey: s
 /**
  * What the Terminal lens's paperclip shows for a session (design 1 and 4):
  * `sending` while a pasted file is on its way (a spinner), `failed` when one did
- * not reach the agent (the footer's "File not sent", and the paperclip tries
- * again), `idle` otherwise. A string, so it is a stable selector result.
+ * not reach the agent (the footer says why, `selectTerminalAttachFailure`, and
+ * the paperclip tries again), `idle` otherwise. A string, so it is a stable
+ * selector result.
  */
 export type TerminalAttachState = 'idle' | 'sending' | 'failed';
 
@@ -202,4 +203,11 @@ export function selectTerminalAttachState(state: AttachmentStoreSnapshot, sessio
   if (items.some((item) => item.status === 'sending')) return 'sending';
   if (items.some((item) => item.status === 'failed')) return 'failed';
   return 'idle';
+}
+
+/** Why the Terminal lens's first failed file did not reach the agent, or null while that state is not `failed`. */
+export function selectTerminalAttachFailure(state: AttachmentStoreSnapshot, sessionId: string | null): string | null {
+  if (selectTerminalAttachState(state, sessionId) !== 'failed') return null;
+  const failedItem = selectDraftItems(state, sessionId, 'paste').find((item) => item.status === 'failed');
+  return failedItem?.failure ?? UPLOAD_FAILED;
 }
