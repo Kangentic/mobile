@@ -1440,6 +1440,7 @@ describe('TaskActionsScreen', () => {
     });
     expect(mockArchiveTask).toHaveBeenCalledWith({ projectId: 'project-1', taskId: 'task-1' });
     expect(mockBack).toHaveBeenCalled();
+    expect(mockReportHandledError).not.toHaveBeenCalled();
   });
 
   /**
@@ -1500,6 +1501,8 @@ describe('TaskActionsScreen', () => {
       });
       expect(mockArchiveTask).toHaveBeenLastCalledWith({ projectId: 'project-1', taskId: 'task-1', confirmUnsavedWork: true });
       expect(mockBack).toHaveBeenCalledTimes(1);
+      // A refusal that asks is an answer, not a failure.
+      expect(mockReportHandledError).not.toHaveBeenCalled();
     });
 
     it('goes back to its rows on Cancel, with nothing archived', async () => {
@@ -1580,6 +1583,7 @@ describe('TaskActionsScreen', () => {
     });
     expect(mockDeleteTaskFromBoard).toHaveBeenCalledWith({ projectId: 'project-1', taskId: 'task-1' });
     expect(mockBack).toHaveBeenCalled();
+    expect(mockReportHandledError).not.toHaveBeenCalled();
   });
 
   it('goes back to its rows on Cancel, with nothing deleted', async () => {

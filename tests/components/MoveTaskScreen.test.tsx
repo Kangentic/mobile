@@ -355,6 +355,8 @@ describe('MoveTaskScreen', () => {
       });
       expect(mockBack).toHaveBeenCalledTimes(1);
       expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('task_moved', {});
+      // A refusal that asks is an answer, not a failure.
+      expect(mockReportHandledError).not.toHaveBeenCalled();
     });
 
     it('asks the To Do question for To Do, commits counted', async () => {
