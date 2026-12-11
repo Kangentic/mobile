@@ -18,7 +18,7 @@ import {
   updateTaskFields,
 } from '@/connection/actions';
 import { reportHandledError } from '@/observability/crashReporting';
-import { isDoneColumn, selectColumnsOrdered, useBoardStore, useGranted } from '@/state/boardStore';
+import { desktopAsksBeforeDeletingWork, isDoneColumn, selectColumnsOrdered, useBoardStore, useGranted } from '@/state/boardStore';
 import { triggerHaptic } from '@/lib/haptics';
 import { httpsUrlOrNull } from '@/lib/httpsUrl';
 import { unsavedWorkQuestion } from '@/lib/unsavedWork';
@@ -96,16 +96,17 @@ export function TaskActionsScreen(): React.JSX.Element {
     () => (board ? selectColumnsOrdered(board).some(isDoneColumn) : false),
     [board],
   );
-  // A workflow task (protocol 0.21.0, design screens 3 to 5). Move stays in the
-  // list but is disabled while no column will take it (a running workflow's
-  // locked card), and Archive is disabled for every workflow task, since only
-  // the desktop can take a task out of its workflow. Neither says why, as the
-  // desktop's own menu does not on a touch screen.
+  // Move stays in the list but is disabled while no column will take the task:
+  // a running workflow's locked card (protocol 0.21.0, design screens 3 to 5),
+  // or a paused workflow's card or a finished task with only To Do to go to, on
+  // a desktop that cannot ask first. Archive is disabled for every workflow
+  // task, since only the desktop can take a task out of its workflow. Neither
+  // says why, as the desktop's own menu does not on a touch screen.
   const workflow = task?.workflow ?? null;
   const moveAvailable = useMemo(() => {
-    if (!task || !workflow || !board) return true;
-    return workflowMoveTargetIds(task, selectColumnsOrdered(board)).size > 0;
-  }, [task, workflow, board]);
+    if (!task || !board || (!workflow && !finished)) return true;
+    return workflowMoveTargetIds(task, selectColumnsOrdered(board), desktopAsksBeforeDeletingWork(board)).size > 0;
+  }, [task, workflow, finished, board]);
   const archiveBlockedByWorkflow = workflowBlocksArchive(workflow);
 
   const [actionInFlight, setActionInFlight] = useState(false);

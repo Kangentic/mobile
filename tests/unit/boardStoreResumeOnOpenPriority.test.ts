@@ -5,6 +5,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { CapabilityVerb, PriorityLevelWire } from '@kangentic/protocol';
 import {
+  desktopAsksBeforeDeletingWork,
   selectAttachmentsOffered,
   selectPriorityScale,
   selectPullRequestChecksOffered,
@@ -80,6 +81,35 @@ describe('boardStore and the 0.28.0 board fields', () => {
 
       applyChecksOffered(true, ['read-board', 'read-diff']);
       expect(selectPullRequestChecksOffered(useBoardStore.getState(), 'project-1')).toBe(true);
+    });
+
+    /**
+     * Task #182: the same flag, as "this desktop refuses a move that would
+     * delete work until the person has been asked". Mutations seen failing:
+     * returning `true` whatever the board says, and weighing the `read-diff`
+     * grant as the checks' own selector does.
+     */
+    describe('as the sign of a desktop that asks before it deletes work', () => {
+      it.each([
+        ['true', true, true],
+        ['false', false, false],
+        ['absent', undefined, false],
+      ])('reads %s as %s', (_label, wireValue, expected) => {
+        applyChecksOffered(wireValue);
+
+        expect(desktopAsksBeforeDeletingWork(useBoardStore.getState().boardsByProjectId['project-1'])).toBe(expected);
+      });
+
+      it('reads a board that is not loaded as a desktop that cannot ask', () => {
+        expect(desktopAsksBeforeDeletingWork(null)).toBe(false);
+      });
+
+      it('does not look at the grant, unlike the checks', () => {
+        applyChecksOffered(true, ['read-board', 'move-task']);
+
+        expect(selectPullRequestChecksOffered(useBoardStore.getState(), 'project-1')).toBe(false);
+        expect(desktopAsksBeforeDeletingWork(useBoardStore.getState().boardsByProjectId['project-1'])).toBe(true);
+      });
     });
   });
 

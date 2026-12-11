@@ -69,9 +69,12 @@ function seedBoard({
   withDoneColumn,
   task = {},
   taskOverride,
+  pullRequestChecksOffered = false,
 }: {
   withDoneColumn: boolean;
   task?: Partial<BoardTaskWire>;
+  /** The desktop asks before a move deletes work (protocol 0.34.0). */
+  pullRequestChecksOffered?: boolean;
   /**
    * A fully-built task stored as-is, bypassing the `boardTaskFixture` merge
    * below. `{ ...task }` spread over the fixture cannot produce a MISSING
@@ -100,7 +103,7 @@ function seedBoard({
         commandTerminalsOffered: false,
         earlierConversationsOffered: false,
         resumeOnOpenOffered: false,
-        pullRequestChecksOffered: false,
+        pullRequestChecksOffered,
         attachmentsOffered: false,
         showTaskPriority: true,
         showTaskLabels: true,
@@ -858,13 +861,16 @@ describe('TaskActionsScreen', () => {
       workflow = {},
       withDoneColumn = true,
       task = {},
+      pullRequestChecksOffered = false,
     }: {
       workflow?: Partial<BoardTaskWorkflowWire>;
       withDoneColumn?: boolean;
       task?: Partial<BoardTaskWire>;
+      pullRequestChecksOffered?: boolean;
     } = {}): void {
       seedBoard({
         withDoneColumn,
+        pullRequestChecksOffered,
         task: { workflow: workflowWireFixture({ id: 'workflow-9', project_id: HOME_PROJECT_ID, ...workflow }), ...task },
       });
     }
@@ -933,6 +939,27 @@ describe('TaskActionsScreen', () => {
       seedWorkflowTask({ workflow: { state: 'paused' } });
       await renderTaskActions();
       expect(disabledOf('task-action-move')).toBe(false);
+    });
+
+    /**
+     * Task #182: To Do is this board's only other column, and a desktop before
+     * protocol 0.34.0 cannot ask before the move deletes the card's work, so
+     * the Move sheet would have nothing to pick. Mutation seen failing:
+     * `desktopAsksBeforeDeletingWork` always true ("Expected: true, Received: false").
+     */
+    it.each([
+      ['disables', 'cannot ask first', false, true],
+      ['keeps', 'asks first', true, false],
+    ])("%s Move for a paused workflow's card with only To Do to go to, on a desktop that %s", async (_verb, _label, offered, disabled) => {
+      seedWorkflowTask({
+        workflow: { state: 'paused' },
+        withDoneColumn: false,
+        task: { swimlane_id: 'lane-doing' },
+        pullRequestChecksOffered: offered,
+      });
+      await renderTaskActions();
+
+      expect(disabledOf('task-action-move')).toBe(disabled);
     });
 
     /**
@@ -1711,9 +1738,10 @@ describe('TaskActionsScreen', () => {
   describe('a finished task', () => {
     const FINISHED_TITLE = 'Add pagination to the orders endpoint';
 
-    function seedFinished(overrides: Partial<BoardTaskWire> = {}): void {
+    /** On a board of To Do and Done alone, so To Do is the one column it can go to. */
+    function seedFinished(overrides: Partial<BoardTaskWire> = {}, pullRequestChecksOffered = true): void {
       mockParams = { taskId: 'task-9', projectId: 'project-1' };
-      seedBoard({ withDoneColumn: true });
+      seedBoard({ withDoneColumn: true, pullRequestChecksOffered });
       useBoardStore.getState().applyArchivedPage(
         {
           projectId: 'project-1',
@@ -1771,6 +1799,21 @@ describe('TaskActionsScreen', () => {
       await fireEvent.press(screen.getByTestId('task-action-move'));
 
       expect(mockReplace).toHaveBeenCalledWith({ pathname: '/move-task', params: { taskId: 'task-9', projectId: 'project-1' } });
+    });
+
+    /**
+     * Task #182: a desktop before protocol 0.34.0 cannot ask before To Do
+     * deletes the branch, and To Do is the only column here, so the Move sheet
+     * would have nothing to pick. Mutation seen failing: the hub asking the rule
+     * for workflow tasks alone ("Expected: true, Received: false").
+     */
+    it('disables Move when the one column left is To Do and the desktop cannot ask first', async () => {
+      seedFinished({}, false);
+      await renderTaskActions();
+
+      expect(screen.getByTestId('task-action-move').props.accessibilityState.disabled).toBe(true);
+      await fireEvent.press(screen.getByTestId('task-action-move'));
+      expect(mockReplace).not.toHaveBeenCalled();
     });
 
     it('asks before it deletes one too', async () => {

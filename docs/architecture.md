@@ -168,7 +168,8 @@ honest controls, not enforcement. Three things tell the phone its grant:
   equal the grant (its `read-board.ts`), so once the grant is known a false flag means "not
   granted" and the control dims instead of hiding. Protocol 0.34.0's `pullRequestChecksOffered` is
   not one of the four: it says what the desktop serves, whatever this phone holds, so absent draws
-  nothing and the phone checks `read-diff` itself.
+  nothing and the phone checks `read-diff` itself. It also marks a desktop that refuses a move over
+  unsaved work (see Moving to To Do or Done below), and is read for that without the grant.
 - **`grant-changed`**, a board change that asks the phone to re-read. The desktop sends it to
   every project when the phone watches no board, so a phone with Boards off still hears Boards
   come back; the phone then re-runs the bootstrap (`connectionManager`'s `onGrantChanged`).
@@ -1163,7 +1164,8 @@ resumes them. Planning, starting and deleting a workflow stay on the desktop.
   workflow task's Archive are disabled in the long-press sheet. Archive is disabled by the
   phone itself, because the desktop would accept a paused workflow's archive as a plain move
   into Done. A draft, paused or finished workflow's card moves anywhere, To Do included (task
-  #180), and asks first where work would be lost. A running workflow's card follows the desktop's
+  #180), and asks first where work would be lost. A paused one's To Do needs a desktop that can
+  ask (task #182, Moving to To Do or Done below). A running workflow's card follows the desktop's
   "in motion, locked; stopped, the owner's" (kangentic v0.55.0): a stopped card (no lock) moves by
   hand to any column but To Do, and the Move sheet chooses its next column for it in advance.
   A card in To Do or Done is never stopped. No protocol field marks that desktop, so
@@ -1809,8 +1811,9 @@ enforce itself. A link the OS refuses reports through the handled-error door as
 **A finished task's hub** (task #180) is its own list, the desktop's Done card menu: View
 conversation, View pull request, Move to column and Delete task. The hub and the Move sheet find the
 task among the loaded archive rows when no board holds it (`useLiveOrArchivedTask`), and Done reads
-Current in the Move sheet. An accepted move or delete drops the archive row at once
-(`removeArchivedTask`), and the board is read again for the unarchived card.
+Current in the Move sheet. It moves to any other column, To Do only on a desktop that can ask first
+(below). An accepted move or delete drops the archive row at once (`removeArchivedTask`), and the
+board is read again for the unarchived card.
 
 **Delete asks first**, in the hub's own sheet (`UnsavedWorkAsk`): what goes, then Delete above
 Cancel, so a double tap on the row lands on Cancel. It asks every time, because the desktop counts no
@@ -1825,7 +1828,16 @@ move again with `confirmUnsavedWork`. So the card never jumps there and back,
 `moveTaskOptimistic` moves it into those two columns only once the desktop has taken the move; into
 any other column it still goes at once. Done keeps the branch, so a Done refusal that counts commits
 and no files is confirmed without asking. Both counts zero means the desktop could not check, which
-reads "Any unsaved work". A desktop before 0.34.0 refuses nothing, so the move goes through unasked.
+reads "Any unsaved work".
+
+A desktop before 0.34.0 refuses nothing, so there an ordinary card's move goes through unasked, as it
+always has. Task #180 opened To Do to two more cards, and on such a desktop they stay out of it (task
+#182): a finished task's, whose branch that desktop deletes the next time the project opens, and a
+paused workflow's, whose worktree it removes at once. The Move sheet disables To
+Do for them (`workflowMoveTargetIds`), and the hub disables Move when no other column is left. No
+protocol field marks the refusal itself, so `desktopAsksBeforeDeletingWork` reads the board's
+`pullRequestChecksOffered`, which no desktop sends without it, and reads it whatever the phone was
+granted. A board that is not loaded counts as a desktop that cannot ask.
 
 **Resume** is the desktop task view's, from the phone, on three surfaces: the session screen's
 terminal lens shows the desktop's "Resume session" button in place of the terminal (`ResumePanel`,

@@ -74,7 +74,8 @@ function seedBoard(): void {
       'project-1': {
         columns: [
           boardColumnFixture({ id: 'lane-todo', name: 'To Do', position: 0 }),
-          boardColumnFixture({ id: 'lane-doing', name: 'Doing', position: 1 }),
+          // Its real role: the fixture's default is `todo`.
+          boardColumnFixture({ id: 'lane-doing', name: 'Doing', position: 1, role: null }),
         ],
         tasksById: {
           'task-1': boardTaskFixture({ id: 'task-1', swimlane_id: 'lane-todo', title: 'Fix the login redirect' }),
@@ -243,16 +244,13 @@ describe('MoveTaskScreen', () => {
     expect(mockBack).not.toHaveBeenCalled();
   });
 
-  /**
-   * A finished task's row is in the archive, not on the board (design item 3).
-   * Mutation seen failing: the sheet reading the live boards alone, which left
-   * no column to pick.
-   */
-  it('moves a finished task back out of Done, with Done marked Current', async () => {
+  /** A finished task, "Ship it", in the archive of a board with a Done column. */
+  function seedFinishedTask(pullRequestChecksOffered: boolean): void {
     useBoardStore.setState((state) => ({
       boardsByProjectId: {
         'project-1': {
           ...state.boardsByProjectId['project-1'],
+          pullRequestChecksOffered,
           columns: [
             ...state.boardsByProjectId['project-1'].columns,
             boardColumnFixture({ id: 'lane-done', name: 'Done', position: 2, role: 'done', is_archived: true }),
@@ -272,6 +270,15 @@ describe('MoveTaskScreen', () => {
       { append: false },
     );
     mockParams = { taskId: 'task-9', projectId: 'project-1' };
+  }
+
+  /**
+   * A finished task's row is in the archive, not on the board (design item 3).
+   * Mutation seen failing: the sheet reading the live boards alone, which left
+   * no column to pick.
+   */
+  it('moves a finished task back out of Done, with Done marked Current', async () => {
+    seedFinishedTask(false);
     await renderMoveTaskScreen();
 
     expect(screen.getByText('Ship it')).toBeTruthy();
@@ -287,6 +294,42 @@ describe('MoveTaskScreen', () => {
       taskId: 'task-9',
       targetSwimlaneId: 'lane-doing',
       targetPosition: 2,
+    });
+  });
+
+  /**
+   * Task #182: a desktop before protocol 0.34.0 cannot ask before a move into
+   * To Do deletes a finished task's branch, so the phone does not offer it.
+   * Mutation seen failing: `desktopAsksBeforeDeletingWork` always true
+   * ("Expected: true, Received: false" on To Do's disabled state).
+   */
+  it('refuses a finished task To Do on a desktop that cannot ask first, and a press there picks nothing', async () => {
+    seedFinishedTask(false);
+    await renderMoveTaskScreen();
+
+    expect(screen.getByTestId('move-target-lane-todo').props.accessibilityState.disabled).toBe(true);
+    expect(screen.getByTestId('move-target-lane-doing').props.accessibilityState.disabled).toBe(false);
+    await fireEvent.press(screen.getByTestId('move-target-lane-todo'));
+    expect(screen.getByTestId('move-confirm').props.accessibilityState.disabled).toBe(true);
+  });
+
+  /**
+   * The flag that says so is the pull request checks' one, read raw: what the
+   * phone may read of a diff has nothing to do with the question. Mutation seen
+   * failing: reading it through `selectPullRequestChecksOffered`, which closed
+   * To Do on the phone without `read-diff` ("Expected: false, Received: true").
+   */
+  it.each([
+    ['a phone granted everything', undefined],
+    ['a phone without read-diff', ['read-board', 'read-stream', 'move-task']],
+  ] as const)('offers a finished task To Do on a desktop that asks first, on %s', async (_label, grantedCapabilities) => {
+    seedFinishedTask(true);
+    useBoardStore.setState({ grantedCapabilities: grantedCapabilities === undefined ? undefined : [...grantedCapabilities] });
+    await renderMoveTaskScreen();
+
+    expect(screen.getByTestId('move-target-lane-todo').props.accessibilityState.disabled).toBe(false);
+    await act(async () => {
+      useBoardStore.setState({ grantedCapabilities: undefined });
     });
   });
 
@@ -510,8 +553,17 @@ describe('MoveTaskScreen row highlight', () => {
  * a To Do move and every case below would pass for the wrong reason.
  */
 describe('MoveTaskScreen workflow tasks', () => {
-  /** `held`: the task's own automations are paused (protocol 0.25.0), which frees its card as a paused workflow's is. */
-  function seedWorkflowBoard(workflow: Partial<BoardTaskWorkflowWire> | null, taskColumnId = 'lane-doing', held = false): void {
+  /**
+   * `held`: the task's own automations are paused (protocol 0.25.0), which frees
+   * its card as a paused workflow's is. `pullRequestChecksOffered`: the desktop
+   * asks before a move deletes work (protocol 0.34.0).
+   */
+  function seedWorkflowBoard(
+    workflow: Partial<BoardTaskWorkflowWire> | null,
+    taskColumnId = 'lane-doing',
+    held = false,
+    pullRequestChecksOffered = false,
+  ): void {
     useBoardStore.setState({
       projects: [{ id: 'project-1', name: 'Alpha' }],
       boardsByProjectId: {
@@ -539,7 +591,7 @@ describe('MoveTaskScreen workflow tasks', () => {
           commandTerminalsOffered: false,
           earlierConversationsOffered: false,
           resumeOnOpenOffered: false,
-          pullRequestChecksOffered: false,
+          pullRequestChecksOffered,
           attachmentsOffered: false,
           showTaskPriority: true,
           showTaskLabels: true,
@@ -710,7 +762,7 @@ describe('MoveTaskScreen workflow tasks', () => {
    * the To Do check ahead of the paused one, for `paused` (task #180 item 4).
    */
   it.each(['done', 'draft', 'paused'])('lets a %s workflow task go anywhere, To Do included', async (state) => {
-    seedWorkflowBoard({ state });
+    seedWorkflowBoard({ state }, 'lane-doing', false, true);
     await renderMoveTaskScreen();
 
     for (const columnId of ['lane-todo', 'lane-review', 'lane-done']) {
@@ -718,6 +770,20 @@ describe('MoveTaskScreen workflow tasks', () => {
     }
     // The current column is still not a target.
     expect(rowDisabled('lane-doing')).toBe(true);
+  });
+
+  /**
+   * Task #182: a desktop before protocol 0.34.0 removes the card's worktree
+   * without a question. Mutation seen failing: `desktopAsksBeforeDeletingWork`
+   * always true ("Expected: true, Received: false" on To Do's disabled state).
+   */
+  it('refuses a paused workflow task To Do on a desktop that cannot ask first, and opens the rest', async () => {
+    seedWorkflowBoard({ state: 'paused' });
+    await renderMoveTaskScreen();
+
+    expect(rowDisabled('lane-todo')).toBe(true);
+    expect(rowDisabled('lane-review')).toBe(false);
+    expect(rowDisabled('lane-done')).toBe(false);
   });
 
   /**

@@ -53,7 +53,8 @@ function movesStoppedCards(workflow: BoardTaskWorkflowWire): boolean {
  *
  * - An ordinary task, and a move within its own column, always may.
  * - A draft, finished or paused workflow's task may go anywhere, To Do
- *   included. (Older desktops refuse a paused one's To Do themselves.)
+ *   included. That is the lock alone: on a desktop that cannot ask before it
+ *   deletes work, `workflowMoveTargetIds` keeps a paused one out of To Do.
  * - A running workflow's task never moves into To Do: that move ends its
  *   session and deletes its worktree and branch.
  * - A running workflow's task is locked while it is in motion and the
@@ -84,19 +85,44 @@ export function workflowAllowsMove(check: WorkflowMoveCheck): boolean {
 }
 
 /**
+ * Whether the phone lets this task into To Do only on a desktop that asks
+ * before it deletes work (task #182): a finished task, and a paused workflow's.
+ *
+ * A desktop before protocol 0.34.0 takes the move unasked. A paused
+ * workflow's task loses its worktree at once, and its branch with the
+ * desktop's `autoCleanup` on. A finished one loses its branch the next time
+ * the project opens, whatever that setting says. v1.9.0 refused both moves
+ * itself, so there the phone still does. Read from the desktop's code at
+ * v0.72.0, not run.
+ *
+ * Every other task loses work to To Do unasked there too, as it always has,
+ * and that is left alone.
+ */
+function todoNeedsDesktopThatAsks(task: Pick<BoardTaskWire, 'workflow' | 'archived_at'>): boolean {
+  if (task.archived_at !== null) return true;
+  return task.workflow ? normalizeWorkflowState(task.workflow.state) === 'paused' : false;
+}
+
+/**
  * The columns a hand may move a task to: every column but its own that
- * `workflowAllowsMove` accepts. The Move sheet disables the rest, and the
- * long-press hub disables Move when none is left, so the two read one rule and
- * the hub can never offer Move into a sheet with nothing to pick.
+ * `workflowAllowsMove` accepts, less To Do where `todoNeedsDesktopThatAsks` says
+ * so. The Move sheet disables the rest, and the long-press hub disables Move
+ * when none is left, so the two read one rule and the hub can never offer Move
+ * into a sheet with nothing to pick.
+ *
+ * `desktopAsksFirst` is `desktopAsksBeforeDeletingWork` of the task's board.
  */
 export function workflowMoveTargetIds(
-  task: Pick<BoardTaskWire, 'swimlane_id' | 'workflow' | 'automations_disabled'>,
+  task: Pick<BoardTaskWire, 'swimlane_id' | 'workflow' | 'automations_disabled' | 'archived_at'>,
   columns: readonly Pick<BoardColumnWire, 'id' | 'role'>[],
+  desktopAsksFirst: boolean,
 ): Set<string> {
   const targetIds = new Set<string>();
   const held = task.automations_disabled === true;
+  const refusesTodo = !desktopAsksFirst && todoNeedsDesktopThatAsks(task);
   for (const column of columns) {
     if (column.id === task.swimlane_id) continue;
+    if (refusesTodo && isTodoRole(column.role)) continue;
     if (workflowAllowsMove({ workflow: task.workflow, fromColumnId: task.swimlane_id, toColumnId: column.id, toRole: column.role, held })) {
       targetIds.add(column.id);
     }

@@ -7,7 +7,7 @@
  * workflow-layout.ts (layers by longest path).
  */
 import { describe, expect, it } from 'vitest';
-import type { BoardTaskWorkflowWire, JsonValue } from '@kangentic/protocol';
+import type { BoardTaskWire, BoardTaskWorkflowWire, JsonValue } from '@kangentic/protocol';
 import { boardColumnFixture, boardTaskFixture } from '@/devsupport/desktopFixtures';
 import { workflowAllowsMove, workflowBlocksArchive, workflowMoveTargetIds } from '@/workflow/workflowMove';
 import {
@@ -264,9 +264,10 @@ describe('workflowMoveTargetIds (the columns the Move sheet and the long-press h
     boardColumnFixture({ id: 'lane-merge', name: 'Merge', role: null, position: 3 }),
     boardColumnFixture({ id: 'lane-done', name: 'Done', role: 'done', position: 4 }),
   ];
-  // The card sits in Doing in every case below.
+  // The card sits in Doing in every case below, on a desktop that asks before a
+  // move deletes work, except where a case says otherwise.
   const targetIds = (workflow: BoardTaskWorkflowWire | null): string[] =>
-    [...workflowMoveTargetIds(boardTaskFixture({ swimlane_id: 'lane-doing', workflow }), columns)].sort();
+    [...workflowMoveTargetIds(boardTaskFixture({ swimlane_id: 'lane-doing', workflow }), columns, true)].sort();
 
   it('offers an ordinary task every column but its own', () => {
     expect(targetIds(null)).toEqual(['lane-done', 'lane-merge', 'lane-review', 'lane-todo']);
@@ -299,7 +300,53 @@ describe('workflowMoveTargetIds (the columns the Move sheet and the long-press h
   // and the Move sheet open for a held card without any caller passing it.
   it('offers a held running card every other column but To Do, read from the row', () => {
     const heldTask = boardTaskFixture({ swimlane_id: 'lane-doing', workflow: workflowFixture({ lock_reason: null }), automations_disabled: true });
-    expect([...workflowMoveTargetIds(heldTask, columns)].sort()).toEqual(['lane-done', 'lane-merge', 'lane-review']);
+    expect([...workflowMoveTargetIds(heldTask, columns, true)].sort()).toEqual(['lane-done', 'lane-merge', 'lane-review']);
+  });
+
+  /**
+   * Task #182. A move into To Do deletes the task's work, and only a desktop
+   * with protocol 0.34.0 refuses it until the person has been asked. v1.9.0
+   * refused these two cards itself, so on an older desktop the phone still does.
+   */
+  describe('To Do, on a desktop that cannot ask before a move deletes work', () => {
+    const EVERY_OTHER_COLUMN = ['lane-done', 'lane-merge', 'lane-review', 'lane-todo'];
+    const ARCHIVED_AT = '2026-12-01T10:00:00.000Z';
+    const targetsOf = (task: Partial<BoardTaskWire>, desktopAsksFirst: boolean): string[] =>
+      [...workflowMoveTargetIds(boardTaskFixture({ swimlane_id: 'lane-doing', ...task }), columns, desktopAsksFirst)].sort();
+
+    /**
+     * Mutations seen failing: dropping the `archived_at` clause (both finished
+     * cards were offered "lane-todo"), and dropping the paused one (both paused
+     * cards were).
+     */
+    it.each([
+      ['a finished card', { swimlane_id: 'lane-done', archived_at: ARCHIVED_AT }, ['lane-doing', 'lane-merge', 'lane-review']],
+      [
+        'a finished card of a finished workflow',
+        { swimlane_id: 'lane-done', archived_at: ARCHIVED_AT, workflow: workflowFixture({ state: 'done', lock_reason: null }) },
+        ['lane-doing', 'lane-merge', 'lane-review'],
+      ],
+      ["a paused workflow's card", { workflow: workflowFixture({ state: 'paused', lock_reason: null }) }, ['lane-done', 'lane-merge', 'lane-review']],
+      [
+        'a held card of a paused workflow',
+        { workflow: workflowFixture({ state: 'paused', lock_reason: null }), automations_disabled: true },
+        ['lane-done', 'lane-merge', 'lane-review'],
+      ],
+    ])('is not offered to %s, which keeps every other column', (_label, task, expected) => {
+      expect(targetsOf(task, false)).toEqual(expected);
+      // A desktop that asks leaves it open, To Do included.
+      expect(targetsOf(task, true)).toEqual([...expected, 'lane-todo']);
+    });
+
+    // The controls: v1.9.0 offered these To Do on every desktop, so they stay.
+    it.each([
+      ['an ordinary card', {}],
+      ["a draft workflow's card", { workflow: workflowFixture({ state: 'draft', lock_reason: null }) }],
+      ["a finished workflow's card still on the board", { workflow: workflowFixture({ state: 'done', lock_reason: null }) }],
+    ])('is still offered to %s', (_label, task) => {
+      expect(targetsOf(task, false)).toEqual(EVERY_OTHER_COLUMN);
+      expect(targetsOf(task, true)).toEqual(EVERY_OTHER_COLUMN);
+    });
   });
 
   /**
