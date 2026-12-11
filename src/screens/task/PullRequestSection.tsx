@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import * as Linking from 'expo-linking';
 import { Check, CircleX, Clock, ExternalLink, GitMergeConflict } from 'lucide-react-native';
 import type { BoardTaskWire, PullRequestCheckWire, PullRequestChecksWire } from '@kangentic/protocol';
 import { CapabilityError, isNotGrantedRefusal } from '@/channel';
 import { Button, Icon, IconButton, Text, useTheme } from '@/components';
+import { ScreenMotionGate } from '@/components/motion/ScreenMotion';
 import { StatusSpinner } from '@/components/StatusSpinner';
 import { sendPullRequestProblems } from '@/connection/actions';
 import { httpsUrlOrNull } from '@/lib/httpsUrl';
+import { openLink } from '@/lib/openLink';
 import { checksProgress, pullRequestConflicts, pullRequestProblemCount } from '@/lib/pullRequestChecks';
 import { reportHandledError } from '@/observability/crashReporting';
 import { selectPullRequestChecksOffered, useBoardStore, useGranted } from '@/state/boardStore';
@@ -26,13 +27,6 @@ const ROW_GLYPH_SIZE = 16;
 const LINK_GLYPH_SIZE = 14;
 const BADGE_GLYPH_SIZE = 10;
 const BADGE_HEIGHT = 18;
-
-function openLink(url: string): void {
-  // No error surface here, so a link the OS refuses does nothing, as a markdown link's does.
-  void Linking.openURL(url).catch((error: unknown) => {
-    if (__DEV__) console.warn('[pull-request] could not open the link:', error);
-  });
-}
 
 export interface PullRequestSectionProps {
   taskId: string;
@@ -83,9 +77,9 @@ export function PullRequestSection({ taskId, projectId, isActive }: PullRequestS
       .catch((error: unknown) => {
         // A not-granted refusal dims the button as it lands; no line says why.
         if (isNotGrantedRefusal(error)) return;
-        setNote({ text: "Couldn't send the failed checks", color: 'danger' });
         // The desktop's refusal (nothing left to fix) is an answer.
         if (!(error instanceof CapabilityError)) reportHandledError('pull-request-send', error);
+        setNote({ text: "Couldn't send the failed checks", color: 'danger' });
       })
       .finally(() => {
         setSending(false);
@@ -94,30 +88,32 @@ export function PullRequestSection({ taskId, projectId, isActive }: PullRequestS
   };
 
   return (
-    <View
-      testID="pull-request-section"
-      style={[styles.section, { backgroundColor: theme.colors.background, borderBottomColor: theme.colors.border }]}
-    >
-      <SectionHeader
-        task={task}
-        checks={checks}
-        problemCount={problemCount}
-        open={open}
-        onToggle={
-          collapsible ? () => (problemCount > 0 ? setCollapsedWhileProblems(open) : setOpened(!open)) : null
-        }
-      />
-      {collapsible && open ? (
-        <ScrollView
-          style={styles.body}
-          contentContainerStyle={{ paddingBottom: theme.spacing.xs }}
-          keyboardShouldPersistTaps="handled"
-          testID="pull-request-body"
-        >
-          <SectionBody task={task} checks={checks} sending={sending} note={note} onSend={send} />
-        </ScrollView>
-      ) : null}
-    </View>
+    <ScreenMotionGate active={isActive}>
+      <View
+        testID="pull-request-section"
+        style={[styles.section, { backgroundColor: theme.colors.background, borderBottomColor: theme.colors.border }]}
+      >
+        <SectionHeader
+          task={task}
+          checks={checks}
+          problemCount={problemCount}
+          open={open}
+          onToggle={
+            collapsible ? () => (problemCount > 0 ? setCollapsedWhileProblems(open) : setOpened(!open)) : null
+          }
+        />
+        {collapsible && open ? (
+          <ScrollView
+            style={styles.body}
+            contentContainerStyle={{ paddingBottom: theme.spacing.xs }}
+            keyboardShouldPersistTaps="handled"
+            testID="pull-request-body"
+          >
+            <SectionBody task={task} checks={checks} sending={sending} note={note} onSend={send} />
+          </ScrollView>
+        ) : null}
+      </View>
+    </ScreenMotionGate>
   );
 }
 
@@ -192,7 +188,7 @@ function SectionHeader({
           iconColor="secondary"
           testID="pull-request-open"
           accessibilityLabel={task.pr_number === null ? 'Open pull request' : `Open pull request #${task.pr_number}`}
-          onPress={() => openLink(url)}
+          onPress={() => openLink(url, 'pull-request')}
         />
       ) : null}
     </View>
@@ -416,7 +412,7 @@ function SectionRow({
       testID={testID}
       accessibilityRole="link"
       accessibilityLabel={accessibilityLabel}
-      onPress={() => openLink(url)}
+      onPress={() => openLink(url, 'pull-request')}
       style={({ pressed }) => [rowStyle, { opacity: pressed ? 0.7 : 1 }]}
     >
       {content}

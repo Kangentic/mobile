@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Keyboard, StyleSheet, View } from 'react-native';
 import { UNKNOWN_SESSION_ERROR_CODE } from '@kangentic/protocol';
 import { trackAnalyticsEvent } from '@/analytics/analytics';
@@ -38,8 +38,15 @@ export function DiffCommentBar({ title, sessionId, buildMessage, onMoveUp, onMov
   const established = useChannelStore((state) => state.established);
   const messagesGranted = useGranted('send-user-message');
   const [comment, setComment] = useState('');
+  // The same text, for a send that answers after a later render.
+  const latestCommentRef = useRef('');
   const [sending, setSending] = useState(false);
   const [note, setNote] = useState<{ text: string; color: 'danger' | 'muted' } | null>(null);
+
+  const onChangeComment = (text: string): void => {
+    latestCommentRef.current = text;
+    setComment(text);
+  };
 
   if (title === null) return null;
 
@@ -52,7 +59,9 @@ export function DiffCommentBar({ title, sessionId, buildMessage, onMoveUp, onMov
     void sendUserMessage(sessionId, buildMessage(comment))
       .then(() => {
         trackAnalyticsEvent('message_sent', { dictated: false, attachments: 0 });
-        setComment('');
+        // Written on while it sent: that is the next comment, so it and its lines stay.
+        if (latestCommentRef.current !== comment) return;
+        onChangeComment('');
         Keyboard.dismiss();
         onClose();
       })
@@ -66,8 +75,8 @@ export function DiffCommentBar({ title, sessionId, buildMessage, onMoveUp, onMov
           return;
         }
         if (isNotGrantedRefusal(error)) return;
-        setNote({ text: error instanceof Error ? error.message : 'Message failed to send', color: 'danger' });
         reportHandledError('diff-comment-send', error);
+        setNote({ text: error instanceof Error ? error.message : 'Message failed to send', color: 'danger' });
       })
       .finally(() => setSending(false));
   };
@@ -138,7 +147,7 @@ export function DiffCommentBar({ title, sessionId, buildMessage, onMoveUp, onMov
           testID="diff-comment-input"
           multiline
           value={comment}
-          onChangeText={setComment}
+          onChangeText={onChangeComment}
           placeholder="Message the agent"
           style={[
             styles.input,

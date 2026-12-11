@@ -12,7 +12,7 @@ export type TaskFieldName = 'column' | 'priority' | 'labels';
 
 const ROW_GLYPH_SIZE = 16;
 /** A row's value, when the task has none. */
-const NO_LABELS_VALUE = 'None';
+const NO_VALUE_LABEL = 'None';
 
 export interface TaskFieldRowsProps {
   /** `create-task` or `edit-task`: the rows' testIDs start with it. */
@@ -59,7 +59,7 @@ export function TaskFieldRows({ idPrefix, draftKey, projectId, taskId, fields, d
         <TaskFieldRow
           name="Priority"
           // The bottom of the scale draws no meter, as on a card, so its name stands alone.
-          value={priorityLevel?.label ?? fields.priorityScale[0]?.label ?? NO_LABELS_VALUE}
+          value={priorityLevel?.label ?? fields.priorityScale[0]?.label ?? NO_VALUE_LABEL}
           glyph={priorityLevel !== null ? <PriorityMeter level={priorityLevel} /> : null}
           dimmed={dimmed}
           onPress={() => open('priority')}
@@ -68,7 +68,7 @@ export function TaskFieldRows({ idPrefix, draftKey, projectId, taskId, fields, d
       ) : null}
       <TaskFieldRow
         name="Labels"
-        value={fields.labels.length > 0 ? fields.labels.join(', ') : NO_LABELS_VALUE}
+        value={fields.labels.length > 0 ? fields.labels.join(', ') : NO_VALUE_LABEL}
         glyph={null}
         dimmed={dimmed}
         onPress={() => open('labels')}

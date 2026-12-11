@@ -48,8 +48,12 @@ export function EditTaskScreen(): React.JSX.Element {
 function EditTaskForm({ task }: { task: BoardTaskWire }): React.JSX.Element {
   const router = useRouter();
   const { projectId } = useLocalSearchParams<{ projectId?: string }>();
-  const [title, setTitle] = useState(task.title);
-  const [description, setDescription] = useState(task.description);
+  // What the form opened with, and so what typing is measured against: a field
+  // the desktop changes meanwhile is not an edit made here, and Save must not
+  // put the old words back over it.
+  const [opened] = useState({ title: task.title, description: task.description });
+  const [title, setTitle] = useState(opened.title);
+  const [description, setDescription] = useState(opened.description);
   const [saveInFlight, setSaveInFlight] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   // Files picked for the task (task #172, design 6), stored on it by
@@ -75,10 +79,9 @@ function EditTaskForm({ task }: { task: BoardTaskWire }): React.JSX.Element {
   const existingAttachments = existingAttachmentsLine(task.attachment_count);
 
   const trimmedTitle = title.trim().slice(0, DESKTOP_TASK_TITLE_MAX_LENGTH);
-  const titleChanged = trimmedTitle !== task.title;
-  const descriptionChanged = description !== task.description;
-  // Read from what was picked, so a field the desktop changes while the form
-  // is open does not read as an edit made here.
+  const titleChanged = trimmedTitle !== opened.title;
+  const descriptionChanged = description !== opened.description;
+  // Read from what was picked, for the same reason.
   const { priority: pickedPriority, labels: pickedLabels } = fields.picks;
   const newPriority = pickedPriority !== undefined && pickedPriority !== task.priority ? pickedPriority : null;
   const newLabels = pickedLabels !== undefined && !sameLabels(pickedLabels, task.labels) ? pickedLabels : null;

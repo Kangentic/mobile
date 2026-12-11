@@ -48,6 +48,16 @@ export function ScreenMotionProvider({ children }: ScreenMotionProviderProps): R
 }
 
 /**
+ * Also pauses a subtree's continuous motion while its own screen hides it: the
+ * session screen keeps its three panes mounted, so one that is not showing is
+ * never blurred. Never turns on motion a blurred screen has paused.
+ */
+export function ScreenMotionGate({ active, children }: { active: boolean; children: React.ReactNode }): React.JSX.Element {
+  const focused = useScreenFocusActive();
+  return <ScreenMotionContext.Provider value={focused && active}>{children}</ScreenMotionContext.Provider>;
+}
+
+/**
  * True when looping motion in this subtree should run. Always true outside a
  * `ScreenMotionProvider`, so reading it can never turn an animation off by
  * accident.

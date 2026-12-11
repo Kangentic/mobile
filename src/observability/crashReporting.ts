@@ -212,8 +212,11 @@ export type HandledErrorSite =
   | 'devices-paired-info'
   | 'diff-comment-send'
   | 'pull-request-send'
+  | 'task-archive'
   | 'task-artifact-open'
-  | 'task-automations';
+  | 'task-automations'
+  | 'task-delete'
+  | 'task-move';
 
 /**
  * Error classes that are a normal condition on a phone, never a defect: no

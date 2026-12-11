@@ -8,6 +8,7 @@ import { Badge, Button, Icon, Row, SheetScrollerSlot, Stack, Text, sheetRowSurfa
 import { UnsavedWorkAsk } from '@/components/board/UnsavedWorkAsk';
 import { CapabilityError, isNotGrantedRefusal, unsavedWorkRefusal } from '@/channel';
 import { moveTaskOptimistic } from '@/connection/actions';
+import { reportHandledError } from '@/observability/crashReporting';
 import { isDoneColumn, selectColumnsOrdered, selectColumnTaskCount, useBoardStore, useGranted } from '@/state/boardStore';
 import { triggerHaptic } from '@/lib/haptics';
 import { unsavedWorkQuestion } from '@/lib/unsavedWork';
@@ -18,7 +19,7 @@ import {
   LIST_FLOOR_HEIGHT,
   MOVE_SHEET_RESERVED_HEIGHT,
 } from '@/lib/sheetContentHeights';
-import { useHeldTask } from './board/useHeldTask';
+import { useLiveOrArchivedTask } from './board/useLiveOrArchivedTask';
 
 /** The current column is not a target, so it recedes behind the choices. */
 const CURRENT_COLUMN_OPACITY = 0.55;
@@ -38,24 +39,22 @@ const REFUSED_COLUMN_OPACITY = 0.4;
  * work turns the sheet into the question (`UnsavedWorkAsk`, design decision 2
  * M1). Backing out returns to the list with the pick kept.
  */
-/**
- * Keeps the column list inside the sheet rather than growing it past the
- * screen: 'fitToContents' sizes the sheet to its content, so a board with
- * enough columns would otherwise push the Move button below the fold with no
- * way to scroll down to it. The cap derives from the window height, and the
- * reserve (everything else this sheet needs around the list) is budgeted in
- * sheetContentHeights.ts next to the math that consumes it.
- *
- * A capped ScrollView rather than a FlashList because a board's columns are a
- * handful, set by hand on the desktop - the cap is about the sheet's height,
- * not about virtualizing a list that grows without bound.
- */
 export function MoveTaskScreen(): React.JSX.Element {
   const theme = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const { taskId, projectId } = useLocalSearchParams<{ taskId?: string; projectId?: string }>();
+  // Keeps the column list inside the sheet rather than growing it past the
+  // screen: 'fitToContents' sizes the sheet to its content, so a board with
+  // enough columns would otherwise push the Move button below the fold with no
+  // way to scroll down to it. The cap derives from the window height, and the
+  // reserve (everything else this sheet needs around the list) is budgeted in
+  // sheetContentHeights.ts next to the math that consumes it.
+  //
+  // A capped ScrollView rather than a FlashList because a board's columns are
+  // a handful, set by hand on the desktop - the cap is about the sheet's
+  // height, not about virtualizing a list that grows without bound.
   const listMaxHeight = clampSheetContentHeight({
     windowHeight,
     reservedHeight: MOVE_SHEET_RESERVED_HEIGHT + insets.bottom,
@@ -67,7 +66,7 @@ export function MoveTaskScreen(): React.JSX.Element {
   const board = useBoardStore((state) => (projectId ? (state.boardsByProjectId[projectId] ?? null) : null));
   // A finished task's row is in the archive, not on the board, and it moves
   // back out of Done from here as any other card moves (design item 3).
-  const task = useHeldTask(taskId ?? null);
+  const task = useLiveOrArchivedTask(taskId ?? null);
   const columns = useMemo(() => (board ? selectColumnsOrdered(board) : []), [board]);
 
   // The columns a hand may move this task to (protocol 0.21.0): every other
@@ -139,6 +138,7 @@ export function MoveTaskScreen(): React.JSX.Element {
             setUnsavedMove({ columnId, work });
             return;
           }
+          reportHandledError('task-move', error);
           setErrorMessage(error instanceof CapabilityError ? error.message : 'Move failed - check the connection');
         })
         .finally(() => setMoveInFlight(false));

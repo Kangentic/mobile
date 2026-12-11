@@ -61,6 +61,11 @@ jest.mock('@/analytics/analytics', () => ({
   trackAnalyticsEvent: (name: string, data: unknown) => mockTrackAnalyticsEvent(name, data),
 }));
 
+const mockReportHandledError = jest.fn();
+jest.mock('@/observability/crashReporting', () => ({
+  reportHandledError: (site: string, error: unknown) => mockReportHandledError(site, error),
+}));
+
 /** Two tasks already sitting in Doing, so an append is distinguishable from a hardcoded 0. */
 function seedBoard(): void {
   useBoardStore.setState({
@@ -146,6 +151,7 @@ describe('MoveTaskScreen', () => {
     // Counted once the move went through, with no task or column.
     expect(mockTrackAnalyticsEvent).toHaveBeenCalledTimes(1);
     expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('task_moved', {});
+    expect(mockReportHandledError).not.toHaveBeenCalled();
   });
 
   /**
@@ -164,7 +170,8 @@ describe('MoveTaskScreen', () => {
     expect(mockBack).not.toHaveBeenCalled();
     await refused.unmount();
 
-    mockMoveTaskOptimistic.mockRejectedValueOnce(new Error('some transport blip'));
+    const failure = new Error('some transport blip');
+    mockMoveTaskOptimistic.mockRejectedValueOnce(failure);
     await renderMoveTaskScreen();
     await fireEvent.press(screen.getByTestId('move-target-lane-doing'));
     await act(async () => {
@@ -172,6 +179,7 @@ describe('MoveTaskScreen', () => {
     });
     expect(screen.getByText('Move failed - check the connection')).toBeTruthy();
     expect(screen.queryByText('some transport blip')).toBeNull();
+    expect(mockReportHandledError).toHaveBeenLastCalledWith('task-move', failure);
     expect(mockTrackAnalyticsEvent).not.toHaveBeenCalled();
   });
 

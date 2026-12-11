@@ -10,7 +10,7 @@ import { findArchivedTaskById, findTaskById, useBoardStore } from '@/state/board
  * Selects the stored slice and derives from it: `findArchivedTaskById` builds a
  * fresh object per call, which as a selector would re-render forever.
  */
-export function useHeldTask(taskId: string | null): BoardTaskWire | null {
+export function useLiveOrArchivedTask(taskId: string | null): BoardTaskWire | null {
   const liveTask = useBoardStore((state) => (taskId !== null ? (findTaskById(state, taskId)?.task ?? null) : null));
   const archivedByProjectId = useBoardStore((state) => state.archivedByProjectId);
   const archivedTask = useMemo(

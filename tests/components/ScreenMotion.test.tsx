@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, render, screen } from '@testing-library/react-native';
 import { Text } from 'react-native';
-import { ScreenMotionOverride, ScreenMotionProvider, useScreenMotionActive } from '@/components/motion/ScreenMotion';
+import { ScreenMotionGate, ScreenMotionOverride, ScreenMotionProvider, useScreenMotionActive } from '@/components/motion/ScreenMotion';
 
 /**
  * `app/(tabs)/index.tsx`, `app/(tabs)/board.tsx` and `app/task/[taskId]/index.tsx`
@@ -50,6 +50,23 @@ describe('ScreenMotionOverride', () => {
       </ScreenMotionOverride>,
     );
     expect(screen.getByTestId('gate-readout').props.children).toBe('inactive');
+  });
+});
+
+describe('ScreenMotionGate', () => {
+  it.each([
+    ['runs where its screen and its own pane both show', true, true, 'active'],
+    ['stops while its own pane is hidden', true, false, 'inactive'],
+    ['never starts what a blurred screen has stopped', false, true, 'inactive'],
+  ])('%s', async (_label, screenActive, paneActive, expected) => {
+    await render(
+      <ScreenMotionOverride active={screenActive}>
+        <ScreenMotionGate active={paneActive}>
+          <GateReadout />
+        </ScreenMotionGate>
+      </ScreenMotionOverride>,
+    );
+    expect(screen.getByTestId('gate-readout').props.children).toBe(expected);
   });
 });
 

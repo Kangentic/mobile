@@ -1629,8 +1629,9 @@ describe('TaskActionsScreen', () => {
     expect(screen.getByTestId('task-action-delete-cancel').props.accessibilityState.disabled).toBe(true);
   });
 
-  it('keeps the question up with the reason when the delete fails', async () => {
-    mockDeleteTaskFromBoard.mockRejectedValueOnce(new Error('The desktop refused'));
+  it('keeps the question up with the reason when the delete fails, and reports it', async () => {
+    const failure = new Error('The desktop refused');
+    mockDeleteTaskFromBoard.mockRejectedValueOnce(failure);
     await renderTaskActions();
 
     await fireEvent.press(screen.getByTestId('task-action-delete'));
@@ -1638,6 +1639,7 @@ describe('TaskActionsScreen', () => {
       await fireEvent.press(screen.getByTestId('task-action-delete-confirm'));
     });
 
+    expect(mockReportHandledError).toHaveBeenCalledWith('task-delete', failure);
     expect(within(screen.getByTestId('task-action-delete-ask')).getByText('The desktop refused')).toBeTruthy();
     expect(screen.getByTestId('task-action-delete-confirm').props.accessibilityState.disabled).toBe(false);
     expect(mockBack).not.toHaveBeenCalled();
@@ -1731,7 +1733,7 @@ describe('TaskActionsScreen', () => {
       );
     }
 
-    /** Mutation seen failing: `useHeldTask` reading the live boards alone ("Unable to find an element with text"). */
+    /** Mutation seen failing: `useLiveOrArchivedTask` reading the live boards alone ("Unable to find an element with text"). */
     it('is named, and offers only what a finished task can do', async () => {
       seedFinished({ pr_number: 41, pr_url: 'https://github.com/Kangentic/kangentic-mobile/pull/41', pr_state: 'merged' });
       await renderTaskActions();
@@ -1793,12 +1795,14 @@ describe('TaskActionsScreen', () => {
     });
   });
 
-  it('keeps the sheet open with the reason when an action fails', async () => {
-    mockArchiveTask.mockRejectedValueOnce(new Error('The desktop refused'));
+  it('keeps the sheet open with the reason when an action fails, and reports it', async () => {
+    const failure = new Error('The desktop refused');
+    mockArchiveTask.mockRejectedValueOnce(failure);
     await renderTaskActions();
     await act(async () => {
       await fireEvent.press(screen.getByTestId('task-action-archive'));
     });
+    expect(mockReportHandledError).toHaveBeenCalledWith('task-archive', failure);
     expect(screen.getByText('The desktop refused')).toBeTruthy();
     expect(mockBack).not.toHaveBeenCalled();
   });

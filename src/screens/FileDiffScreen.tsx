@@ -211,7 +211,8 @@ export function FileDiffScreen(): React.JSX.Element {
             }
             onMoveUp={pickMovedUp === null ? null : () => setPicked({ lines, pick: pickMovedUp })}
             onMoveDown={pickMovedDown === null ? null : () => setPicked({ lines, pick: pickMovedDown })}
-            onClose={() => setPicked(null)}
+            // Only the pick the bar had: a send can answer after other lines are picked.
+            onClose={() => setPicked((current) => (current === picked ? null : current))}
           />
         ) : null}
       </KeyboardAvoidingView>

@@ -4,7 +4,6 @@ import { useShallow } from 'zustand/react/shallow';
 import type { AttachmentDelivery } from '@/attachments/attachmentTargets';
 import { removeAttachment, retryAttachment } from '@/connection/attachmentActions';
 import { selectDraftItems, useAttachmentStore } from '@/state/attachmentStore';
-
 import { useTheme } from '../theme/ThemeProvider';
 import { AttachmentChip } from './AttachmentChip';
 
@@ -19,7 +18,6 @@ export interface AttachmentChipRowProps {
   draftKey: string;
   /** Only this delivery's files: Chat shows the held ones, never the Terminal lens's pastes. */
   delivery?: AttachmentDelivery;
-
   testID: string;
 }
 

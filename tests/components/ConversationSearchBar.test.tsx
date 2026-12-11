@@ -99,6 +99,35 @@ describe('ConversationSearchBar', () => {
     expect(onNavigate).toHaveBeenLastCalledWith('user-0');
   });
 
+  /** Both seen failing before the fix: the key stepped through the last query's matches. */
+  describe('the search key pressed before the typing has been searched', () => {
+    async function typeAndSubmit(query: string): Promise<void> {
+      await render(bar());
+      await search('retry');
+      await next();
+      await fireEvent.changeText(screen.getByTestId('conversation-search-input'), query);
+      await fireEvent(screen.getByTestId('conversation-search-input'), 'submitEditing');
+    }
+
+    it('goes to the first match of what the field says', async () => {
+      await typeAndSubmit('retry third');
+      expect(onNavigate).toHaveBeenLastCalledWith('user-3');
+      expect(screen.getByTestId('conversation-search-count')).toHaveTextContent('1 of 1');
+
+      // The wait it beat does not then let go of the match.
+      await act(async () => {
+        jest.advanceTimersByTime(120);
+      });
+      expect(onNavigate).toHaveBeenLastCalledWith('user-3');
+    });
+
+    it('lets go of the old match when the field matches nothing', async () => {
+      await typeAndSubmit('absent');
+      expect(onNavigate).toHaveBeenLastCalledWith(null);
+      expect(screen.getByTestId('conversation-search-count')).toHaveTextContent('No results');
+    });
+  });
+
   it('says when nothing matches, with both arrows off', async () => {
     await render(bar());
     await search('absent');

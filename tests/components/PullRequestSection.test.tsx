@@ -204,6 +204,21 @@ describe('opening and closing', () => {
     expect(bodyOrder()).toEqual(['pull-request-pending-0', 'pull-request-passed']);
   });
 
+  /**
+   * Changes stays mounted behind Terminal and Chat, where a spin is frames
+   * nobody sees. Only the still spinner has no style of its own. Mutation seen
+   * failing: the section without its `ScreenMotionGate`.
+   */
+  it('holds that spinner still while another lens is showing', async () => {
+    seed();
+    mockReadChecks.mockResolvedValue(ONE_PENDING);
+    const view = await renderSection();
+    expect(screen.getByTestId('pull-request-progress-spinner').props.style).toBeDefined();
+
+    await view.rerender(section(false));
+    expect(screen.getByTestId('pull-request-progress-spinner').props.style).toBeUndefined();
+  });
+
   it('opens on the sign-in line alone when the desktop cannot read the host', async () => {
     seed();
     mockReadChecks.mockResolvedValue({ checks: [], checksPageUrl: null, signInRequired: { host: 'gitlab.acme.dev' } });

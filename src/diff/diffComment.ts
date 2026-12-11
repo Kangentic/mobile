@@ -60,19 +60,21 @@ function pickedNumbers(lines: readonly DiffLine[], pick: DiffPick): PickedNumber
   return { first: numbers[0] ?? 0, last: numbers[numbers.length - 1] ?? 0, old };
 }
 
+function rangeText({ first, last }: PickedNumbers): string {
+  return first === last ? `${first}` : `${first}-${last}`;
+}
+
 /** The pick as the comment bar names it: "Line 13", "Lines 13-15", or "Old lines 12-14". */
 export function pickTitle(lines: readonly DiffLine[], pick: DiffPick): string {
-  const { first, last, old } = pickedNumbers(lines, pick);
-  const range = first === last ? `${first}` : `${first}-${last}`;
-  const noun = first === last ? 'line' : 'lines';
-  return old ? `Old ${noun} ${range}` : `${first === last ? 'Line' : 'Lines'} ${range}`;
+  const numbers = pickedNumbers(lines, pick);
+  const plural = numbers.first === numbers.last ? '' : 's';
+  return `${numbers.old ? 'Old line' : 'Line'}${plural} ${rangeText(numbers)}`;
 }
 
 /** The pick as the agent reads it, the desktop's `pickLabel`: `12`, `12-14`, or `old 12-14`. */
 function pickLabel(lines: readonly DiffLine[], pick: DiffPick): string {
-  const { first, last, old } = pickedNumbers(lines, pick);
-  const range = first === last ? `${first}` : `${first}-${last}`;
-  return old ? `old ${range}` : range;
+  const numbers = pickedNumbers(lines, pick);
+  return numbers.old ? `old ${rangeText(numbers)}` : rangeText(numbers);
 }
 
 const LINE_PREFIX: Record<DiffLine['kind'], string> = { add: '+', remove: '-', context: ' ', 'hunk-header': '' };
