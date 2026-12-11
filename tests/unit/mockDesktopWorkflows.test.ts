@@ -14,10 +14,11 @@
  *  - pausing and resuming answer with no result, as the desktop's do, flip the
  *    rows, and refuse in the desktop's words when there is nothing to do.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BoardTaskWire } from '@kangentic/protocol';
 import { CapabilityError, ChannelController } from '@/channel';
 import { createMockDesktop, type MockDesktop } from '@/connection/mockDesktop';
+import { openableArtifacts } from '@/lib/taskArtifacts';
 import { parseWorkflowDetail, parseWorkflowList } from '@/workflow/workflowView';
 import { waitUntil } from '../helpers/async';
 
@@ -176,6 +177,45 @@ describe('mock desktop workflows', () => {
     await expect(
       controller.verbs.boardToolWrite('pause_workflow', { project: MOCK_PROJECT_2_ID, workflow: 'mock-workflow-hardening' }),
     ).rejects.toThrow(new CapabilityError('board-tool-write', '"Checkout hardening" is paused, so there is nothing to pause.'));
+  });
+
+  /**
+   * The paused workflow's card was working when the workflow paused: held, with
+   * its conversation named by `paused_session_id` and no live session.
+   */
+  it('seeds the paused workflow card as a held, resumable card naming its paused session', async () => {
+    const row = rowById(await boardRows(MOCK_PROJECT_2_ID), 'mock-task-wf-euro');
+    expect(row.paused).toBe(true);
+    expect(row.paused_by).toBe('held');
+    expect(row.resumable).toBe(true);
+    expect(row.session_id).toBeNull();
+    expect(row.paused_session_id).toBe('mock-session-wf-euro');
+    expect(row.workflow ?? null).not.toBeNull();
+  });
+
+  it("resumes the paused workflow card's own conversation into a new session", async () => {
+    const response = await controller.verbs.startSession({ taskId: 'mock-task-wf-euro', projectId: MOCK_PROJECT_2_ID });
+    expect(response.outcome).toBe('starting');
+    let successorSessionId = '';
+    await vi.waitFor(
+      async () => {
+        const row = rowById(await boardRows(MOCK_PROJECT_2_ID), 'mock-task-wf-euro');
+        expect(row.session_id ?? null).not.toBeNull();
+        expect(row.session_id).not.toBe('mock-session-wf-euro');
+        expect(row.paused).toBe(false);
+        successorSessionId = row.session_id ?? '';
+      },
+      { timeout: 6000, interval: 50 },
+    );
+    // The paused conversation was found, so the successor is a live feed carrying it on.
+    const snapshot = await controller.verbs.readStreamSubscribe(successorSessionId, { terminal: false });
+    expect(snapshot.sessionStatus).toBe('running');
+    expect(snapshot.resuming).toBe(true);
+  }, 15_000);
+
+  it("draws a tool logo for each of the first mock task's artifact links", async () => {
+    const row = rowById(await boardRows(MOCK_PROJECT_ID), 'mock-task-1');
+    expect(openableArtifacts(row.artifacts).map((link) => link.platformId)).toEqual(['claude', 'figma']);
   });
 
   it('resumes a paused workflow and refuses to resume a running one', async () => {
