@@ -93,24 +93,107 @@ describe('ColumnStrip', () => {
   });
 
   /**
-   * A workflow task's band (protocol 0.21.0): the project and then the workflow,
-   * as the desktop's Agent Monitor card draws the pair. Through v1.9.0 the
-   * workflow took the project's place, so a workflow card never said which
-   * project it belonged to.
+   * A workflow task's band (protocol 0.21.0). On the Agents feed it is two
+   * strips (task #184, decision C3): the project and the wait time, then the
+   * workflow and its route's track, as the desktop's board card pairs them.
+   * Anywhere else it stays one strip (the Board passes the workflow with no
+   * project). Through v1.9.0 the workflow took the project's place, so a
+   * workflow card never said which project it belonged to.
    */
-  describe('the workflow, on the left', () => {
+  describe('the workflow', () => {
     const RUNNING_WORKFLOW = { title: 'Ship the checkout', colorSlot: 2, paused: false };
     const PAUSED_WORKFLOW = { ...RUNNING_WORKFLOW, paused: true };
+    const WORKFLOW_STRIP_TEST_ID = `${STRIP_TEST_ID}-workflow-strip`;
+
+    /** The host nodes inside the given strip. */
+    function partsOf(testID: string): TestInstance[] {
+      return screen.getByTestId(testID).queryAll(() => true);
+    }
 
     /**
-     * Seen failing against the band that drew one or the other: "Unable to find
-     * an element with testID: strip-project".
+     * Mutation seen failing: the split branch removed, so the Agents card drew
+     * the old single strip, its first strip still holding the workflow.
      */
-    it('names the project and then the workflow', async () => {
-      await renderStrip({ workflow: RUNNING_WORKFLOW });
+    it('puts the workflow and its track on a strip of their own, under the project', async () => {
+      await renderStrip({ workflow: RUNNING_WORKFLOW, splitWorkflow: true });
 
       expect(screen.getByTestId(`${STRIP_TEST_ID}-project`)).toHaveTextContent('storefront-web');
       expect(screen.getByTestId(`${STRIP_TEST_ID}-workflow-name`)).toHaveTextContent('Ship the checkout');
+      expect(partsOf(STRIP_TEST_ID)).toContain(screen.getByTestId(`${STRIP_TEST_ID}-project`));
+      expect(partsOf(STRIP_TEST_ID)).not.toContain(screen.getByTestId(`${STRIP_TEST_ID}-workflow`));
+      expect(partsOf(WORKFLOW_STRIP_TEST_ID)).toContain(screen.getByTestId(`${STRIP_TEST_ID}-workflow`));
+      expect(partsOf(WORKFLOW_STRIP_TEST_ID)).toContain(screen.getByTestId(`${STRIP_TEST_ID}-track`));
+      expect(partsOf(WORKFLOW_STRIP_TEST_ID)).toContain(screen.getByTestId(`${STRIP_TEST_ID}-marker`));
+      const renderOrder = screen.container.queryAll(() => true);
+      expect(renderOrder.indexOf(screen.getByTestId(STRIP_TEST_ID))).toBeLessThan(renderOrder.indexOf(screen.getByTestId(WORKFLOW_STRIP_TEST_ID)));
+      expect(flattenedStyle(STRIP_TEST_ID).height).toBe(COLUMN_STRIP_HEIGHT);
+      expect(flattenedStyle(WORKFLOW_STRIP_TEST_ID).height).toBe(COLUMN_STRIP_HEIGHT);
+    });
+
+    /**
+     * FIXED GEOMETRY: the project name and the workflow arrive from different
+     * sources, so the split is the surface's, never worked out from which
+     * of them has landed. Mutation seen failing: splitting only when
+     * `projectName !== null` too drew one strip here ("Unable to find an
+     * element with testID: strip-workflow-strip"), so the card would grow a
+     * strip when the name landed.
+     */
+    it('splits before the project name is known, the first strip left empty on its left', async () => {
+      await renderStrip({ workflow: RUNNING_WORKFLOW, projectName: null, splitWorkflow: true });
+
+      expect(screen.getByTestId(STRIP_TEST_ID)).toBeTruthy();
+      expect(screen.queryByTestId(`${STRIP_TEST_ID}-project`)).toBeNull();
+      expect(partsOf(WORKFLOW_STRIP_TEST_ID)).toContain(screen.getByTestId(`${STRIP_TEST_ID}-workflow-name`));
+    });
+
+    /**
+     * A strip with nothing to say speaks nothing: undefined, not an empty
+     * string a screen reader would still land on. Mutation seen failing:
+     * `projectName ?? ''` gave the first strip an empty label.
+     */
+    it('gives the first strip no accessibility label when the project name is unknown', async () => {
+      await renderStrip({ workflow: RUNNING_WORKFLOW, projectName: null, splitWorkflow: true });
+
+      expect(screen.getByTestId(STRIP_TEST_ID).props.accessibilityLabel).toBeUndefined();
+    });
+
+    it('keeps the wait time on the first strip and the trailing slot on the second', async () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date('2026-10-05T12:00:00Z'));
+      try {
+        await renderStrip({
+          workflow: RUNNING_WORKFLOW,
+          splitWorkflow: true,
+          waitingSinceMs: Date.now() - 26 * 60_000,
+          trailing: <View testID="strip-trailing" />,
+        });
+        expect(partsOf(STRIP_TEST_ID)).toContain(screen.getByTestId(WAIT_TEST_ID));
+        expect(partsOf(WORKFLOW_STRIP_TEST_ID)).toContain(screen.getByTestId('strip-trailing'));
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('keeps one strip for a task with no workflow, even on the Agents feed', async () => {
+      await renderStrip({ workflow: null, splitWorkflow: true });
+
+      expect(screen.getByTestId(`${STRIP_TEST_ID}-project`)).toHaveTextContent('storefront-web');
+      expect(screen.queryByTestId(WORKFLOW_STRIP_TEST_ID)).toBeNull();
+      expect(screen.queryByTestId(`${STRIP_TEST_ID}-workflow`)).toBeNull();
+      expect(partsOf(STRIP_TEST_ID)).toContain(screen.getByTestId(`${STRIP_TEST_ID}-track`));
+    });
+
+    /**
+     * Off the Agents feed (the Board's workflow strip) the band stays one
+     * strip: the workflow after any project, then the track. Mutation seen
+     * failing: splitting whenever a workflow is present, flag or not, drew a
+     * second strip.
+     */
+    it('draws one strip when the surface does not split, the workflow after the project', async () => {
+      await renderStrip({ workflow: RUNNING_WORKFLOW });
+
+      expect(screen.queryByTestId(WORKFLOW_STRIP_TEST_ID)).toBeNull();
+      expect(partsOf(STRIP_TEST_ID)).toContain(screen.getByTestId(`${STRIP_TEST_ID}-workflow-name`));
       const renderOrder = screen.container.queryAll(() => true);
       expect(renderOrder.indexOf(screen.getByTestId(`${STRIP_TEST_ID}-project`))).toBeLessThan(
         renderOrder.indexOf(screen.getByTestId(`${STRIP_TEST_ID}-workflow-name`)),
@@ -118,33 +201,15 @@ describe('ColumnStrip', () => {
     });
 
     /**
-     * RNTL computes no layout, so this pins the mechanism: the workflow gives
-     * up its room long before the project does, and never less than its glyph.
+     * RNTL computes no layout, so this pins the mechanism: on a one-strip band
+     * a long workflow name shortens before the track, and never past its glyph.
      */
-    it('shortens the workflow before the project, down to its glyph', async () => {
-      await renderStrip({ workflow: RUNNING_WORKFLOW });
-
-      const workflowBlock = flattenedStyle(`${STRIP_TEST_ID}-workflow`);
-      const projectBlock = StyleSheet.flatten(
-        screen.getByTestId(`${STRIP_TEST_ID}-project`).parent?.props.style as StyleProp<ViewStyle>,
-      ) as ViewStyle;
-      expect(Number(workflowBlock.flexShrink)).toBeGreaterThanOrEqual(100 * Number(projectBlock.flexShrink));
-      expect(workflowBlock.minWidth).toBe(12);
-      expect(flattenedStyle(STRIP_TEST_ID).height).toBe(COLUMN_STRIP_HEIGHT);
-    });
-
-    it('draws the workflow even when no project is known', async () => {
+    it('shortens the workflow name down to its glyph, never past it', async () => {
       await renderStrip({ workflow: RUNNING_WORKFLOW, projectName: null });
 
-      expect(screen.getByTestId(`${STRIP_TEST_ID}-workflow-name`)).toHaveTextContent('Ship the checkout');
-    });
-
-    it('draws the project exactly as before for an ordinary task, with no workflow parts', async () => {
-      await renderStrip({ workflow: null });
-
-      expect(screen.getByTestId(`${STRIP_TEST_ID}-project`)).toHaveTextContent('storefront-web');
-      expect(screen.queryByTestId(`${STRIP_TEST_ID}-workflow`)).toBeNull();
-      expect(screen.queryByTestId(`${STRIP_TEST_ID}-workflow-name`)).toBeNull();
+      const workflowBlock = flattenedStyle(`${STRIP_TEST_ID}-workflow`);
+      expect(workflowBlock.flexShrink).toBe(1);
+      expect(workflowBlock.minWidth).toBe(12);
     });
 
     /**
@@ -157,25 +222,34 @@ describe('ColumnStrip', () => {
      * received 1" for the Pause glyph under the paused workflow's band.
      */
     it('draws no pause glyph for a paused workflow, as the desktop strip draws none', async () => {
-      await renderStrip({ workflow: PAUSED_WORKFLOW });
+      await renderStrip({ workflow: PAUSED_WORKFLOW, splitWorkflow: true });
       expect(lucideGlyphs(screen.getByTestId(`${STRIP_TEST_ID}-workflow`), Pause)).toHaveLength(0);
       expect(screen.getByTestId(`${STRIP_TEST_ID}-workflow-name`)).toHaveTextContent('Ship the checkout');
+    });
+
+    /**
+     * Each strip speaks its own line: the project, then the workflow with the
+     * column and the step. Mutation seen failing: the first strip handed the
+     * whole one-strip label.
+     */
+    it('speaks the project on the first strip, and the workflow, the column and the step on the second', async () => {
+      await renderStrip({ workflow: RUNNING_WORKFLOW, splitWorkflow: true });
+      expect(screen.getByTestId(STRIP_TEST_ID).props.accessibilityLabel).toBe('storefront-web');
+      expect(screen.getByTestId(WORKFLOW_STRIP_TEST_ID).props.accessibilityLabel).toBe('Workflow Ship the checkout, Executing, step 3 of 5');
+      await screen.unmount();
+
+      await renderStrip({ workflow: PAUSED_WORKFLOW, splitWorkflow: true });
+      expect(screen.getByTestId(WORKFLOW_STRIP_TEST_ID).props.accessibilityLabel).toBe('Workflow Ship the checkout, paused, Executing, step 3 of 5');
     });
 
     /**
      * Mutation seen failing: dropping the `Workflow <title>` part from the
      * label: Received "storefront-web, Executing, step 3 of 5".
      */
-    it('speaks the project first, then the workflow, the column and the step', async () => {
+    it('speaks the project first, then the workflow, the column and the step, on one strip', async () => {
       await renderStrip({ workflow: RUNNING_WORKFLOW });
       expect(screen.getByTestId(STRIP_TEST_ID).props.accessibilityLabel).toBe(
         'storefront-web, Workflow Ship the checkout, Executing, step 3 of 5',
-      );
-      await screen.unmount();
-
-      await renderStrip({ workflow: PAUSED_WORKFLOW });
-      expect(screen.getByTestId(STRIP_TEST_ID).props.accessibilityLabel).toBe(
-        'storefront-web, Workflow Ship the checkout, paused, Executing, step 3 of 5',
       );
     });
   });

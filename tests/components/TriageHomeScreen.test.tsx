@@ -468,26 +468,46 @@ describe('TriageHomeScreen', () => {
   });
 
   /**
-   * The desktop's Agent Monitor card links its pull request and nothing else
-   * (task #180 item 13). Mutation seen failing: `artifacts: true` in
-   * ActivityRow's `useCardLinks`.
+   * An Agents card links what the desktop's board card links: the artifacts,
+   * then the pull request (task #184, which reversed #180 item 13's "pull
+   * request only"). The artifacts pill wears its tool's logo. Mutation seen
+   * failing: `useCardLinks` leaving the artifacts out, as #180's
+   * `artifacts: false` did for the feed ("Unable to find an element with
+   * testID: activity-row-sess-1-artifacts", and the same for the task row).
    */
-  it('links a session card\'s pull request, and not its artifacts', async () => {
-    useBoardStore.setState((state) => {
-      const board = state.boardsByProjectId['project-1'];
-      const task = {
-        ...board.tasksById['task-1'],
-        pr_number: 42,
-        pr_url: 'https://github.com/example/repo/pull/42',
-        pr_state: 'open',
-        artifacts: [{ url: 'https://www.figma.com/design/one', name: 'Sign-in flow' }],
-      };
-      return { boardsByProjectId: { ...state.boardsByProjectId, 'project-1': { ...board, tasksById: { ...board.tasksById, 'task-1': task } } } };
-    });
-    await renderHome();
+  describe('the link row', () => {
+    const LINKED_TASK_FIELDS: Partial<BoardTaskWire> = {
+      pr_number: 42,
+      pr_url: 'https://github.com/example/repo/pull/42',
+      pr_state: 'open',
+      artifacts: [{ url: 'https://www.figma.com/design/AbC123xyz/Sign-in', name: 'Sign-in flow' }],
+    };
 
-    expect(screen.getByTestId('activity-row-sess-1-pr')).toHaveTextContent('#42Open');
-    expect(screen.queryByTestId('activity-row-sess-1-artifacts')).toBeNull();
+    function linkTaskOne(fields: Partial<BoardTaskWire>): void {
+      useBoardStore.setState((state) => {
+        const board = state.boardsByProjectId['project-1'];
+        const task = { ...board.tasksById['task-1'], ...fields };
+        return { boardsByProjectId: { ...state.boardsByProjectId, 'project-1': { ...board, tasksById: { ...board.tasksById, 'task-1': task } } } };
+      });
+    }
+
+    it('links a session card\'s artifacts and its pull request, the artifact in its tool\'s logo', async () => {
+      linkTaskOne(LINKED_TASK_FIELDS);
+      await renderHome();
+
+      expect(screen.getByTestId('activity-row-sess-1-artifacts')).toHaveTextContent('Sign-in flow');
+      expect(screen.getByTestId('activity-row-sess-1-artifacts-logo-mark')).toBeTruthy();
+      expect(screen.getByTestId('activity-row-sess-1-pr')).toHaveTextContent('#42Open');
+    });
+
+    it('links a sessionless card\'s artifacts and its pull request too', async () => {
+      useActivityStore.getState().reset();
+      linkTaskOne({ ...LINKED_TASK_FIELDS, session_id: null, resumable: true });
+      await renderHome();
+
+      expect(screen.getByTestId('task-row-task-1-artifacts')).toHaveTextContent('Sign-in flow');
+      expect(screen.getByTestId('task-row-task-1-pr')).toHaveTextContent('#42Open');
+    });
   });
 
   it('falls back to a minimal card when a session outlives its board task entry', async () => {
@@ -570,15 +590,17 @@ describe('TriageHomeScreen', () => {
     });
 
     /**
-     * Design screen 1 (decision A1): a workflow task's band names the workflow
-     * where the project would be, the project is still spoken, and the track is
-     * the task's own route, so a column the route skips is not drawn.
+     * A workflow task's band is two strips (task #184, decision C3): the
+     * project, then the workflow with its track, which is the task's own
+     * route, so a column the route skips is not drawn.
      *
      * Mutations seen failing: `workflow: null` in ActivityRow's strip (the
-     * workflow name was not found), and `buildJourneyTrack` without the route
-     * (four steps drawn, not three).
+     * workflow name was not found), `buildJourneyTrack` without the route
+     * (four steps drawn, not three), and `splitWorkflow: false` in
+     * ActivityRow's strip (one strip again: Received "Beta, Workflow Ship the
+     * checkout, In Progress, step 2 of 3").
      */
-    it('names the workflow in place of the project and draws only the route', async () => {
+    it('puts the workflow and only its route on a strip under the project', async () => {
       seedTwoProjectBoards();
       useBoardStore.setState((state) => {
         const board = state.boardsByProjectId['project-2'];
@@ -612,7 +634,10 @@ describe('TriageHomeScreen', () => {
 
       expect(screen.getByTestId('activity-row-sess-2-column-workflow-name')).toHaveTextContent('Ship the checkout');
       expect(screen.getByTestId('activity-row-sess-2-column-project')).toHaveTextContent('Beta');
-      expect(stripLabel('sess-2')).toBe('Beta, Workflow Ship the checkout, In Progress, step 2 of 3');
+      expect(stripLabel('sess-2')).toBe('Beta');
+      expect(screen.getByTestId('activity-row-sess-2-column-workflow-strip').props.accessibilityLabel).toBe(
+        'Workflow Ship the checkout, In Progress, step 2 of 3',
+      );
       expect(screen.getByTestId('activity-row-sess-2-column-track').children).toHaveLength(3);
       expect(screen.queryByTestId('activity-row-sess-2-column-step-p2-review-ahead')).toBeNull();
     });
@@ -2602,21 +2627,21 @@ describe('TriageHomeScreen', () => {
     });
 
     /**
-     * Design screen 1 (decision A1) on the sessionless card: a workflow task's
-     * band names the workflow where the project would be, the project is still
-     * spoken, and the track is the task's own route. A pause the phone did not
-     * watch draws this card, and the workflow's tasks are the ones that pause
-     * with it, so it must say so as the session's row does. The board has a
-     * Review column the route skips: with the route dropped it would be drawn
+     * The sessionless card's band is two strips too (task #184, decision C3):
+     * the project, then the workflow with only its route. A pause the phone did
+     * not watch draws this card, and the workflow's tasks are the ones that
+     * pause with it, so it must say so as the session's row does. The board has
+     * a Review column the route skips: with the route dropped it would be drawn
      * and the track would read four steps, not three.
      *
      * Mutations seen failing, one at a time: `workflow: null` in
      * SessionlessTaskRow's strip memo ("Unable to find an element with testID:
-     * task-row-task-1-column-workflow-name"), and `buildJourneyTrack` without
-     * the route there (the workflow name found, then the label read "step 2 of 4"
-     * where "step 2 of 3" was expected).
+     * task-row-task-1-column-workflow-name"), `buildJourneyTrack` without the
+     * route there (the label read "step 2 of 4" where "step 2 of 3" was
+     * expected), and `splitWorkflow: false` in that memo (one strip again:
+     * Received "Alpha, Workflow Ship the checkout, In Progress, step 2 of 3").
      */
-    it('names the project and its workflow and draws only the route, as a session\'s row does', async () => {
+    it('names the project and, on its own strip, its workflow and only the route, as a session\'s row does', async () => {
       makeTaskOneSessionless({
         resumable: true,
         swimlane_id: 'p1-doing',
@@ -2637,8 +2662,9 @@ describe('TriageHomeScreen', () => {
 
       expect(screen.getByTestId('task-row-task-1-column-workflow-name')).toHaveTextContent('Ship the checkout');
       expect(screen.getByTestId('task-row-task-1-column-project')).toHaveTextContent('Alpha');
-      expect(screen.getByTestId('task-row-task-1-column').props.accessibilityLabel).toBe(
-        'Alpha, Workflow Ship the checkout, In Progress, step 2 of 3',
+      expect(screen.getByTestId('task-row-task-1-column').props.accessibilityLabel).toBe('Alpha');
+      expect(screen.getByTestId('task-row-task-1-column-workflow-strip').props.accessibilityLabel).toBe(
+        'Workflow Ship the checkout, In Progress, step 2 of 3',
       );
       expect(screen.getByTestId('task-row-task-1-column-track').children).toHaveLength(3);
       expect(screen.queryByTestId('task-row-task-1-column-step-p1-review-ahead')).toBeNull();

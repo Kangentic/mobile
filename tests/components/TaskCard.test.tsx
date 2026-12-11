@@ -15,6 +15,7 @@ import {
   GitPullRequest,
   GitPullRequestClosed,
   GitPullRequestDraft,
+  Link2,
   LoaderCircle,
 } from 'lucide-react-native';
 import { ThemeProvider } from '@/components';
@@ -856,19 +857,44 @@ describe('TaskCard', () => {
     });
 
     it('names one artifact with no chevron, and several by the first with one', async () => {
-      await renderTaskCard({ links: { pullRequest: null, artifacts: { firstName: 'Sign-in flow', count: 1, onOpen: jest.fn() } } });
+      await renderTaskCard({ links: { pullRequest: null, artifacts: { firstName: 'Sign-in flow', firstPlatformId: null, count: 1, onOpen: jest.fn() } } });
       expect(screen.getByTestId(`${BASE_TEST_ID}-artifacts`)).toHaveTextContent('Sign-in flow');
       expect(lucideGlyphs(screen.getByTestId(`${BASE_TEST_ID}-artifacts`), ChevronDown)).toHaveLength(0);
 
-      await renderTaskCard({ links: { pullRequest: null, artifacts: { firstName: 'Redirect review', count: 2, onOpen: jest.fn() } } });
+      await renderTaskCard({ links: { pullRequest: null, artifacts: { firstName: 'Redirect review', firstPlatformId: null, count: 2, onOpen: jest.fn() } } });
       expect(screen.getByTestId(`${BASE_TEST_ID}-artifacts`)).toHaveTextContent('Redirect review');
       expect(lucideGlyphs(screen.getByTestId(`${BASE_TEST_ID}-artifacts`), ChevronDown)).toHaveLength(1);
+    });
+
+    /**
+     * Decision A1 (task #184): the artifact wears its tool's logo, the desktop
+     * card's `ArtifactPlatformLogo`, and the plain link icon for any other
+     * site. The pull request keeps its own glyph. Mutation seen failing:
+     * CardLinkRow handing the logo no platform ("Unable to find an element
+     * with testID: task-card-artifacts-logo-mark").
+     */
+    it('wears the first artifact\'s tool logo, and the pull request keeps its own glyph', async () => {
+      await renderTaskCard({
+        task: OPEN_PR,
+        links: { pullRequest: { onOpen: jest.fn() }, artifacts: { firstName: 'Checkout', firstPlatformId: 'figma', count: 1, onOpen: jest.fn() } },
+      });
+      const pill = screen.getByTestId(`${BASE_TEST_ID}-artifacts`);
+      expect(screen.getByTestId(`${BASE_TEST_ID}-artifacts-logo-mark`)).toBeTruthy();
+      expect(screen.queryByTestId(`${BASE_TEST_ID}-artifacts-logo-link`)).toBeNull();
+      expect(lucideGlyphs(pill, Link2)).toHaveLength(0);
+      expect(getLucideGlyph(screen.getByTestId(`${BASE_TEST_ID}-pr`), GitPullRequest)).toBeTruthy();
+    });
+
+    it('wears the plain link icon for a site with no logo', async () => {
+      await renderTaskCard({ links: { pullRequest: null, artifacts: { firstName: 'Notes', firstPlatformId: null, count: 1, onOpen: jest.fn() } } });
+      expect(screen.queryByTestId(`${BASE_TEST_ID}-artifacts-logo-mark`)).toBeNull();
+      expect(lucideGlyphs(screen.getByTestId(`${BASE_TEST_ID}-artifacts-logo-link`), Link2)).toHaveLength(1);
     });
 
     it('draws the artifacts before the pull request, as the desktop does, each an equal share', async () => {
       await renderTaskCard({
         task: OPEN_PR,
-        links: { pullRequest: { onOpen: jest.fn() }, artifacts: { firstName: 'Sign-in flow', count: 1, onOpen: jest.fn() } },
+        links: { pullRequest: { onOpen: jest.fn() }, artifacts: { firstName: 'Sign-in flow', firstPlatformId: null, count: 1, onOpen: jest.fn() } },
       });
       const renderOrder = screen.container.queryAll(() => true);
       const indexOf = (testID: string): number => renderOrder.indexOf(screen.getByTestId(testID));
@@ -911,7 +937,7 @@ describe('TaskCard', () => {
       const openArtifacts = jest.fn();
       await renderTaskCard({
         task: OPEN_PR,
-        links: { pullRequest: { onOpen: openPullRequest }, artifacts: { firstName: 'Sign-in flow', count: 2, onOpen: openArtifacts } },
+        links: { pullRequest: { onOpen: openPullRequest }, artifacts: { firstName: 'Sign-in flow', firstPlatformId: null, count: 2, onOpen: openArtifacts } },
       });
       const card = screen.getByTestId(BASE_TEST_ID);
       expect((card.props.accessibilityActions as { label: string }[]).map((action) => action.label)).toEqual(['Open artifacts', 'Open pull request']);
@@ -1380,6 +1406,32 @@ describe('TaskCard', () => {
       expect(stripOrder).toEqual([AUTOMATIONS_STRIP, `${BASE_TEST_ID}-column`]);
       expect(screen.getByTestId(`${BASE_TEST_ID}-column-workflow-name`)).toHaveTextContent('Ship the checkout');
       expect(screen.getByTestId(AUTOMATIONS_STRIP).props.accessibilityLabel).toBe(WORKFLOW_AUTOMATIONS_PAUSED_DESCRIPTION);
+    });
+
+    /**
+     * A held workflow card on the Agents feed (task #184, decision C3): three
+     * strips in the one bleed, the paused strip, then the project, then the
+     * workflow. Mutation seen failing: TaskCard not passing `splitWorkflow`
+     * through to the band left two.
+     */
+    it('stacks three strips on a held Agents workflow card, the workflow last', async () => {
+      await renderTaskCard({
+        task: boardTaskFixture({ automations_disabled: true, workflow: workflowWireFixture() }),
+        automationsDisabled: true,
+        columnStrip: {
+          column: null,
+          track: [],
+          projectName: 'storefront-web',
+          workflow: { title: 'Ship the checkout', colorSlot: 2, paused: false },
+          splitWorkflow: true,
+          waitingSinceMs: null,
+        },
+      });
+      const stripOrder = screen
+        .getByTestId(`${BASE_TEST_ID}-strips`)
+        .children.filter((child): child is TestInstance => typeof child !== 'string')
+        .map((child) => child.props.testID as string);
+      expect(stripOrder).toEqual([AUTOMATIONS_STRIP, `${BASE_TEST_ID}-column`, `${BASE_TEST_ID}-column-workflow-strip`]);
     });
   });
 });

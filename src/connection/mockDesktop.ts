@@ -2185,7 +2185,9 @@ export function initialTasks(): BoardTaskWire[] {
       // opening the Artifacts sheet.
       artifacts: [
         { url: 'https://claude.ai/artifact/mock-redirect-design-review', name: 'Redirect design review' },
-        { url: 'https://www.figma.com/design/mock-sign-in-flow', name: 'Sign-in flow' },
+        // A real-shaped file key: the desktop's Figma rule (src/lib/artifactPlatforms.ts) names
+        // only a link to a file, so a key-less path would draw the plain link icon.
+        { url: 'https://www.figma.com/design/Mk7SignInFlow/Sign-in-flow', name: 'Sign-in flow' },
       ],
       created_at: nowIso,
       updated_at: nowIso,
@@ -2688,9 +2690,11 @@ export function initialTasks2(): BoardTaskWire[] {
       updated_at: nowIso,
     }),
     // checkout-api's workflow tasks (protocol 0.21.0; see MOCK_WORKFLOWS).
-    // Every one is sessionless on purpose: the Agents feed lists only tasks
-    // with a session, so none of them reaches the feed's store screenshot, and
-    // the checkout-api board is never photographed.
+    // Every one is sessionless, and all but one stay off the Agents feed; the
+    // checkout-api board is never photographed. The one is the paused
+    // workflow's card that was working when it paused
+    // (MOCK_WORKFLOW_PAUSED_TASK_ID): its Resume on offer keeps it in the
+    // feed's `sessions` view, as a Paused card.
     ...MOCK_WORKFLOW_TASK_SEEDS.map((seed, seedIndex) =>
       mockTaskRow({
         id: seed.taskId,
@@ -2700,6 +2704,9 @@ export function initialTasks2(): BoardTaskWire[] {
         swimlane_id: seed.columnId,
         position: 10 + seedIndex,
         automations_disabled: false,
+        ...(seed.pausedSessionId !== undefined
+          ? { agent: 'claude', session_id: null, paused: true, resumable: true, paused_session_id: seed.pausedSessionId, paused_by: 'held' }
+          : {}),
         created_at: nowIso,
         updated_at: nowIso,
       }),
@@ -2748,7 +2755,44 @@ interface MockWorkflowTaskSeed {
    * true in To Do or Done, which `mockWorkflowWire` enforces as the desktop does.
    */
   stopped: boolean;
+  /**
+   * The conversation its workflow's pause suspended, for the one card that had
+   * an agent running when the workflow paused (see MOCK_WORKFLOW_PAUSED_TASK_ID).
+   */
+  pausedSessionId?: string;
 }
+
+/**
+ * The paused workflow's card that was working when the workflow paused. The
+ * desktop's workflow pause pauses each member's session as a person's Pause
+ * does (`pauseTaskSession`, no `suspendedBy`, so `held`), which leaves a
+ * Paused card on the Agents feed. It is the feed's one workflow card, so the
+ * demo shows a workflow card's two strips there (task #184, decision C3).
+ * While the workflow is paused the phone offers no Resume on the card, only
+ * View workflow, because the desktop refuses to resume one task of a paused
+ * workflow (`useResumeOffer`). The mock's workflow Resume only flips the
+ * workflow's state, so unlike the desktop's it leaves this card paused, and
+ * its own Resume then picks the conversation back up.
+ */
+const MOCK_WORKFLOW_PAUSED_TASK_ID = 'mock-task-wf-euro';
+const MOCK_WORKFLOW_PAUSED_SESSION_ID = 'mock-session-wf-euro';
+
+/**
+ * That card's conversation. Like the blocked start's, it is not in
+ * MOCK_STATIC_SESSIONS: nothing answers under a paused conversation's id until
+ * a Resume binds a successor to it.
+ */
+const MOCK_WORKFLOW_PAUSED_STATIC_SESSION: MockStaticSessionSpec = {
+  sessionId: MOCK_WORKFLOW_PAUSED_SESSION_ID,
+  taskId: MOCK_WORKFLOW_PAUSED_TASK_ID,
+  userText: 'Plan the euro pricing for the catalog, starting with the twenty best sellers.',
+  assistantText: 'Pulled the twenty best sellers and the competitor list. Twelve already have a euro price on a competitor site to anchor against.',
+  replyText: 'Picking the euro plan back up from the eight best sellers with no competitor price.',
+  scrollback: '',
+  model: MOCK_MODEL_SONNET,
+  usedTokens: 7_000,
+  activityState: 'idle',
+};
 
 export const MOCK_WORKFLOW_TASK_SEEDS: readonly MockWorkflowTaskSeed[] = [
   {
@@ -2829,6 +2873,7 @@ export const MOCK_WORKFLOW_TASK_SEEDS: readonly MockWorkflowTaskSeed[] = [
     route: ['lane2-planning', 'lane2-executing'],
     waitsFor: [],
     stopped: false,
+    pausedSessionId: MOCK_WORKFLOW_PAUSED_SESSION_ID,
   },
 ];
 
@@ -3994,6 +4039,16 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
       {
         spec: MOCK_BLOCKED_START_STATIC_SESSION,
         transcript: staticSessionSeedTranscript(MOCK_BLOCKED_START_STATIC_SESSION),
+        revision: 1,
+        usageReported: true,
+      },
+    ],
+    // The paused workflow's card (see MOCK_WORKFLOW_PAUSED_TASK_ID), paused when its workflow was.
+    [
+      MOCK_WORKFLOW_PAUSED_TASK_ID,
+      {
+        spec: MOCK_WORKFLOW_PAUSED_STATIC_SESSION,
+        transcript: staticSessionSeedTranscript(MOCK_WORKFLOW_PAUSED_STATIC_SESSION),
         revision: 1,
         usageReported: true,
       },

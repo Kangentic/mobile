@@ -17,13 +17,15 @@ import { openArtifactLink } from '../artifacts/taskArtifactLinks';
  * board. Null draws no row: nothing to show, or an archived task, whose card is
  * the desktop's compact Done card.
  *
- * `artifacts: false` leaves the artifacts off, as the desktop's Agent Monitor
- * card does, whose one link is the pull request.
+ * The Agents feed and the Board draw the same links, as the desktop's board
+ * card does (task #184, which overruled #180's "pull request only" for Agents
+ * cards: the owner reads the phone's card against the desktop's board card, not
+ * its Agent Monitor card).
  *
  * A link the OS refuses does nothing here, as on the completed task's strip: a
  * card has no error line, and the long-press hub's own rows have one.
  */
-export function useCardLinks(task: BoardTaskWire, projectId: string, { artifacts: withArtifacts }: { artifacts: boolean }): CardLinks | null {
+export function useCardLinks(task: BoardTaskWire, projectId: string): CardLinks | null {
   const router = useRouter();
   const showPullRequests = useBoardStore((state) => selectShowTaskPullRequests(state, projectId));
   const showArtifacts = useBoardStore((state) => selectShowTaskArtifacts(state, projectId));
@@ -31,10 +33,7 @@ export function useCardLinks(task: BoardTaskWire, projectId: string, { artifacts
 
   const prUrl = httpsUrlOrNull(task.pr_url);
   const hasPullRequest = live && showPullRequests && (task.pr_number !== null || prUrl !== null);
-  const artifactLinks = useMemo(
-    () => (live && withArtifacts && showArtifacts ? openableArtifacts(task.artifacts) : []),
-    [live, withArtifacts, showArtifacts, task.artifacts],
-  );
+  const artifactLinks = useMemo(() => (live && showArtifacts ? openableArtifacts(task.artifacts) : []), [live, showArtifacts, task.artifacts]);
 
   const openPullRequest = useCallback(() => {
     if (prUrl !== null) openLink(prUrl, 'card-links');
@@ -53,7 +52,10 @@ export function useCardLinks(task: BoardTaskWire, projectId: string, { artifacts
     if (!hasPullRequest && artifactLinks.length === 0) return null;
     return {
       pullRequest: hasPullRequest ? { onOpen: prUrl === null ? null : openPullRequest } : null,
-      artifacts: artifactLinks.length > 0 ? { firstName: artifactLinks[0].name, count: artifactLinks.length, onOpen: openArtifacts } : null,
+      artifacts:
+        artifactLinks.length > 0
+          ? { firstName: artifactLinks[0].name, firstPlatformId: artifactLinks[0].platformId, count: artifactLinks.length, onOpen: openArtifacts }
+          : null,
     };
   }, [hasPullRequest, prUrl, artifactLinks, openPullRequest, openArtifacts]);
 }

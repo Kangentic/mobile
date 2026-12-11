@@ -714,8 +714,8 @@ const ActivityRow = React.memo(function ActivityRow({
   // board loads, so a row never draws its labels late.
   const showPriority = useBoardStore((state) => selectShowTaskPriority(state, entry.projectId));
   const showLabels = useBoardStore((state) => selectShowTaskLabels(state, entry.projectId));
-  // The pull request alone, as the desktop's Agent Monitor card.
-  const cardLinks = useCardLinks(task, entry.projectId, { artifacts: false });
+  // The desktop board card's links: the artifacts and the pull request.
+  const cardLinks = useCardLinks(task, entry.projectId);
 
   /**
    * Which of the desktop card's states this row is in (cardSessionDisplay):
@@ -737,8 +737,9 @@ const ActivityRow = React.memo(function ActivityRow({
   // the touch stand-in for the desktop card's "Idle for 4m" tooltip, so it
   // shows exactly where that tooltip exists: a running session waiting on you.
   const waitingSinceMs = isRunning ? selectWaitingSince(entry) : null;
-  // A workflow task's band names its project and then its workflow, and its
-  // track is the task's own route, so a column the route skips is not drawn.
+  // A workflow task's band is two strips (task #184, C3): its project and the
+  // wait, then its workflow and its track, which is the task's own route, so a
+  // column the route skips is not drawn.
   const workflow = locatedTask?.workflow ?? null;
   const columnStrip = useMemo(
     () => ({
@@ -746,6 +747,7 @@ const ActivityRow = React.memo(function ActivityRow({
       track: buildJourneyTrack(boardColumns ?? [], column?.id ?? null, workflow?.route ?? null),
       projectName,
       workflow: workflowStripLabel(workflow),
+      splitWorkflow: true,
       waitingSinceMs,
     }),
     [column, boardColumns, projectName, waitingSinceMs, workflow],
@@ -1014,6 +1016,7 @@ const SessionlessTaskRow = React.memo(function SessionlessTaskRow({
       track: buildJourneyTrack(boardColumns ?? [], column?.id ?? null, workflow?.route ?? null),
       projectName,
       workflow: workflowStripLabel(workflow),
+      splitWorkflow: true,
       waitingSinceMs: null,
     }),
     [column, boardColumns, projectName, workflow],
@@ -1023,7 +1026,7 @@ const SessionlessTaskRow = React.memo(function SessionlessTaskRow({
   const priorityScale = useBoardStore((state) => selectPriorityScale(state, projectId));
   const showPriority = useBoardStore((state) => selectShowTaskPriority(state, projectId));
   const showLabels = useBoardStore((state) => selectShowTaskLabels(state, projectId));
-  const cardLinks = useCardLinks(task, projectId, { artifacts: false });
+  const cardLinks = useCardLinks(task, projectId);
 
   const openTask = useCallback(() => {
     // An open of the task, for the resume on open (protocol 0.28.0): a paused

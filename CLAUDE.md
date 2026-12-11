@@ -223,8 +223,9 @@ src/
   components/     # Design system primitives (incl. the shared SegmentedSwitcher) + brand/ (Overseer,
                   #   Brandmark, EmptyState), motion/ (presets, Skeleton, PressScale), conversation/
                   #   cells and prompt cards, terminal/ xterm pane + quick keys, board/ cards and
-                  #   column chips, composer/, diff/ cells, and NotGrantedNotice (the "Boards are
-                  #   off" / "Agent output is off" line a narrowed phone reads, protocol 0.33.0)
+                  #   column chips, composer/, diff/ cells, NotGrantedNotice (the "Boards are
+                  #   off" / "Agent output is off" line a narrowed phone reads, protocol 0.33.0),
+                  #   and ArtifactPlatformLogo (a link's tool logo, or the plain link icon)
   brand/          # Generated brand data (brandmark XML, Overseer frames + motion sequences,
                   #   activity mark shapes + spin/march timing, the priority meter's bar
                   #   numbers from meter.json) - syncBranding.mjs owns them
@@ -383,9 +384,11 @@ src/
                   #   protocol 0.28.0 card rules ported from the desktop: queuePlace, priority,
                   #   startBlocked and taskArtifacts, and protocol 0.29.0's pausedBy (who paused
                   #   a task, in the desktop's words); plus priorityMeter, the equal-bar meter's
-                  #   rules from @kangentic/branding's meter.json, kangentic #1160; and
+                  #   rules from @kangentic/branding's meter.json, kangentic #1160;
                   #   mobilePermissions, the desktop dialog's names for each permission and
-                  #   level, protocol 0.33.0, read by the Devices screen's Permissions row)
+                  #   level, protocol 0.33.0, read by the Devices screen's Permissions row; and
+                  #   artifactPlatforms + artifactPlatformMarks, the desktop's link-to-tool
+                  #   table and its one-color logos, ported verbatim for a link's logo, task #184)
 tests/
   unit/           # vitest (pure TS, no RN runtime) - includes the loopback-transport + stub-desktop-peer helpers
   components/     # Jest + React Native Testing Library

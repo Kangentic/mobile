@@ -39,6 +39,7 @@ export {
   type OverseerOneShotAnimation,
 } from './brand/Overseer';
 export { Brandmark, type BrandmarkProps, type BrandmarkVariant } from './brand/Brandmark';
+export { ArtifactPlatformLogo, type ArtifactPlatformLogoProps } from './ArtifactPlatformLogo';
 export { EmptyState, type EmptyStateProps } from './brand/EmptyState';
 export { BOARDS_OFF_MESSAGE, NotGrantedNotice, SESSION_OUTPUT_OFF_MESSAGE, type NotGrantedNoticeProps } from './NotGrantedNotice';
 export { useMotionPresets, type MotionPresets } from './motion/presets';

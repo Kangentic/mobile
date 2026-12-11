@@ -66,6 +66,17 @@ describe('openableArtifacts', () => {
     expect(links[BOARD_TASK_ARTIFACTS_WIRE_MAX - 1].name).toBe(`Link ${BOARD_TASK_ARTIFACTS_WIRE_MAX - 1}`);
   });
 
+  // Decision A1 (task #184): each link carries the tool it lives in, for its
+  // logo. Mutation seen failing: `platformId: null` in openableArtifacts.
+  it('names the tool each link lives in, and none for any other site', () => {
+    const links = openableArtifacts([
+      artifact('https://www.figma.com/design/AbC123xyz/Checkout', 'Design'),
+      artifact('https://claude.ai/artifact/0f3c2a', 'Page'),
+      artifact('https://example.com/notes', 'Notes'),
+    ]);
+    expect(links.map((link) => link.platformId)).toEqual(['figma', 'claude', null]);
+  });
+
   it('falls back to the host when the name is blank', () => {
     expect(openableArtifacts([artifact('https://www.figma.com/file/1', '   ')])[0].name).toBe('figma.com');
   });

@@ -156,7 +156,7 @@ export const BoardTaskCard = React.memo(function BoardTaskCard({
   const streamGranted = useGranted('read-stream');
   const lastMessage = streamGranted ? (activityEntry?.messagePreview ?? null) : null;
   const bodyText = running ? (lastMessage ?? descriptionPreview) : variant === 'canvas' ? '' : descriptionPreview;
-  const cardLinks = useCardLinks(task, projectId, { artifacts: true });
+  const cardLinks = useCardLinks(task, projectId);
 
   const column = useMemo(
     () => boardColumns.find((candidate) => candidate.id === task.swimlane_id) ?? null,
