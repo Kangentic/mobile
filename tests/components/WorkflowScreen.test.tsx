@@ -130,6 +130,8 @@ function seedBoard(workflowState = 'running', swimlaneOf: Record<string, string>
         attachmentsOffered: false,
         showTaskPriority: true,
         showTaskLabels: true,
+        showTaskPullRequests: true,
+        showTaskArtifacts: true,
         priorities: null,
       },
     },
@@ -430,7 +432,7 @@ describe('WorkflowScreen', () => {
        */
       it('draws no description on a card without a running agent, and the agent\'s last line on one with', async () => {
         patchHomeRows({
-          'task-b': { description: 'Plan the cart schema.' },
+          'task-b': { description: 'Plan the cart schema.', pr_number: 42, pr_url: 'https://github.com/example/repo/pull/42' },
           'task-d': { description: 'Draft the receipts template.' },
         });
         useActivityStore.getState().applyActivityEvent({
@@ -445,6 +447,8 @@ describe('WorkflowScreen', () => {
         expect(screen.queryByText('Draft the receipts template.')).toBeNull();
         expect(screen.getByTestId('workflow-card-task-b-snippet')).toHaveTextContent('Wiring the cart totals.');
         expect(screen.queryByText('Plan the cart schema.')).toBeNull();
+        // The desktop's canvas card draws no link row.
+        expect(screen.queryByTestId('workflow-card-task-b-links')).toBeNull();
       });
 
       /**
@@ -592,8 +596,9 @@ describe('WorkflowScreen', () => {
      * offers Resume. Both sides still say running, so only the read's shown
      * state tells.
      *
-     * Mutation seen failing: the header reading `storedState`: "Unable to find
-     * an element with testID: workflow-resume".
+     * Mutations seen failing: the header reading `storedState` ("Unable to find
+     * an element with testID: workflow-resume"), and its press alone reading it
+     * (the control called with 'pause').
      */
     it('offers Resume, with the circled play, when every agent of a running workflow is paused', async () => {
       seedBoard('running');
@@ -602,6 +607,9 @@ describe('WorkflowScreen', () => {
 
       expect(screen.queryByTestId('workflow-pause')).toBeNull();
       expect(getLucideGlyph(screen.getByTestId('workflow-resume'), CirclePlay)).toBeTruthy();
+
+      await fireEvent.press(screen.getByTestId('workflow-resume'));
+      expect(mockControlWorkflow).toHaveBeenLastCalledWith('resume', HOME_PROJECT_ID, WORKFLOW_ID);
     });
 
     /** The read is older than the rows here, so what it showed no longer counts. */

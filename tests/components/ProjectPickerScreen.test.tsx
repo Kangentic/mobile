@@ -192,6 +192,8 @@ describe('ProjectPickerScreen per-project agent counts', () => {
           attachmentsOffered: false,
           showTaskPriority: true,
           showTaskLabels: true,
+          showTaskPullRequests: true,
+          showTaskArtifacts: true,
           priorities: null,
         },
       },
@@ -211,7 +213,7 @@ describe('ProjectPickerScreen per-project agent counts', () => {
       .applySnapshot('session-1', 'task-1', 'project-1', streamSnapshotFixture({ activity: { state: 'thinking', reason: null } }));
   }
 
-  function observeCommandTerminal(state: 'thinking' | 'permission'): void {
+  function observeCommandTerminal(state: 'thinking' | 'permission' | 'idle'): void {
     useActivityStore.getState().registerCommandTerminal('terminal-1', 'project-2');
     useActivityStore
       .getState()
@@ -237,6 +239,14 @@ describe('ProjectPickerScreen per-project agent counts', () => {
 
     expect(screen.getByTestId('board-project-project-2').props.accessibilityLabel).toBe('Beta, 1 working');
     expect(screen.getByTestId('board-project-project-1').props.accessibilityLabel).toBe('Alpha, current project');
+  });
+
+  /** The desktop counts its terminals apart from its agents. Mutation seen failing: the `command-terminal` test dropped from `countFor`. */
+  it('counts no Command Terminal that is at rest', async () => {
+    observeCommandTerminal('idle');
+    await renderProjectPicker();
+
+    expect(screen.getByTestId('board-project-project-2').props.accessibilityLabel).toBe('Beta');
   });
 
   function seedProjectOneTasks(tasks: BoardTaskWire[]): void {

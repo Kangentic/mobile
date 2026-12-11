@@ -6,19 +6,20 @@ import type { BoardTaskWire } from '@kangentic/protocol';
 import * as Reanimated from 'react-native-reanimated';
 import {
   Ban,
+  ChevronDown,
+  CircleCheck,
   CircleExclamationPoint,
   CirclePause,
   Clock,
   GitMerge,
-  GitMergeConflict,
   GitPullRequest,
   GitPullRequestClosed,
   GitPullRequestDraft,
   LoaderCircle,
-  type LucideIcon,
 } from 'lucide-react-native';
 import { ThemeProvider } from '@/components';
 import { ScreenMotionOverride } from '@/components/motion/ScreenMotion';
+import { hexWithAlpha } from '@/components/theme/color';
 import { darkTerminalTheme } from '@/components/theme/tokens';
 import { TaskCard, type TaskCardProps } from '@/components/board/TaskCard';
 import { AUTOMATIONS_PAUSED_DESCRIPTION, WORKFLOW_AUTOMATIONS_PAUSED_DESCRIPTION } from '@/components/board/CardStrip';
@@ -72,6 +73,7 @@ describe('TaskCard', () => {
   it('every sub-part testID is queryable - regression guard for lucide forwarding testID as the web-only data-testid, which RNTL cannot select unless the glyph is wrapped', async () => {
     await renderTaskCard({
       task: boardTaskFixture({ pr_number: 42 }),
+      links: { pullRequest: { onOpen: null }, artifacts: null },
       statusKind: 'working',
       showTicketNumbers: true,
       sessionDisplay: { kind: 'running', resuming: false },
@@ -116,9 +118,10 @@ describe('TaskCard', () => {
     expect(screen.getByTestId(`${BASE_TEST_ID}-usage`)).toBeTruthy();
   });
 
-  it('showMetaRow={false} suppresses the labels row and the PR icon - its only coverage, since no caller passes this yet', async () => {
+  it('showMetaRow={false} suppresses the labels row and the link row - its only coverage, since no caller passes this yet', async () => {
     await renderTaskCard({
       task: boardTaskFixture({ pr_number: 42, labels: ['backend', 'p0'] }),
+      links: { pullRequest: { onOpen: null }, artifacts: null },
       showMetaRow: false,
     });
 
@@ -788,140 +791,146 @@ describe('TaskCard', () => {
     });
   });
 
-  describe('PR chip (icon only: shape is the state, color the verdict)', () => {
-    /** The glyph drawn inside the chip's wrapper, by its lucide component type. */
-    function prChipGlyph(glyphType: LucideIcon): TestInstance {
-      return getLucideGlyph(screen.getByTestId(`${BASE_TEST_ID}-pr`), glyphType);
+  /**
+   * The desktop card's link row (kangentic #1317, #1342; task #180 item 13):
+   * the artifacts and then the pull request, under the title, each an equal
+   * share. What each PR state looks like is `prCardPresentation`'s, pinned in
+   * its own unit test; these pin that the card draws it.
+   */
+  describe('the link row', () => {
+    const OPEN_PR = boardTaskFixture({ pr_number: 42, pr_url: 'https://github.com/example/repo/pull/42', pr_state: 'open', pr_merge_readiness: 'ready' });
+
+    function pillStyle(testID: string): ViewStyle {
+      return StyleSheet.flatten(screen.getByTestId(testID).props.style as StyleProp<ViewStyle>) ?? {};
     }
 
-    it('draws the merge-conflict icon in the conflict color, and no word, for a conflicting open PR', async () => {
-      await renderTaskCard({
-        task: boardTaskFixture({ pr_number: 42, pr_state: 'open', pr_merge_readiness: 'conflicting' }),
-      });
-
-      expect(prChipGlyph(GitMergeConflict).props.stroke).toBe(darkTerminalTheme.colors.conflict);
-      expect(screen.queryByText('conflicts')).toBeNull();
+    it('draws no row for a card with no links', async () => {
+      await renderTaskCard({ task: OPEN_PR, links: null });
+      expect(screen.queryByTestId(`${BASE_TEST_ID}-links`)).toBeNull();
     });
 
-    it('draws the ready verdict as the PR icon in green, and no word', async () => {
-      await renderTaskCard({
-        task: boardTaskFixture({ pr_number: 42, pr_state: 'open', pr_merge_readiness: 'ready' }),
-      });
+    it('draws the number, the state icon and the word, in the state\'s color', async () => {
+      await renderTaskCard({ task: OPEN_PR, links: { pullRequest: { onOpen: jest.fn() }, artifacts: null } });
 
-      expect(prChipGlyph(GitPullRequest).props.stroke).toBe(darkTerminalTheme.colors.success);
-      expect(screen.queryByText('ready')).toBeNull();
+      const pill = screen.getByTestId(`${BASE_TEST_ID}-pr`);
+      expect(pill).toHaveTextContent('#42Ready');
+      expect(getLucideGlyph(pill, GitPullRequest).props.stroke).toBe(darkTerminalTheme.colors.success);
+      expect(getLucideGlyph(pill, CircleCheck).props.stroke).toBe(darkTerminalTheme.colors.success);
+      expect(pillStyle(`${BASE_TEST_ID}-pr`)).toMatchObject({
+        backgroundColor: hexWithAlpha(darkTerminalTheme.colors.success, 0.1),
+        borderColor: hexWithAlpha(darkTerminalTheme.colors.success, 0.2),
+      });
     });
 
-    it('draws failing checks as the PR icon in the conflict color, never the conflict icon', async () => {
-      // The desktop's `failing` (0df5c318a) shares `conflicting`'s "an agent
-      // can fix it" tint but keeps the plain PR shape, so the shape alone tells
-      // a failed check from a merge conflict. Before this row existed the
-      // verdict degraded to plain open: a PR with red CI drew the quiet
-      // secondary icon, which is the stroke this test fails on without it.
-      await renderTaskCard({
-        task: boardTaskFixture({ pr_number: 42, pr_state: 'open', pr_merge_readiness: 'failing' }),
-      });
-
-      expect(prChipGlyph(GitPullRequest).props.stroke).toBe(darkTerminalTheme.colors.conflict);
-      expect(lucideGlyphs(screen.getByTestId(`${BASE_TEST_ID}-pr`), GitMergeConflict)).toHaveLength(0);
-      expect(screen.queryByText('checks failing')).toBeNull();
-    });
-
-    it('draws an open PR with no verdict in the quiet secondary color, so green can only mean ready', async () => {
-      await renderTaskCard({
-        task: boardTaskFixture({ pr_number: 42, pr_state: 'open', pr_merge_readiness: null }),
-      });
-
-      expect(prChipGlyph(GitPullRequest).props.stroke).toBe(darkTerminalTheme.colors.textSecondary);
-      expect(screen.queryByText('open')).toBeNull();
-    });
-
-    it('reads an open PR whose wire omits the readiness field entirely as plain open', async () => {
-      // `pr_merge_readiness` became OPTIONAL in protocol 0.13.1, so a desktop
-      // may leave the key off rather than send null. Every other undefined
-      // case in this change is a literal handed straight to the presentation
-      // helpers; this is the only one that travels the real production path,
-      // reading an absent key off a BoardTaskWire inside the card.
-      //
-      // The key is DELETED rather than set to undefined on purpose: an
-      // explicit `pr_merge_readiness: undefined` is not the same object shape
-      // the wire produces, and `boardTaskFixture` defaults the field to null.
-      // The `delete` below also only compiles because the field is optional,
-      // so this line fails to build against 0.13.0.
-      //
-      // Unlike the undefined cases in tests/unit/prChipPresentation.test.ts,
-      // this one IS falsifiable: resolving the undefined arm of
-      // `presentationForReadiness` to the `ready` entry paints this chip green,
-      // which the color assertion catches. That is what proves the absent key
-      // actually travels to the reader rather than being normalised somewhere
-      // on the way in.
-      //
-      // The accessibilityLabel assertion covers the card's OTHER production
-      // call site (`prChipAccessibilityLabel`), which the rest of this block
-      // exercises but never asserts on. Making that function's absent-verdict
-      // branch return `'Pull request'` only when `prMergeReadiness ===
-      // undefined` leaves the color green-free and reddens only this line.
-      const task = boardTaskFixture({ pr_number: 42, pr_state: 'open' });
+    it('reads the readiness off a row that omits the field as plain open', async () => {
+      // The key is DELETED, not set to undefined: that is the shape the wire
+      // really sends, since the field is optional from protocol 0.13.1.
+      const task = boardTaskFixture({ pr_number: 42, pr_url: 'https://github.com/example/repo/pull/42', pr_state: 'open' });
       delete task.pr_merge_readiness;
-      expect('pr_merge_readiness' in task).toBe(false);
+      await renderTaskCard({ task, links: { pullRequest: { onOpen: jest.fn() }, artifacts: null } });
 
-      await renderTaskCard({ task });
-
-      expect(prChipGlyph(GitPullRequest).props.stroke).toBe(darkTerminalTheme.colors.textSecondary);
-      expect(screen.getByTestId(`${BASE_TEST_ID}-pr`).props.accessibilityLabel).toBe('Pull request open');
+      expect(screen.getByTestId(`${BASE_TEST_ID}-pr`)).toHaveTextContent('#42Open');
     });
 
-    it('never shows a stale verdict on a merged PR: the merge icon, never the ready green', async () => {
-      // The desktop stops refreshing readiness once a PR lands, so this is
-      // what the wire really looks like afterwards.
-      await renderTaskCard({
-        task: boardTaskFixture({ pr_number: 103, pr_state: 'merged', pr_merge_readiness: 'ready' }),
-      });
-
-      expect(prChipGlyph(GitMerge).props.stroke).toBe(darkTerminalTheme.colors.info);
-      expect(screen.queryByText('ready')).toBeNull();
-    });
-
-    /**
-     * The card maps each presentation glyph name onto a lucide component, a
-     * mapping the pure-function tests cannot reach: swapping two cases of that
-     * switch leaves every `prChipPresentation` assertion green. Closed is a
-     * crossed-out pull request in the danger tone, draft a dashed one in the
-     * muted tone, and neither wears the open PR's icon.
-     */
     it.each([
-      ['closed', GitPullRequestClosed, darkTerminalTheme.colors.danger],
-      ['draft', GitPullRequestDraft, darkTerminalTheme.colors.textMuted],
-    ] as const)('draws the %s state as its own icon in its own tone, never the open PR icon', async (prState, expectedGlyph, expectedColor) => {
+      ['merged', GitMerge, darkTerminalTheme.colors.merged, '#42Merged'],
+      ['closed', GitPullRequestClosed, darkTerminalTheme.colors.textSecondary, '#42Closed'],
+      ['draft', GitPullRequestDraft, darkTerminalTheme.colors.textSecondary, '#42Draft'],
+    ] as const)('draws a %s pull request as its own glyph, and never its stale verdict', async (prState, glyph, color, text) => {
       await renderTaskCard({
-        task: boardTaskFixture({ pr_number: 42, pr_state: prState, pr_merge_readiness: 'ready' }),
+        task: boardTaskFixture({ pr_number: 42, pr_url: 'https://github.com/example/repo/pull/42', pr_state: prState, pr_merge_readiness: 'ready' }),
+        links: { pullRequest: { onOpen: jest.fn() }, artifacts: null },
       });
 
-      expect(prChipGlyph(expectedGlyph).props.stroke).toBe(expectedColor);
-      expect(lucideGlyphs(screen.getByTestId(`${BASE_TEST_ID}-pr`), GitPullRequest)).toHaveLength(0);
+      const pill = screen.getByTestId(`${BASE_TEST_ID}-pr`);
+      expect(getLucideGlyph(pill, glyph).props.stroke).toBe(color);
+      expect(lucideGlyphs(pill, CircleCheck)).toHaveLength(0);
+      expect(pill).toHaveTextContent(text);
     });
 
-    it('reaches a screen reader as its own node, carrying the freshness caveat', async () => {
-      // The Card around this is pressable, so an `accessible` View nested
-      // inside it could have been collapsed into the card's own label. This
-      // asserts the node actually resolves rather than assuming it does.
-      await renderTaskCard({
-        task: boardTaskFixture({ pr_number: 42, pr_state: 'open', pr_merge_readiness: 'blocked' }),
-      });
+    it('says the number, the state and how fresh it is to a screen reader', async () => {
+      await renderTaskCard({ task: OPEN_PR, links: { pullRequest: { onOpen: jest.fn() }, artifacts: null } });
+      expect(screen.getByTestId(`${BASE_TEST_ID}-pr`).props.accessibilityLabel).toBe(
+        `Pull request #42 ready to merge, ${PR_READINESS_FRESHNESS_CAVEAT}`,
+      );
+    });
 
-      expect(screen.getByLabelText(new RegExp(PR_READINESS_FRESHNESS_CAVEAT))).toBeTruthy();
+    it('names one artifact with no chevron, and several by the first with one', async () => {
+      await renderTaskCard({ links: { pullRequest: null, artifacts: { firstName: 'Sign-in flow', count: 1, onOpen: jest.fn() } } });
+      expect(screen.getByTestId(`${BASE_TEST_ID}-artifacts`)).toHaveTextContent('Sign-in flow');
+      expect(lucideGlyphs(screen.getByTestId(`${BASE_TEST_ID}-artifacts`), ChevronDown)).toHaveLength(0);
+
+      await renderTaskCard({ links: { pullRequest: null, artifacts: { firstName: 'Redirect review', count: 2, onOpen: jest.fn() } } });
+      expect(screen.getByTestId(`${BASE_TEST_ID}-artifacts`)).toHaveTextContent('Redirect review');
+      expect(lucideGlyphs(screen.getByTestId(`${BASE_TEST_ID}-artifacts`), ChevronDown)).toHaveLength(1);
+    });
+
+    it('draws the artifacts before the pull request, as the desktop does, each an equal share', async () => {
+      await renderTaskCard({
+        task: OPEN_PR,
+        links: { pullRequest: { onOpen: jest.fn() }, artifacts: { firstName: 'Sign-in flow', count: 1, onOpen: jest.fn() } },
+      });
+      const renderOrder = screen.container.queryAll(() => true);
+      const indexOf = (testID: string): number => renderOrder.indexOf(screen.getByTestId(testID));
+      expect(indexOf(`${BASE_TEST_ID}-artifacts`)).toBeLessThan(indexOf(`${BASE_TEST_ID}-pr`));
+      for (const testID of [`${BASE_TEST_ID}-artifacts`, `${BASE_TEST_ID}-pr`]) {
+        expect(pillStyle(testID)).toMatchObject({ flexGrow: 1, flexShrink: 1, flexBasis: 0 });
+      }
+    });
+
+    it('opens the pill\'s own link on a tap and the card\'s menu on a hold, never the card', async () => {
+      const onPress = jest.fn();
+      const onLongPress = jest.fn();
+      const onOpen = jest.fn();
+      await renderTaskCard({ task: OPEN_PR, onPress, onLongPress, links: { pullRequest: { onOpen }, artifacts: null } });
+
+      await fireEvent.press(screen.getByTestId(`${BASE_TEST_ID}-pr`));
+      expect(onOpen).toHaveBeenCalledTimes(1);
+      expect(onPress).not.toHaveBeenCalled();
+
+      await fireEvent(screen.getByTestId(`${BASE_TEST_ID}-pr`), 'longPress');
+      expect(onLongPress).toHaveBeenCalledTimes(1);
+    });
+
+    it('gives the 22 pt pill a 44 pt touch area', async () => {
+      await renderTaskCard({ task: OPEN_PR, links: { pullRequest: { onOpen: jest.fn() }, artifacts: null } });
+      const pill = screen.getByTestId(`${BASE_TEST_ID}-pr`);
+      expect((pillStyle(`${BASE_TEST_ID}-pr`).minHeight as number) + pill.props.hitSlop.top + pill.props.hitSlop.bottom).toBe(44);
+    });
+
+    it('draws a pull request with no https link, and does not press', async () => {
+      const onPress = jest.fn();
+      await renderTaskCard({ task: boardTaskFixture({ pr_number: 42, pr_state: 'open' }), onPress, links: { pullRequest: { onOpen: null }, artifacts: null } });
+      expect(screen.getByTestId(`${BASE_TEST_ID}-pr`)).toHaveTextContent('#42Open');
+      expect(screen.getByTestId(`${BASE_TEST_ID}-pr`).props.accessibilityRole).toBeUndefined();
+      expect(screen.getByTestId(BASE_TEST_ID).props.accessibilityActions).toBeUndefined();
+    });
+
+    it('offers each link as an action on the card, which is one node to VoiceOver', async () => {
+      const openPullRequest = jest.fn();
+      const openArtifacts = jest.fn();
+      await renderTaskCard({
+        task: OPEN_PR,
+        links: { pullRequest: { onOpen: openPullRequest }, artifacts: { firstName: 'Sign-in flow', count: 2, onOpen: openArtifacts } },
+      });
+      const card = screen.getByTestId(BASE_TEST_ID);
+      expect((card.props.accessibilityActions as { label: string }[]).map((action) => action.label)).toEqual(['Open artifacts', 'Open pull request']);
+
+      await fireEvent(card, 'accessibilityAction', { nativeEvent: { actionName: 'open-pull-request' } });
+      expect(openPullRequest).toHaveBeenCalledTimes(1);
+      expect(openArtifacts).not.toHaveBeenCalled();
     });
   });
 
   /**
    * The title row since kangentic #1160 (task #159): status mark, title, `#N`,
-   * the priority meter, then the PR glyph, each drawn only when it applies, as
-   * the desktop's `task-card-priority.spec.ts` pins its own row. Mutations seen
+   * then the priority meter, each drawn only when it applies, as the desktop's
+   * `task-card-priority.spec.ts` pins its own row. Mutations seen
    * failing: the meter rendered ahead of `#N` (every order case with both), and
    * the meter left in the labels row (the order cases and the no-labels case).
    */
   describe('the title row', () => {
-    const TITLE_ROW_PARTS = ['status', 'title', 'display-id', 'priority', 'pr'] as const;
+    const TITLE_ROW_PARTS = ['status', 'title', 'display-id', 'priority'] as const;
 
     /** The title row's parts that rendered, in render order. */
     function titleRowOrder(): string[] {
@@ -933,23 +942,21 @@ describe('TaskCard', () => {
     }
 
     const FULL_ROW: Partial<TaskCardProps> = {
-      task: boardTaskFixture({ pr_number: 42, pr_state: 'open' }),
       statusKind: 'working',
       sessionDisplay: { kind: 'running', resuming: false },
       showTicketNumbers: true,
       priorityLevel: URGENT,
     };
 
-    it('reads status, title, #N, meter, PR when every slot applies', async () => {
+    it('reads status, title, #N, meter when every slot applies', async () => {
       await renderTaskCard(FULL_ROW);
-      expect(titleRowOrder()).toEqual(['status', 'title', 'display-id', 'priority', 'pr']);
+      expect(titleRowOrder()).toEqual(['status', 'title', 'display-id', 'priority']);
     });
 
     it.each([
-      { slot: 'no status mark', overrides: { statusKind: null }, expected: ['title', 'display-id', 'priority', 'pr'] },
-      { slot: 'Ticket Numbers off', overrides: { showTicketNumbers: false }, expected: ['status', 'title', 'priority', 'pr'] },
-      { slot: 'no priority (the scale bottom)', overrides: { priorityLevel: null }, expected: ['status', 'title', 'display-id', 'pr'] },
-      { slot: 'no PR', overrides: { task: boardTaskFixture() }, expected: ['status', 'title', 'display-id', 'priority'] },
+      { slot: 'no status mark', overrides: { statusKind: null }, expected: ['title', 'display-id', 'priority'] },
+      { slot: 'Ticket Numbers off', overrides: { showTicketNumbers: false }, expected: ['status', 'title', 'priority'] },
+      { slot: 'no priority (the scale bottom)', overrides: { priorityLevel: null }, expected: ['status', 'title', 'display-id'] },
     ])('keeps the order and closes up with $slot', async ({ overrides, expected }) => {
       await renderTaskCard({ ...FULL_ROW, ...overrides });
       expect(titleRowOrder()).toEqual(expected);
@@ -967,17 +974,17 @@ describe('TaskCard', () => {
 
     it('closes up with the desktop\'s Priority switch off, as for a task with no priority', async () => {
       await renderTaskCard({ ...FULL_ROW, showPriority: false });
-      expect(titleRowOrder()).toEqual(['status', 'title', 'display-id', 'pr']);
+      expect(titleRowOrder()).toEqual(['status', 'title', 'display-id']);
     });
   });
 
   /**
    * The desktop's Settings > Task > Cards switches (protocol 0.29.0,
    * desktop 18f351747): Priority off hides the meter, Labels off hides the
-   * labels row, and neither touches the PR glyph or the attachment count,
+   * labels row, and neither touches the link row or the attachment count,
    * which is why they are not `showMetaRow`. Mutations seen failing: either
    * switch left out of its gate (the off cases), and either switch wired
-   * through `showMetaRow` (the PR glyph and attachment case).
+   * through `showMetaRow` (the link row and attachment case).
    */
   describe('the desktop\'s card switches', () => {
     const LABELLED_PRIORITY_TASK = boardTaskFixture({ labels: ['backend'], pr_number: 42, pr_state: 'open' });
@@ -1001,9 +1008,10 @@ describe('TaskCard', () => {
       expect(screen.getByTestId(`${BASE_TEST_ID}-priority`)).toBeTruthy();
     });
 
-    it('keeps the PR glyph and the attachment count with both off', async () => {
+    it('keeps the link row and the attachment count with both off', async () => {
       await renderTaskCard({
         task: boardTaskFixture({ labels: ['backend'], pr_number: 42, pr_state: 'open', attachment_count: 2 }),
+        links: { pullRequest: { onOpen: null }, artifacts: null },
         priorityLevel: URGENT,
         showPriority: false,
         showLabels: false,

@@ -5235,11 +5235,13 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
       // case below, so the paperclip is live on the rig and the store shelves.
       attachmentsOffered: true,
       priorities: MOCK_PRIORITY_SCALE,
-      // Protocol 0.29.0: the desktop's card Priority and Labels switches, both
-      // at their default in both projects, so the rig and the store shelves
-      // look like most people's boards. The off state is covered by tests.
+      // Protocol 0.29.0: the desktop's card switches, all at their default in
+      // both projects, so the rig and the store shelves look like most people's
+      // boards. The off state is covered by tests.
       showTaskPriority: true,
       showTaskLabels: true,
+      showTaskPullRequests: true,
+      showTaskArtifacts: true,
       // Protocol 0.33.0: only under a grant (a test's, or a rig's `/grant`),
       // after the flags above so the grant sets them as the desktop does.
       ...grantSnapshotFields(),

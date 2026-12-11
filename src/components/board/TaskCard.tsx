@@ -10,29 +10,24 @@ import {
   Stack,
   Text,
   useTheme,
-  colorForTextRole,
   type AgentStatusKind,
 } from '@/components';
 import type { CardPriorityLevel } from '@/lib/priority';
 import { AutomationsDisabledStrip, CardStripBleed } from './CardStrip';
+import { CardLinkRow, type CardLinks } from './CardLinkRow';
 import { AttachmentCountBar, cardStatusFooter } from './CardStatusFooter';
 import type { CardSessionDisplay } from './cardSessionDisplay';
 import { ColumnStrip, type StripWorkflow } from './ColumnStrip';
 import type { ColumnTrackStep } from './columnTrack';
 import { computeVisibleLabelCount } from './labelFit';
 import { PriorityMeter } from './PriorityMeter';
-import { prChipAccessibilityLabel, prChipPresentation } from './prChipPresentation';
-import { prGlyph } from './prGlyph';
 import type { WorkflowWaitingFooter } from '@/workflow/workflowWaiting';
 
 /** Before the labels row's real width is measured (its first layout pass). */
 const FALLBACK_LABEL_LIMIT = 3;
 
-/** The PR icon's size: the card's other title-row glyphs are 14 to 16. */
-const PR_GLYPH_SIZE = 14;
-
 export interface TaskCardProps {
-  /** Base testID; sub-parts key off it as `${testID}-status`, `-title`, `-display-id`, `-priority` (the meter, whose bars are `-priority-bar-<n>`), `-pr`, `-snippet`, `-labels`, `-wait`, `-usage`, `-status-bar`, `-attachments`, `-strips` (the bleed around the strips below), `-column` (whose own parts include `-column-project`), `-automations-disabled` (whose own part is `-automations-disabled-icon`). */
+  /** Base testID; sub-parts key off it as `${testID}-status`, `-title`, `-display-id`, `-priority` (the meter, whose bars are `-priority-bar-<n>`), `-links` (whose pills are `-artifacts` and `-pr`), `-snippet`, `-labels`, `-wait`, `-usage`, `-status-bar`, `-attachments`, `-strips` (the bleed around the strips below), `-column` (whose own parts include `-column-project`), `-automations-disabled` (whose own part is `-automations-disabled-icon`). */
   testID: string;
   task: BoardTaskWire;
   /** The title row's status icon. The desktop draws one only for a running session, so callers pass null for every other `sessionDisplay`. */
@@ -46,10 +41,9 @@ export interface TaskCardProps {
   sessionDisplay: CardSessionDisplay;
   usage: SessionUsageWire | null;
   /**
-   * The card's one body line: the board shows the task's own description
-   * preview; the Agents feed shows a live inbox-style snippet (the pending
-   * decision, or the agent's last message) instead - same slot, different
-   * source, so neither screen loses its own information.
+   * The card's one body line. While an agent runs it is what the agent said
+   * last, on the board as on the Agents feed (which shows a pending decision
+   * first). Otherwise it is the task's own description.
    */
   bodyText: string;
   bodyNumberOfLines?: number;
@@ -71,11 +65,9 @@ export interface TaskCardProps {
    * than as a pill in the title row, where it used to take width from the title.
    *
    * Omitted on the board, where both the project and the column are the page
-   * being viewed, and whose body is the task DESCRIPTION - static because the
-   * user wrote it, not because a session stalled, so a wait time beside it
-   * would date the wrong thing. Present with `column: null` when the task
-   * cannot be located yet: the band still draws, so the row never changes
-   * height (see ColumnStrip).
+   * being viewed. Present with `column: null` when the task cannot be located
+   * yet: the band still draws, so the row never changes height (see
+   * ColumnStrip).
    *
    * `waitingSinceMs` is `selectWaitingSince`: epoch ms the session first needed
    * the user, or null while it works. Shown at its `-wait` testID.
@@ -105,15 +97,15 @@ export interface TaskCardProps {
   automationsDisabled?: boolean;
   /**
    * Whether to render board/backlog reference chrome: the labels row, the
-   * title row's priority meter and PR chip (same category as the ticket
-   * number), and the attachment count. Defaults true (the board).
+   * title row's priority meter, the link row, and the attachment count.
+   * Defaults true (the board).
    */
   showMetaRow?: boolean;
   /**
    * The desktop's Settings > Task > Cards "Priority" switch (protocol 0.29.0's
    * `showTaskPriority`, `selectShowTaskPriority`). Off draws no meter and keeps
    * no room for it, as a task with no priority. Kept apart from `showMetaRow`,
-   * which also hides the PR glyph and the attachment count: the desktop's
+   * which also hides the link row and the attachment count: the desktop's
    * switch hides the priority alone. Defaults true, the desktop default.
    */
   showPriority?: boolean;
@@ -126,12 +118,14 @@ export interface TaskCardProps {
   showLabels?: boolean;
   /**
    * The task's priority level (protocol 0.28.0), from `priorityLevelFor`
-   * against its project's scale: the equal-bar meter in the title row, after
-   * the ticket number and before the PR glyph, as the desktop card draws it
-   * since kangentic #1160. Null draws nothing and reserves no room, which is
-   * the bottom of the scale, or a desktop that sends no scale.
+   * against its project's scale: the equal-bar meter at the end of the title
+   * row, after the ticket number, as the desktop card draws it since kangentic
+   * #1160. Null draws nothing and reserves no room, which is the bottom of the
+   * scale, or a desktop that sends no scale.
    */
   priorityLevel?: CardPriorityLevel | null;
+  /** The task's links under its title (`useCardLinks`, `CardLinkRow`). Null draws no row and keeps no room for one. */
+  links?: CardLinks | null;
   onPress: () => void;
   onLongPress?: () => void;
   /** Absolutely-positioned content painted over the whole card - the Agents feed's section-change pulse. The board has none. */
@@ -141,12 +135,11 @@ export interface TaskCardProps {
 /**
  * The task card shared by the board and the Agents feed. Its title row reads,
  * left to right, as the desktop's does since kangentic #1160: the status icon
- * (a running session only), the title, the ticket number, the priority meter,
- * and the PR glyph, each drawn only when it applies, with no room kept for an
- * absent one. The PR glyph holds the corner the desktop gives its Browser globe;
- * the desktop draws the PR as a pill in a link row instead, and the phone has
- * no globe, since the wire carries no browser state. Then a body line, the
- * labels row, and the footer (the usage bar, or the session's state as the
+ * (a running session only), the title, the ticket number and the priority meter,
+ * each drawn only when it applies, with no room kept for an absent one. The
+ * desktop's row ends on its Browser globe, which the phone has none of: the wire
+ * carries no browser state. Then the desktop's link row (its artifacts and its
+ * pull request), a body line, the labels row, and the footer (the usage bar, or the session's state as the
  * desktop card's footer shows it: Queued, Paused, a step; or, on a task with no
  * session and nothing else to say there, its attachment count) - the two screens render
  * nearly identical cards. The Agents feed adds one thing: the band across the
@@ -171,6 +164,7 @@ export function TaskCard({
   showPriority = true,
   showLabels = true,
   priorityLevel = null,
+  links = null,
   onPress,
   onLongPress,
   overlay,
@@ -189,13 +183,10 @@ export function TaskCard({
       : computeVisibleLabelCount(task.labels, labelsRowWidth);
   const visibleLabels = task.labels.slice(0, visibleLabelCount);
   const hiddenLabelCount = task.labels.length - visibleLabels.length;
-  // Existence + state is what matters here (it decides whether the task is
-  // ready to move to Done), not the PR number - an icon on the title row says
-  // that without adding another stacked row of chrome, and without spending
-  // title width on a word: its shape is the state, its color the merge verdict
-  // (see prChipPresentation). The number itself is one tap away in the detail view.
-  const hasPr = showMetaRow && task.pr_number !== null;
-  const prChip = prChipPresentation(task.pr_state, task.pr_merge_readiness);
+  const shownLinks = showMetaRow ? links : null;
+  // The card is one node to a screen reader on iOS, which never reaches a
+  // pressable inside a pressable, so each link is an action on the card too.
+  const linkActions = cardLinkActions(shownLinks);
   // A card with a priority and no labels has no labels row: the priority
   // lives in the title row, so nothing else would hold the row open. The
   // desktop's Labels switch off takes the row away the same way.
@@ -225,7 +216,15 @@ export function TaskCard({
   const footer = attachmentsShown ? <AttachmentCountBar count={task.attachment_count} testID={`${testID}-attachments`} /> : statusFooter;
 
   return (
-    <Card testID={testID} onPress={onPress} onLongPress={onLongPress}>
+    <Card
+      testID={testID}
+      onPress={onPress}
+      onLongPress={onLongPress}
+      accessibilityActions={linkActions.length > 0 ? linkActions : undefined}
+      onAccessibilityAction={
+        linkActions.length > 0 ? (event) => linkActions.find((action) => action.name === event.nativeEvent.actionName)?.run() : undefined
+      }
+    >
       {/* Outside the Stack on purpose: the bleed sets its own 8 below the
           strips (the desktop's gap), and the Stack's xs would add to that.
           The automations strip goes on top, as the desktop's Agent Monitor
@@ -268,27 +267,8 @@ export function TaskCard({
             </MonoText>
           ) : null}
           {priorityShown ? <PriorityMeter level={priorityLevel} testID={`${testID}-priority`} /> : null}
-          {/* The testID goes on a wrapping View, not the lucide glyph: lucide
-              forwards `testID` as the web-only `data-testid` prop, which is
-              inert in React Native, so neither RNTL nor Maestro can select it.
-              AgentStatusIcon needs no wrapper - it draws react-native-svg,
-              which forwards testID properly.
-
-              The same wrapper carries the accessibility label, because the
-              glyph alone cannot say which state it is in and the merge verdict
-              has a freshness caveat that has nowhere else to live on a touch
-              surface (no hover, so no tooltip). */}
-          {hasPr ? (
-            <View
-              testID={`${testID}-pr`}
-              accessible
-              accessibilityRole="text"
-              accessibilityLabel={prChipAccessibilityLabel(task.pr_state, task.pr_merge_readiness)}
-            >
-              {prGlyph(prChip.glyph, colorForTextRole(prChip.color, theme.colors), PR_GLYPH_SIZE)}
-            </View>
-          ) : null}
         </Row>
+        {shownLinks !== null ? <CardLinkRow task={task} links={shownLinks} onLongPress={onLongPress} testID={testID} /> : null}
         {bodyText.length > 0 || bodyMinHeight !== undefined ? (
           bodyMinHeight !== undefined ? (
             // Fixed slot: the box owns the height and the text is centered
@@ -330,6 +310,18 @@ export function TaskCard({
       </Stack>
     </Card>
   );
+}
+
+/** Each link the card can open, as an accessibility action on the card. */
+function cardLinkActions(links: CardLinks | null): { name: string; label: string; run: () => void }[] {
+  if (links === null) return [];
+  const actions: { name: string; label: string; run: () => void }[] = [];
+  if (links.artifacts !== null) {
+    actions.push({ name: 'open-artifacts', label: links.artifacts.count === 1 ? 'Open artifact' : 'Open artifacts', run: links.artifacts.onOpen });
+  }
+  const openPullRequest = links.pullRequest?.onOpen ?? null;
+  if (openPullRequest !== null) actions.push({ name: 'open-pull-request', label: 'Open pull request', run: openPullRequest });
+  return actions;
 }
 
 const styles = StyleSheet.create({

@@ -58,6 +58,8 @@ export interface ColorTokens {
   conflict: string;
   /** Neutral informational tint (hints, callouts) distinct from all status hues. */
   info: string;
+  /** A merged pull request, the desktop's own purple: done, and neither a pass nor a status. */
+  merged: string;
   diffAddBackground: string;
   diffAddText: string;
   diffRemoveBackground: string;
@@ -407,6 +409,7 @@ export const darkTerminalTheme: Theme = {
     dangerMuted: mixHex('#e05d5d', BACKGROUND, 0.75),
     conflict: brandTokens.rust,
     info: '#5da9e0',
+    merged: '#c084fc',
     // Diff tints are solid dark blends (not alpha overlays) so mono 12px text
     // keeps full contrast regardless of what the row sits on.
     diffAddBackground: '#10291b',

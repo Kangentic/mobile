@@ -55,6 +55,9 @@ jest.mock('expo-router', () => {
   };
 });
 
+const mockOpenUrl = jest.fn().mockResolvedValue(undefined);
+jest.mock('expo-linking', () => ({ openURL: (url: string) => mockOpenUrl(url) }));
+
 const mockMoveTaskOptimistic = jest.fn().mockResolvedValue(undefined);
 const mockCreateTask = jest.fn().mockResolvedValue(undefined);
 const mockUpdateTaskFields = jest.fn().mockResolvedValue(undefined);
@@ -149,11 +152,26 @@ function seedBoard(): void {
         attachmentsOffered: false,
         showTaskPriority: true,
         showTaskLabels: true,
+        showTaskPullRequests: true,
+        showTaskArtifacts: true,
         priorities: null,
       },
     },
     pendingMoves: [],
   });
+}
+
+/** Adds a Done column to the seeded board, for the tests that need somewhere finished work lives. */
+function seedDoneColumn(): void {
+  useBoardStore.setState((state) => ({
+    boardsByProjectId: {
+      ...state.boardsByProjectId,
+      'project-1': {
+        ...state.boardsByProjectId['project-1'],
+        columns: [...state.boardsByProjectId['project-1'].columns, { ...column('lane-done', 'Done', 2), role: 'done' }],
+      },
+    },
+  }));
 }
 
 describe('BoardScreen', () => {
@@ -575,18 +593,6 @@ describe('BoardScreen', () => {
      * straight into the column). Routing is unchanged: the edit form, since
      * the session screen would have no Resume to offer.
      */
-    function seedDoneColumn(): void {
-      useBoardStore.setState((state) => ({
-        boardsByProjectId: {
-          ...state.boardsByProjectId,
-          'project-1': {
-            ...state.boardsByProjectId['project-1'],
-            columns: [...state.boardsByProjectId['project-1'].columns, { ...column('lane-done', 'Done', 2), role: 'done' }],
-          },
-        },
-      }));
-    }
-
     it('draws a task paused in Done but not archived as Paused, and still opens it in the edit form', async () => {
       seedSessionlessTask({ swimlane_id: 'lane-done', resumable: false, paused: true, spawn_progress: null });
       seedDoneColumn();
@@ -668,6 +674,192 @@ describe('BoardScreen', () => {
     expect(screen.getByTestId('board-card-task-1-status-bar-label')).toHaveTextContent('Queued...');
     expect(screen.getByTestId('board-card-task-1-status-bar-queued')).toBeTruthy();
     expect(screen.queryByTestId('board-card-task-1-status')).toBeNull();
+  });
+
+  /**
+   * The body (task #180 item 14): what the agent said last while it runs, in a
+   * slot of fixed height, and the task's description otherwise.
+   *
+   * Mutations seen failing, each in BoardTaskCard: the body reading the
+   * description alone (the first case), `bodyMinHeight` left off (the height
+   * case), and the grant dropped (the last case).
+   */
+  describe('the card\'s body', () => {
+    function seedRunningCard(): void {
+      useBoardStore.setState((state) => {
+        const board = state.boardsByProjectId['project-1'];
+        const task = { ...board.tasksById['task-1'], description: 'Restore the return path.' };
+        return { boardsByProjectId: { ...state.boardsByProjectId, 'project-1': { ...board, tasksById: { 'task-1': task } } } };
+      });
+      useActivityStore.getState().registerSession('sess-1', 'task-1', 'project-1');
+      useActivityStore
+        .getState()
+        .applySnapshot('sess-1', 'task-1', 'project-1', streamSnapshotFixture({ activity: { state: 'idle', reason: null }, sessionStatus: 'running' }));
+    }
+
+    function sayLast(text: string): void {
+      useActivityStore.getState().applyActivityEvent({ kind: 'activity', sessionId: 'sess-1', taskId: 'task-1', payload: { type: 'message-preview', text } });
+    }
+
+    async function renderScreen(): Promise<void> {
+      await render(
+        <ThemeProvider>
+          <BoardScreen />
+        </ThemeProvider>,
+      );
+    }
+
+    it('is the agent\'s last message while it runs, and the description until it has said one', async () => {
+      seedRunningCard();
+      await renderScreen();
+      expect(screen.getByTestId('board-card-task-1-snippet')).toHaveTextContent('Restore the return path.');
+
+      await act(() => sayLast('Two tests still fail.'));
+      expect(screen.getByTestId('board-card-task-1-snippet')).toHaveTextContent('Two tests still fail.');
+    });
+
+    it('keeps one height while the agent runs, so a message arriving moves nothing under it', async () => {
+      seedRunningCard();
+      await renderScreen();
+      const slotHeight = (): unknown =>
+        StyleSheet.flatten(screen.getByTestId('board-card-task-1-snippet').parent?.props.style as StyleProp<ViewStyle>)?.height;
+      expect(slotHeight()).toBe(darkTerminalTheme.typography.caption.lineHeight * 2);
+
+      await act(() => sayLast('Done.'));
+      expect(slotHeight()).toBe(darkTerminalTheme.typography.caption.lineHeight * 2);
+    });
+
+    it('is the description again once the agent stops running', async () => {
+      seedRunningCard();
+      sayLast('Two tests still fail.');
+      useActivityStore
+        .getState()
+        .applySnapshot('sess-1', 'task-1', 'project-1', streamSnapshotFixture({ activity: { state: 'idle', reason: null }, sessionStatus: 'suspended' }));
+      await renderScreen();
+      expect(screen.getByTestId('board-card-task-1-snippet')).toHaveTextContent('Restore the return path.');
+    });
+
+    it('is the description on a phone without read-stream', async () => {
+      seedRunningCard();
+      sayLast('Two tests still fail.');
+      useBoardStore.setState({ grantedCapabilities: ['read-board'] });
+      await renderScreen();
+      expect(screen.getByTestId('board-card-task-1-snippet')).toHaveTextContent('Restore the return path.');
+    });
+  });
+
+  /**
+   * A card's links (task #180 items 11 and 13), from its row and the desktop's
+   * card switches to where each pill goes. Mutations seen failing, all in
+   * `useCardLinks`: either switch left out of its gate, the archived check
+   * dropped, and several artifacts opening the first one's link.
+   */
+  describe('the card\'s links', () => {
+    const PR_FIELDS = { pr_number: 42, pr_url: 'https://github.com/example/repo/pull/42', pr_state: 'open', pr_merge_readiness: 'ready' };
+    const ONE_ARTIFACT = [{ url: 'https://www.figma.com/design/one', name: 'Sign-in flow' }];
+    const TWO_ARTIFACTS = [...ONE_ARTIFACT, { url: 'https://claude.ai/artifact/two', name: 'Redirect review' }];
+
+    function seedLinks(taskFields: Record<string, unknown>, boardFields: Partial<ProjectBoard> = {}): void {
+      useBoardStore.setState((state) => {
+        const board = state.boardsByProjectId['project-1'];
+        const task = { ...board.tasksById['task-1'], ...taskFields };
+        return { boardsByProjectId: { ...state.boardsByProjectId, 'project-1': { ...board, ...boardFields, tasksById: { 'task-1': task } } } };
+      });
+    }
+
+    async function renderScreen(): Promise<void> {
+      await render(
+        <ThemeProvider>
+          <BoardScreen />
+        </ThemeProvider>,
+      );
+    }
+
+    beforeEach(() => {
+      mockOpenUrl.mockClear();
+      mockOpenUrl.mockResolvedValue(undefined);
+    });
+
+    it('opens the pull request and the one artifact in the OS, and the card in neither', async () => {
+      seedLinks({ ...PR_FIELDS, artifacts: ONE_ARTIFACT });
+      await renderScreen();
+
+      await fireEvent.press(screen.getByTestId('board-card-task-1-pr'));
+      expect(mockOpenUrl).toHaveBeenLastCalledWith('https://github.com/example/repo/pull/42');
+      await fireEvent.press(screen.getByTestId('board-card-task-1-artifacts'));
+      expect(mockOpenUrl).toHaveBeenLastCalledWith('https://www.figma.com/design/one');
+      expect(mockPush).not.toHaveBeenCalled();
+    });
+
+    it('opens several artifacts as the Artifacts sheet', async () => {
+      seedLinks({ artifacts: TWO_ARTIFACTS });
+      await renderScreen();
+
+      await fireEvent.press(screen.getByTestId('board-card-task-1-artifacts'));
+      expect(mockPush).toHaveBeenCalledWith({ pathname: '/task-artifacts', params: { taskId: 'task-1' } });
+      expect(mockOpenUrl).not.toHaveBeenCalled();
+    });
+
+    it('reports an artifact the OS refuses, as the Artifacts sheet does', async () => {
+      const refusal = new Error('no handler');
+      mockOpenUrl.mockRejectedValue(refusal);
+      seedLinks({ artifacts: ONE_ARTIFACT });
+      await renderScreen();
+
+      await fireEvent.press(screen.getByTestId('board-card-task-1-artifacts'));
+      await waitFor(() => expect(mockReportHandledError).toHaveBeenCalledWith('task-artifact-open', refusal));
+    });
+
+    it('opens the card\'s own menu on a held pill', async () => {
+      seedLinks(PR_FIELDS);
+      await renderScreen();
+
+      await fireEvent(screen.getByTestId('board-card-task-1-pr'), 'longPress');
+      expect(mockPush).toHaveBeenCalledWith({ pathname: '/task-actions', params: { taskId: 'task-1', projectId: 'project-1' } });
+    });
+
+    it.each([
+      ['Pull requests', { showTaskPullRequests: false }, 'board-card-task-1-pr', 'board-card-task-1-artifacts'],
+      ['Artifacts', { showTaskArtifacts: false }, 'board-card-task-1-artifacts', 'board-card-task-1-pr'],
+    ])('hides only that pill with the desktop\'s %s switch off', async (_label, boardFields, hidden, kept) => {
+      seedLinks({ ...PR_FIELDS, artifacts: ONE_ARTIFACT }, boardFields);
+      await renderScreen();
+
+      expect(screen.queryByTestId(hidden)).toBeNull();
+      expect(screen.getByTestId(kept)).toBeTruthy();
+    });
+
+    it('draws a pull request with no https link, and a tap on it opens the task as the rest of the card does', async () => {
+      seedLinks({ ...PR_FIELDS, pr_url: 'http://example.test/pull/42' });
+      await renderScreen();
+
+      expect(screen.getByTestId('board-card-task-1-pr')).toHaveTextContent('#42Ready');
+      expect(screen.getByTestId('board-card-task-1-pr').props.accessibilityRole).toBeUndefined();
+    });
+
+    it('draws no links on a completed card', async () => {
+      seedDoneColumn();
+      useBoardStore.getState().applyArchivedPage(
+        {
+          projectId: 'project-1',
+          archivedTasks: [
+            {
+              ...baseTask('task-archived', 'Cache the product grid', 'lane-done', 0, null),
+              ...PR_FIELDS,
+              artifacts: ONE_ARTIFACT,
+              archived_at: '2026-10-07T12:00:00.000Z',
+            },
+          ],
+          archivedTotalCount: 1,
+          summariesByTaskId: {},
+        },
+        { append: false },
+      );
+      await renderScreen();
+
+      expect(screen.getByTestId('board-card-task-archived')).toBeTruthy();
+      expect(screen.queryByTestId('board-card-task-archived-links')).toBeNull();
+    });
   });
 
   /**
@@ -1130,6 +1322,8 @@ describe('BoardScreen', () => {
           attachmentsOffered: false,
           showTaskPriority: true,
           showTaskLabels: true,
+          showTaskPullRequests: true,
+          showTaskArtifacts: true,
           priorities: null,
         },
         'project-2': {
@@ -1148,6 +1342,8 @@ describe('BoardScreen', () => {
           attachmentsOffered: false,
           showTaskPriority: true,
           showTaskLabels: true,
+          showTaskPullRequests: true,
+          showTaskArtifacts: true,
           priorities: null,
         },
       },
@@ -1202,6 +1398,8 @@ describe('BoardScreen', () => {
         attachmentsOffered: false,
         showTaskPriority: true,
         showTaskLabels: true,
+        showTaskPullRequests: true,
+        showTaskArtifacts: true,
         priorities: null,
       };
     }
@@ -1341,6 +1539,8 @@ describe('BoardScreen', () => {
             attachmentsOffered: false,
             showTaskPriority: true,
             showTaskLabels: true,
+            showTaskPullRequests: true,
+            showTaskArtifacts: true,
             priorities: null,
           },
         },

@@ -1,16 +1,29 @@
 /**
  * boardStore's protocol 0.29.0 share: the desktop's Settings > Task > Cards
- * Priority and Labels switches, from the board snapshot.
+ * switches, from the board snapshot.
  *
  * Mutations seen failing: the ingest's `?? true` turned into `=== true` (the
  * absent case stored false), and either selector's fallback turned to false
  * (the no-board cases).
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { selectShowTaskLabels, selectShowTaskPriority, useBoardStore } from '@/state/boardStore';
+import {
+  selectShowTaskArtifacts,
+  selectShowTaskLabels,
+  selectShowTaskPriority,
+  selectShowTaskPullRequests,
+  useBoardStore,
+} from '@/state/boardStore';
 import { boardSnapshotFixture } from '@/devsupport/desktopFixtures';
 
-function applySwitches(projectId: string, fields: { showTaskPriority?: boolean; showTaskLabels?: boolean }): void {
+interface CardSwitches {
+  showTaskPriority?: boolean;
+  showTaskLabels?: boolean;
+  showTaskPullRequests?: boolean;
+  showTaskArtifacts?: boolean;
+}
+
+function applySwitches(projectId: string, fields: CardSwitches): void {
   useBoardStore.getState().applyBoardSnapshot(boardSnapshotFixture({ projectId, tasks: [], ...fields }));
 }
 
@@ -22,6 +35,8 @@ describe('boardStore and the 0.29.0 card switches', () => {
   describe.each([
     ['showTaskPriority', selectShowTaskPriority],
     ['showTaskLabels', selectShowTaskLabels],
+    ['showTaskPullRequests', selectShowTaskPullRequests],
+    ['showTaskArtifacts', selectShowTaskArtifacts],
   ] as const)('%s', (field, select) => {
     it.each([
       ['true as true', true, true],

@@ -279,11 +279,13 @@ describe('who paused a task, and the card switches (protocol 0.29.0)', () => {
     return { projectId, row };
   }
 
-  it('sends both card switches on, in both projects', async () => {
+  it('sends every card switch on, in both projects', async () => {
     for (const projectId of MOCK_PROJECT_IDS) {
       const snapshot = await controller.verbs.readBoardSubscribe(projectId, { view: 'full' });
       expect(snapshot.showTaskPriority, projectId).toBe(true);
       expect(snapshot.showTaskLabels, projectId).toBe(true);
+      expect(snapshot.showTaskPullRequests, projectId).toBe(true);
+      expect(snapshot.showTaskArtifacts, projectId).toBe(true);
     }
   });
 
