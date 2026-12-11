@@ -296,17 +296,17 @@ describe('isExpiredUploadRefusal', () => {
 describe('retryFailedPastes', () => {
   it('moves only the failed pasted files of that session back to sending', async () => {
     const loaded = await load();
-    const failedPaste = seed(loaded, 'session-1', 'paste', 'a.png', { status: 'failed', failure: 'Not sent' });
-    const failedHold = seed(loaded, 'session-1', 'hold', 'b.png', { status: 'failed', failure: 'Not sent' });
+    const failedPaste = seed(loaded, 'session-1', 'paste', 'a.png', { status: 'failed', failure: 'Upload failed' });
+    const failedHold = seed(loaded, 'session-1', 'hold', 'b.png', { status: 'failed', failure: 'Upload failed' });
     const readyPaste = seed(loaded, 'session-1', 'paste', 'c.png', { status: 'ready' });
-    const otherSession = seed(loaded, 'session-2', 'paste', 'd.png', { status: 'failed', failure: 'Not sent' });
+    const otherSession = seed(loaded, 'session-2', 'paste', 'd.png', { status: 'failed', failure: 'Upload failed' });
 
     loaded.actions.retryFailedPastes('session-1');
 
     expect(item(loaded, failedPaste)).toMatchObject({ status: 'sending', failure: null });
-    expect(item(loaded, failedHold)).toMatchObject({ status: 'failed', failure: 'Not sent' });
+    expect(item(loaded, failedHold)).toMatchObject({ status: 'failed', failure: 'Upload failed' });
     expect(item(loaded, readyPaste).status).toBe('ready');
-    expect(item(loaded, otherSession)).toMatchObject({ status: 'failed', failure: 'Not sent' });
+    expect(item(loaded, otherSession)).toMatchObject({ status: 'failed', failure: 'Upload failed' });
   });
 });
 
@@ -317,7 +317,7 @@ describe('retryFailedPastes', () => {
  * running until the call under test starts one (`prepare` is its first step).
  */
 describe('starting the uploader again', () => {
-  const failed = { status: 'failed', failure: 'Not sent' };
+  const failed = { status: 'failed', failure: 'Upload failed' };
 
   it('starts sending after Retry on a chip', async () => {
     const loaded = await load();
@@ -421,7 +421,7 @@ describe('working copy cleanup', () => {
     const { loaded, localId } = await loadWithOneItem();
 
     loaded.useAttachmentStore.getState().update(localId, { progress: 50 });
-    loaded.useAttachmentStore.getState().update(localId, { status: 'failed', failure: 'Not sent' });
+    loaded.useAttachmentStore.getState().update(localId, { status: 'failed', failure: 'Upload failed' });
     loaded.useAttachmentStore.getState().retry(localId);
 
     expect(item(loaded, localId).status).toBe('sending');
@@ -455,7 +455,7 @@ describe('waiting for the channel (through the uploader)', () => {
     await waitUntil(() => mocks.uploadAttachmentBegin.mock.calls.length === 1, { label: 'first begin' });
     await flushMicrotasks();
 
-    // Still waiting: not retried while the channel is down, and not "Not sent".
+    // Still waiting: not retried while the channel is down, and not failed.
     expect(mocks.uploadAttachmentBegin).toHaveBeenCalledTimes(1);
     expect(item(loaded, localId).status).toBe('sending');
 

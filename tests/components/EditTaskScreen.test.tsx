@@ -254,7 +254,7 @@ describe('EditTaskScreen', () => {
         { uri: 'file:///cache/a.jpg', name: 'a.jpg', mediaType: 'image/jpeg', sizeBytes: 100, origin: 'photo', source: 'photos', thumbUri: null },
       ]);
       if (status === 'ready') useAttachmentStore.getState().update(localId, { status: 'ready', uploadId: 'upload-1', finished: true });
-      if (status === 'failed') useAttachmentStore.getState().update(localId, { status: 'failed', failure: 'Not sent: over 10 MB' });
+      if (status === 'failed') useAttachmentStore.getState().update(localId, { status: 'failed', failure: 'Over 10 MB' });
       return localId;
     }
 

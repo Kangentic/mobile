@@ -45,6 +45,49 @@ afterEach(() => {
   mockDesktop.dispose();
 });
 
+/** The demo App Review uses runs on this mock, so a finished card's Move and Delete have to work in it. */
+describe('a finished task in the mock desktop', () => {
+  const FINISHED_TASK_ID = `${MOCK_PROJECT_ID}-archived-1`;
+
+  async function archivedIds(): Promise<string[]> {
+    const page = await controller.verbs.readBoardArchived(MOCK_PROJECT_ID, {});
+    return page.archivedTasks.map((task) => task.id);
+  }
+
+  it('moves back out of Done onto the board', async () => {
+    expect(await archivedIds()).toContain(FINISHED_TASK_ID);
+
+    await controller.verbs.moveTask({
+      projectId: MOCK_PROJECT_ID,
+      taskId: FINISHED_TASK_ID,
+      targetSwimlaneId: 'lane-executing',
+      targetPosition: 0,
+    });
+
+    expect(await archivedIds()).not.toContain(FINISHED_TASK_ID);
+    const board = await controller.verbs.readBoardSubscribe(MOCK_PROJECT_ID, { view: 'full' });
+    expect(board.tasks.find((task) => task.id === FINISHED_TASK_ID)).toMatchObject({
+      swimlane_id: 'lane-executing',
+      archived_at: null,
+      paused: true,
+      resumable: true,
+    });
+  });
+
+  it('is reset by a move to To Do', async () => {
+    await controller.verbs.moveTask({ projectId: MOCK_PROJECT_ID, taskId: FINISHED_TASK_ID, targetSwimlaneId: 'lane-todo', targetPosition: 0 });
+
+    const board = await controller.verbs.readBoardSubscribe(MOCK_PROJECT_ID, { view: 'full' });
+    expect(board.tasks.find((task) => task.id === FINISHED_TASK_ID)).toMatchObject({ archived_at: null, paused: false, resumable: false });
+  });
+
+  it('is deleted', async () => {
+    await controller.verbs.boardToolWrite('delete_task', { project: MOCK_PROJECT_ID, taskId: FINISHED_TASK_ID });
+
+    expect(await archivedIds()).not.toContain(FINISHED_TASK_ID);
+  });
+});
+
 describe('mock desktop paused_by on a move into Done', () => {
   it('keeps `idle` on an idle-paused task moved into Done', async () => {
     const board = await controller.verbs.readBoardSubscribe(MOCK_PROJECT_ID, { view: 'full' });

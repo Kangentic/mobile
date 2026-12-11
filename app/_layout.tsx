@@ -156,14 +156,17 @@ function RootStack(): React.JSX.Element {
             off the default animated resize for the reason the Terminals sheet
             below does (Android, task #160). */}
         <Stack.Screen name="create-task" options={{ ...formSheetOptions, sheetResizeAnimationEnabled: false }} />
-        <Stack.Screen name="move-task" options={formSheetOptions} />
+        {/* Move and the long-press hub trade their list for a shorter question
+            before work is deleted, and grow back if the person backs out, so
+            they turn it off too. */}
+        <Stack.Screen name="move-task" options={{ ...formSheetOptions, sheetResizeAnimationEnabled: false }} />
         <Stack.Screen name="edit-task" options={{ ...formSheetOptions, sheetResizeAnimationEnabled: false }} />
         <Stack.Screen name="project-picker" options={formSheetOptions} />
         {/* The paperclip's source sheet (task #172, design 3): Photos, Camera
             or Files. Opened from the session footer and, over a sheet, from
             New task and Edit task. */}
         <Stack.Screen name="attach-source" options={formSheetOptions} />
-        <Stack.Screen name="task-actions" options={formSheetOptions} />
+        <Stack.Screen name="task-actions" options={{ ...formSheetOptions, sheetResizeAnimationEnabled: false }} />
         {/* A task's links (protocol 0.28.0, task #145), for a task with more
             than one: from a card's artifacts pill, or the long-press hub's
             Artifacts row. */}

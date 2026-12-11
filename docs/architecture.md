@@ -202,8 +202,8 @@ task transcript without `read-stream`, no Earlier list without `command-terminal
 stream refusal is never read as the session ending: `SubscriptionManager` does not report it to
 `onStreamRejected`, and `SessionScreen`'s refused-feed signal also needs `read-stream`. A refusal
 that raced a narrowing shows no error line at any site, and the crash door drops it. The one
-caption that stays is an attachment chip's "Not sent": it says the file did not go, never why,
-and a chip without it would look sent.
+caption that stays is a file's "Upload failed": it says the file did not go, never why, and a
+chip without it would look sent.
 `src/connection/grantReconcile.ts` acts on the two verbs whose change needs the connection:
 `read-stream` re-declares the streams, and `register-push` registers again or marks the status
 `capability-denied` and stops the keepalive.
@@ -1028,7 +1028,7 @@ phone to the desktop, then into a running agent or onto a task.
   re-encoded too rather than sent with its EXIF. A GIF or WebP under the cap is kept as it is
   (an animation would stop), and keeps whatever metadata it carries.
   A file from Files goes as it is, except HEIC and HEIF, which agents cannot attach. Anything
-  over 10 MiB is "Not sent: over 10 MB" before the desktop is asked.
+  over 10 MiB reads "Over 10 MB" before the desktop is asked.
 - **Where it goes.** The Terminal lens pastes each file into the agent's input as soon as it
   arrives, exactly as a desktop drop does, with no Enter, and shows no preview: the paperclip
   spins while a file travels. Chat holds it as a chip above the composer until Send, which
@@ -1051,10 +1051,12 @@ phone to the desktop, then into a running agent or onto a task.
   is sent again once from `begin`, which is why the picked file is kept until the item is sent or
   removed. Once an item leaves its draft by any path, the working copies in the app's cache (the
   picker's copy, a re-encode's JPEG) are deleted (`attachmentActions.ts`). Only a refusal a retry
-  cannot fix ends "Not sent". A paste is never repeated blindly,
-  since a paste whose answer was lost may already be in the agent's input: a failed one reads
-  "File not sent" on the Terminal lens's notice line and the paperclip pastes the held upload
-  again. A task sheet closed without a Create or Save that landed discards its uploads, so none
+  cannot fix ends failed, and the surface says why in a few words (`failureCopyForCode`, task #180:
+  "Agent not running", "Host not reachable", "Too many files", "Over 10 MB", "Update the desktop",
+  else "Upload failed"), the same words on a chip, on the Terminal lens's notice line, and for a
+  message, Create or Save refused over the files it carried. A paste is never repeated blindly,
+  since a paste whose answer was lost may already be in the agent's input: a failed one shows its
+  reason on that notice line and the paperclip pastes the held upload again. A task sheet closed without a Create or Save that landed discards its uploads, so none
   sit against the device's cap of eight unused uploads; files riding a Create or Save still in
   flight are left to its outcome, and a sheet swiped away mid-request does not pop the screen
   beneath it when the answer lands (`useTaskSheetAttachments`). The desktop refuses a paste only while the agent has
@@ -1721,7 +1723,8 @@ which opens a form sheet (`task-artifacts`, the desktop's Artifacts menu: each l
 host where the desktop names the tool). The desktop also carries them in the task window's header
 and in the completed strip; the phone deliberately does not (design decisions D2 and E2, task #145):
 the session header has no room for a button, and the hub is one long-press away from every card, on
-the session header's column chip too. Archived rows carry them, so a completed task's Done card lists them in its hub. Only https
+the session header's column chip too. A completed task's hub has no such row (its own shorter list,
+below), as the desktop's menu on a Done card has none. Only https
 links are shown and opened, through `Linking.openURL` as Chat's links are (`openableArtifacts`), and
 only those whose host the caption can name truthfully: a link whose authority holds a `user@` part, a
 backslash, whitespace or a control character is left out, because the OS openers read those
@@ -1729,6 +1732,16 @@ differently from a string split (Chrome opens `evil.example` for `https://evil.e
 At most the protocol's `BOARD_TASK_ARTIFACTS_WIRE_MAX` (20) are kept, which the parser does not
 enforce itself. A link the OS refuses reports through the handled-error door as
 `task-artifact-open`. The wire carries no platform, so there are no vendor logos.
+
+**A finished task's hub** (task #180) is its own list, the desktop's Done card menu: View
+conversation, View pull request, Move to column and Delete task. The hub and the Move sheet find the
+task among the loaded archive rows when no board holds it (`useHeldTask`), and Done reads Current in
+the Move sheet. An accepted move or delete drops the archive row at once (`removeArchivedTask`), and
+the board is read again for the unarchived card.
+
+**Delete asks first**, in the hub's own sheet (`UnsavedWorkAsk`): what goes, then Delete above
+Cancel, so a double tap on the row lands on Cancel. It asks every time, because the desktop counts no
+unsaved work for a delete, and it stays up until it is answered.
 
 **Resume** is the desktop task view's, from the phone, on three surfaces: the session screen's
 terminal lens shows the desktop's "Resume session" button in place of the terminal (`ResumePanel`,

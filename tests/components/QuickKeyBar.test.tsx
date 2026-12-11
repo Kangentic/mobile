@@ -559,7 +559,7 @@ describe('QuickKeyBar attach slot', () => {
 
     it('tries the file again after it did not reach the agent, rather than picking another', async () => {
       const localId = pickPaste();
-      useAttachmentStore.getState().update(localId, { status: 'failed', failure: 'Not sent', uploadId: 'upload-1', finished: true });
+      useAttachmentStore.getState().update(localId, { status: 'failed', failure: 'Upload failed', uploadId: 'upload-1', finished: true });
       await renderLiveBar();
 
       const attachKey = screen.getByTestId('quick-key-attach');

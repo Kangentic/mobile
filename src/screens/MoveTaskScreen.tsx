@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -6,7 +6,7 @@ import { trackAnalyticsEvent } from '@/analytics/analytics';
 import { Badge, Button, Icon, Row, SheetScrollerSlot, Stack, Text, sheetRowSurface, useTheme } from '@/components';
 import { CapabilityError, isNotGrantedRefusal } from '@/channel';
 import { moveTaskOptimistic } from '@/connection/actions';
-import { findTaskById, selectColumnsOrdered, selectColumnTaskCount, useBoardStore, useGranted } from '@/state/boardStore';
+import { isDoneColumn, selectColumnsOrdered, selectColumnTaskCount, useBoardStore, useGranted } from '@/state/boardStore';
 import { triggerHaptic } from '@/lib/haptics';
 import { workflowMoveTargetIds } from '@/workflow/workflowMove';
 import { normalizeWorkflowState } from '@/workflow/workflowState';
@@ -15,6 +15,7 @@ import {
   LIST_FLOOR_HEIGHT,
   MOVE_SHEET_RESERVED_HEIGHT,
 } from '@/lib/sheetContentHeights';
+import { useHeldTask } from './board/useHeldTask';
 
 /** The current column is not a target, so it recedes behind the choices. */
 const CURRENT_COLUMN_OPACITY = 0.55;
@@ -57,7 +58,9 @@ export function MoveTaskScreen(): React.JSX.Element {
   // Select stable store references only; derive the arrays with useMemo. A
   // selector that returns a fresh array every render loops useSyncExternalStore.
   const board = useBoardStore((state) => (projectId ? (state.boardsByProjectId[projectId] ?? null) : null));
-  const task = useBoardStore((state) => (taskId ? (findTaskById(state, taskId)?.task ?? null) : null));
+  // A finished task's row is in the archive, not on the board, and it moves
+  // back out of Done from here as any other card moves (design item 3).
+  const task = useHeldTask(taskId ?? null);
   const columns = useMemo(() => (board ? selectColumnsOrdered(board) : []), [board]);
 
   // The columns a hand may move this task to (protocol 0.21.0): every other
@@ -89,6 +92,16 @@ export function MoveTaskScreen(): React.JSX.Element {
   // pick is kept, and Move dims.
   const moveGranted = useGranted('move-task');
 
+  // The sheet can be swiped away while the move is in flight, and a late
+  // `router.back()` would then pop the screen beneath it.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const confirm = useCallback(() => {
     if (!selectedColumnId || !projectId || !taskId || !board) return;
     setMoveInFlight(true);
@@ -104,7 +117,7 @@ export function MoveTaskScreen(): React.JSX.Element {
         // No data: column names are the person's own. The hub's Archive is
         // not a move and is not counted (it goes through archiveTask).
         trackAnalyticsEvent('task_moved', {});
-        router.back();
+        if (mountedRef.current) router.back();
       })
       .catch((error: unknown) => {
         // A not-granted refusal dims Move as it lands; no line says why.
@@ -141,7 +154,9 @@ export function MoveTaskScreen(): React.JSX.Element {
             testID="move-target-list"
           >
             {columns.map((column) => {
-              const isCurrent = task?.swimlane_id === column.id;
+              // A finished task is in Done whatever column its row names.
+              const isCurrent =
+                task?.swimlane_id === column.id || (task !== null && task.archived_at !== null && isDoneColumn(column));
               const isRefused = !isCurrent && !allowedColumnIds.has(column.id);
               const isSelected = selectedColumnId === column.id;
               return (

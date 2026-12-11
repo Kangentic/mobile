@@ -3,9 +3,9 @@ import { CapabilityError, CapabilityTimeoutError, ChannelDisconnectedError, type
 import type { PreparedAttachment } from '@/attachments/attachmentPicker';
 import {
   ATTACHMENT_MAX_BYTES,
-  NOT_SENT,
-  NOT_SENT_TOO_LARGE,
+  UPLOAD_FAILED,
   UPLOAD_REQUEST_TIMEOUT_MS,
+  UPLOAD_TOO_LARGE,
   failureCopyForCode,
 } from '@/attachments/attachmentRules';
 import { encodePiece, nextPiece, progressPercent } from '@/attachments/piecePlan';
@@ -25,7 +25,8 @@ import { CommandTerminalInputHeldError, NotConnectedError } from './connectionEr
  * request timeout is handled the same way, a few times over. The desktop
  * forgetting an upload (`unknown-upload`: it restarted, or the upload expired)
  * restarts it once from `begin`, which is why the picked file is kept until the
- * item is sent or removed. Only a refusal a retry cannot fix ends "Not sent".
+ * item is sent or removed. Only a refusal a retry cannot fix ends failed, with
+ * the reason in a few words (`failureCopyForCode`).
  *
  * A paste is never repeated blindly: a paste whose answer was lost may already
  * be in the agent's input, so a failed paste waits for the person, who taps the
@@ -72,8 +73,8 @@ export interface AttachmentUploader {
 }
 
 /**
- * Timeouts in a row, with no progress between them, before a file reads "Not
- * sent". Progress is an upload begun or a piece taken: a `status` answer is NOT
+ * Timeouts in a row, with no progress between them, before a file has failed.
+ * Progress is an upload begun or a piece taken: a `status` answer is NOT
  * progress, or a desktop that answers `status` but never takes a piece would
  * refill the budget after every timeout and keep the file sending forever.
  */
@@ -266,7 +267,7 @@ export function createAttachmentUploader(dependencies: AttachmentUploaderDepende
 
   function settleFailure(localId: string, error: unknown): void {
     if (!isExpectedFailure(error)) dependencies.reportUnexpected(error);
-    fail(localId, error instanceof CapabilityError ? failureCopyForCode(error.code) : NOT_SENT);
+    fail(localId, error instanceof CapabilityError ? failureCopyForCode(error.code) : UPLOAD_FAILED);
   }
 
   async function sendOne(localId: string): Promise<void> {
@@ -276,7 +277,7 @@ export function createAttachmentUploader(dependencies: AttachmentUploaderDepende
       const prepared = current(localId);
       if (prepared === undefined) return;
       if (prepared.sizeBytes !== null && prepared.sizeBytes > ATTACHMENT_MAX_BYTES) {
-        fail(localId, NOT_SENT_TOO_LARGE);
+        fail(localId, UPLOAD_TOO_LARGE);
         return;
       }
       for (;;) {
@@ -302,7 +303,7 @@ export function createAttachmentUploader(dependencies: AttachmentUploaderDepende
       // Every path above leaves the item ready, failed or gone. One still
       // sending would be picked again at once and spin the pump, so it is
       // ended here rather than trusted.
-      if (settled !== undefined && settled.status === 'sending') fail(localId, NOT_SENT);
+      if (settled !== undefined && settled.status === 'sending') fail(localId, UPLOAD_FAILED);
     }
   }
 

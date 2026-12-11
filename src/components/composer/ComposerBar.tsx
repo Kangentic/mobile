@@ -5,6 +5,7 @@ import { UNKNOWN_SESSION_ERROR_CODE } from '@kangentic/protocol';
 import { trackAnalyticsEvent } from '@/analytics/analytics';
 import { CapabilityError, isNotGrantedRefusal } from '@/channel';
 import { IconButton, Row, Text, TextField, useTheme } from '@/components';
+import { uploadRefusalCopy } from '@/attachments/attachmentRules';
 import { NO_SESSION_ATTACH, sessionDraftKey, type SessionAttach } from '@/attachments/attachmentTargets';
 import { sendUserMessage } from '@/connection/actions';
 import { clearSentAttachments, isExpiredUploadRefusal, refreshExpiredAttachments } from '@/connection/attachmentActions';
@@ -138,16 +139,18 @@ export function ComposerBar({ sessionId, attach = NO_SESSION_ATTACH }: ComposerB
           // composer leaves as the refusal lands, the text and chips stay for a
           // regrant, and no line says why (design A).
           if (isNotGrantedRefusal(error)) return;
+          // Over the files it carried: the reason in a few words, as a chip
+          // says it. Over anything else: the desktop's own sentence.
+          const fileReason = error instanceof CapabilityError ? uploadRefusalCopy(error.code) : null;
+          setNote({ text: fileReason ?? (error instanceof Error ? error.message : 'Message failed to send'), color: 'danger' });
           if (isExpiredUploadRefusal(error)) {
             // The desktop no longer holds a chip's file (it restarted, or the
             // file sat past its day): send those again; the person taps Send
             // once they are back. Expected, so not reported.
             void refreshExpiredAttachments(draftKey, 'hold');
-            setNote({ text: error instanceof Error ? error.message : 'Message failed to send', color: 'danger' });
             return;
           }
           reportHandledError('composer-send', error);
-          setNote({ text: error instanceof Error ? error.message : 'Message failed to send', color: 'danger' });
         })
         .finally(() => setSending(false));
     },

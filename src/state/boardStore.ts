@@ -224,6 +224,13 @@ interface BoardStoreState extends GrantState {
   applyBoardSnapshot: (snapshot: ReadBoardSnapshotResponsePayload) => void;
   setArchivedLoading: (projectId: string, loading: boolean) => void;
   applyArchivedPage: (page: ReadBoardArchivedResponsePayload, options: { append: boolean }) => void;
+  /**
+   * Drops one finished task's row, once the desktop has moved it out of Done or
+   * deleted it. No board event covers the archive, so without this the row
+   * would stay in the Done column until the next archived read. A no-op for a
+   * row that is not held.
+   */
+  removeArchivedTask: (projectId: string, taskId: string) => void;
   applyOptimisticMove: (move: { projectId: string; taskId: string; toSwimlaneId: string; toPosition: number }) => string | null;
   commitMove: (moveId: string) => void;
   rollbackMove: (moveId: string) => void;
@@ -441,6 +448,25 @@ export const useBoardStore = create<BoardStoreState>((set, get) => ({
       return {
         archivedByProjectId,
         archivedProjectOrder: archivedProjectOrder.slice(Math.max(0, archivedProjectOrder.length - ARCHIVED_PROJECT_CAP)),
+      };
+    }),
+
+  removeArchivedTask: (projectId, taskId) =>
+    set((state) => {
+      const archived = state.archivedByProjectId[projectId];
+      if (!archived?.tasks.some((task) => task.id === taskId)) return state;
+      return {
+        archivedByProjectId: {
+          ...state.archivedByProjectId,
+          [projectId]: {
+            ...archived,
+            tasks: archived.tasks.filter((task) => task.id !== taskId),
+            totalCount: Math.max(0, archived.totalCount - 1),
+            // Every later row moves up one on the desktop, so the next page
+            // starts one earlier or it would skip a row.
+            nextOffset: Math.max(0, archived.nextOffset - 1),
+          },
+        },
       };
     }),
 

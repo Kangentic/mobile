@@ -481,13 +481,13 @@ describe('ComposerBar', () => {
       expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('message_sent', { dictated: false, attachments: 1 });
     });
 
-    it('shows a file that did not arrive as Not sent with Retry, and holds Send on it', async () => {
+    it('says why a file did not arrive, with Retry, and holds Send on it', async () => {
       const localId = pick();
-      useAttachmentStore.getState().update(localId, { status: 'failed', failure: 'Not sent: over 10 MB' });
+      useAttachmentStore.getState().update(localId, { status: 'failed', failure: 'Over 10 MB' });
       await renderWithAttach();
       await fireEvent.changeText(screen.getByTestId('composer-input'), 'hello');
 
-      expect(screen.getByTestId(`attachment-chip-${localId}-caption`).props.children).toBe('Not sent: over 10 MB');
+      expect(screen.getByTestId(`attachment-chip-${localId}-caption`).props.children).toBe('Over 10 MB');
       expect(screen.getByTestId(`attachment-chip-${localId}-retry`)).toBeTruthy();
       expect(screen.getByTestId('composer-send').props.accessibilityState.disabled).toBe(true);
     });
@@ -527,7 +527,7 @@ describe('ComposerBar', () => {
 
       it('does not let a failed or sending chip hold Send', async () => {
         const failedId = pick();
-        useAttachmentStore.getState().update(failedId, { status: 'failed', failure: 'Not sent: over 10 MB' });
+        useAttachmentStore.getState().update(failedId, { status: 'failed', failure: 'Over 10 MB' });
         pick();
         await renderNotLive();
         await fireEvent.changeText(screen.getByTestId('composer-input'), 'hello agent');
@@ -582,6 +582,33 @@ describe('ComposerBar', () => {
       expect(mockReportHandledError).not.toHaveBeenCalled();
       expect(screen.getByTestId('composer-input').props.value).toBe('look');
       expect(screen.getByTestId(`attachment-chip-${localId}`)).toBeTruthy();
+      expect(screen.getByTestId('composer-note')).toHaveTextContent('Upload failed');
+    });
+
+    /** Design item 12: one set of words for a file that did not go, whichever request carried it. */
+    it('says why a message was refused over its files in those words, and reports it', async () => {
+      const localId = pick();
+      useAttachmentStore.getState().update(localId, { status: 'ready', uploadId: 'upload-1', finished: true });
+      const refusal = new CapabilityError('send-user-message', 'This upload needs a live session to paste into.', 'upload-needs-live-session');
+      mockSendUserMessage.mockRejectedValue(refusal);
+      await renderWithAttach();
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('composer-send'));
+      });
+
+      expect(screen.getByTestId('composer-note')).toHaveTextContent('Agent not running');
+      expect(mockReportHandledError).toHaveBeenCalledWith('composer-send', refusal);
+    });
+
+    it("keeps the desktop's own sentence for a refusal that is not about a file", async () => {
+      mockSendUserMessage.mockRejectedValue(new CapabilityError('send-user-message', 'The agent is compacting.'));
+      await renderWithAttach();
+      await fireEvent.changeText(screen.getByTestId('composer-input'), 'look');
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('composer-send'));
+      });
+
+      expect(screen.getByTestId('composer-note')).toHaveTextContent('The agent is compacting.');
     });
   });
 });

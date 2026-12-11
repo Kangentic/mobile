@@ -9,6 +9,7 @@ import { AttachmentChipRow } from '@/components/composer/AttachmentChipRow';
 import { TaskSheetConfirmRow } from '@/components/composer/TaskSheetAttachButton';
 import { useTaskSheetAttachments } from '@/components/composer/useTaskSheetAttachments';
 import { CapabilityError, CapabilityTimeoutError, isNotGrantedRefusal } from '@/channel';
+import { uploadRefusalCopy } from '@/attachments/attachmentRules';
 import { createTaskDraftKey } from '@/attachments/attachmentTargets';
 import { createTask, refreshProjectBoard } from '@/connection/actions';
 import { reportHandledError } from '@/observability/crashReporting';
@@ -231,7 +232,9 @@ export function CreateTaskScreen(): React.JSX.Element {
         // Narrowed while the sheet was open (protocol 0.33.0): Create dims as
         // the refusal lands, what was typed stays, and no line says why.
         if (isNotGrantedRefusal(error)) return;
-        setErrorMessage(error instanceof CapabilityError ? error.message : 'Create failed - check the connection');
+        setErrorMessage(
+          error instanceof CapabilityError ? (uploadRefusalCopy(error.code) ?? error.message) : 'Create failed - check the connection',
+        );
       })
       .finally(() => setCreateInFlight(false));
   }, [projectId, draftKey, title, description, columnName, columns, board, beginSubmit, submitFailed, isMounted, settleCreated]);

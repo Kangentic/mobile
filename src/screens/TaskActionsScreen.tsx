@@ -6,6 +6,7 @@ import * as Linking from 'expo-linking';
 import { Link2, Shapes } from 'lucide-react-native';
 import { Icon, SheetActionRow, Stack, Text, useTheme, type TextColorRole } from '@/components';
 import { prStateSummary } from '@/components/board/prChipPresentation';
+import { UnsavedWorkAsk } from '@/components/board/UnsavedWorkAsk';
 import { CapabilityError, isNotGrantedRefusal } from '@/channel';
 import {
   PAUSE_WAIT_MS,
@@ -16,12 +17,13 @@ import {
   updateTaskFields,
 } from '@/connection/actions';
 import { reportHandledError } from '@/observability/crashReporting';
-import { findTaskById, isDoneColumn, selectColumnsOrdered, useBoardStore, useGranted } from '@/state/boardStore';
+import { isDoneColumn, selectColumnsOrdered, useBoardStore, useGranted } from '@/state/boardStore';
 import { triggerHaptic } from '@/lib/haptics';
 import { httpsUrlOrNull } from '@/lib/httpsUrl';
 import { WorkflowGlyph } from '@/components/board/WorkflowGlyph';
 import { workflowBlocksArchive, workflowMoveTargetIds } from '@/workflow/workflowMove';
 import { artifactNamesCaption } from '@/lib/taskArtifacts';
+import { useHeldTask } from './board/useHeldTask';
 import { RESUME_FAILED_MESSAGE, useResumeOffer } from './task/useResumeOffer';
 import { ARTIFACT_OPEN_FAILED_MESSAGE, openArtifactLink, useTaskArtifactLinks } from './artifacts/taskArtifactLinks';
 
@@ -68,9 +70,14 @@ function messageForActionError(error: unknown, fallback: string): string | null 
  * the sheet they open returns to the board instead of to a menu the user has
  * already finished with.
  *
- * Delete is a two-step in-sheet confirm (tap arms it, a second tap within the
- * window fires) rather than a system Alert, so it stays themed and
- * Maestro-testable. Deleting also kills the task's live desktop session.
+ * Delete asks first, in this same sheet (`UnsavedWorkAsk`) rather than a system
+ * Alert, so it stays themed and Maestro-testable. Deleting also kills the
+ * task's live desktop session.
+ *
+ * A FINISHED task's hub is its own shorter list (design item 3, the desktop's
+ * ArchivedTaskContextMenu): View conversation, View pull request, Move to
+ * column, Delete task. It has no session to pause, no field to edit, and it is
+ * already archived.
  */
 export function TaskActionsScreen(): React.JSX.Element {
   const theme = useTheme();
@@ -78,7 +85,8 @@ export function TaskActionsScreen(): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const { taskId, projectId } = useLocalSearchParams<{ taskId?: string; projectId?: string }>();
 
-  const task = useBoardStore((state) => (taskId ? (findTaskById(state, taskId)?.task ?? null) : null));
+  const task = useHeldTask(taskId ?? null);
+  const finished = task !== null && task.archived_at !== null;
   const board = useBoardStore((state) => (projectId ? (state.boardsByProjectId[projectId] ?? null) : null));
   // Archive is a move into the board's done-role column, so it needs one.
   const archiveAvailable = useMemo(
@@ -99,7 +107,9 @@ export function TaskActionsScreen(): React.JSX.Element {
 
   const [actionInFlight, setActionInFlight] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [deleteArmed, setDeleteArmed] = useState(false);
+  // The task's name while the delete question is up, or null. Held rather than
+  // read from the row, which the delete takes off the board as it is sent.
+  const [deleteAskName, setDeleteAskName] = useState<string | null>(null);
   // Design review round 2, decision B: the desktop card's right-click menu
   // has no Resume, so this row is the phone's one addition to the hub, shown
   // only where the session view would offer Resume.
@@ -150,6 +160,7 @@ export function TaskActionsScreen(): React.JSX.Element {
   const pauseGranted = useGranted('pause-session');
   const writeGranted = useGranted('board-tool-write');
   const toolReadGranted = useGranted('board-tool-read');
+  const streamGranted = useGranted('read-stream');
 
   /**
    * Resume, Archive and Delete each close the sheet only after an await, and
@@ -336,6 +347,15 @@ export function TaskActionsScreen(): React.JSX.Element {
     router.replace({ pathname: '/move-task', params: { taskId, projectId } });
   }, [taskId, projectId, router]);
 
+  // A finished task's conversation, where a tap on its card goes too.
+  const onViewConversation = useCallback(() => {
+    if (!taskId || !projectId) {
+      setErrorMessage(MISSING_TASK_CONTEXT);
+      return;
+    }
+    router.replace({ pathname: '/completed-task', params: { taskId, projectId } });
+  }, [taskId, projectId, router]);
+
   const onEdit = useCallback(() => {
     if (!taskId || !projectId) {
       setErrorMessage(MISSING_TASK_CONTEXT);
@@ -368,25 +388,22 @@ export function TaskActionsScreen(): React.JSX.Element {
   }, [taskId, projectId, closeIfStillOpen]);
 
   /**
-   * Two-step confirm: the first tap arms, the second fires. The armed state
-   * ends when the user acts or the sheet goes away - never on a clock.
-   *
-   * It used to relax after ten seconds, and that deadline was invisible. The
-   * row reverted to "Delete task" with no signal, so a confirm tap arriving a
-   * beat late was silently reinterpreted as a FRESH arm: the user saw the
-   * same words they had just tapped, no delete, and no reason, with no way to
-   * tell a missed deadline from a broken app. It punished exactly the user
-   * who stopped to read the consequence line. The expiry never did the job it
-   * claimed either - an accidental rapid double-tap fires the delete whatever
-   * the window is, because the guard is the second tap, not the clock - so
-   * dropping it costs nothing that was ever there.
+   * Asks, always: the desktop counts no unsaved work for a delete, so there is
+   * never a delete known to be safe (design decision 2 N1). The question stays
+   * up until it is answered, never on a clock.
    */
-  const onDeletePress = useCallback(() => {
-    if (!deleteArmed) {
-      setDeleteArmed(true);
-      return;
-    }
-    setDeleteArmed(false);
+  const taskName = task?.title ?? 'Task';
+  const onAskDelete = useCallback(() => {
+    setErrorMessage(null);
+    setDeleteAskName(taskName);
+  }, [taskName]);
+
+  const onKeep = useCallback(() => {
+    setErrorMessage(null);
+    setDeleteAskName(null);
+  }, []);
+
+  const onDelete = useCallback(() => {
     if (!taskId || !projectId) {
       setErrorMessage(MISSING_TASK_CONTEXT);
       return;
@@ -400,7 +417,43 @@ export function TaskActionsScreen(): React.JSX.Element {
       })
       .catch((error: unknown) => setErrorMessage(messageForActionError(error, 'Delete failed - check the connection')))
       .finally(() => setActionInFlight(false));
-  }, [deleteArmed, taskId, projectId, closeIfStillOpen]);
+  }, [taskId, projectId, closeIfStillOpen]);
+
+  const prRow =
+    prUrl !== null ? (
+      <ActionRow
+        label="View pull request"
+        iconName="git-pull-request"
+        onPress={onViewPr}
+        disabled={busy}
+        caption={prCaption}
+        testID="task-action-view-pr"
+      />
+    ) : null;
+  const moveRow = (
+    <ActionRow
+      label="Move to column"
+      iconName="swap-horizontal"
+      onPress={onMove}
+      disabled={busy || !moveAvailable || !moveGranted}
+      testID="task-action-move"
+    />
+  );
+  const deleteRow = (
+    <ActionRow
+      label="Delete task"
+      iconName="trash"
+      color="danger"
+      onPress={onAskDelete}
+      disabled={busy || !writeGranted}
+      testID="task-action-delete"
+    />
+  );
+  const errorLine = errorMessage ? (
+    <Text variant="caption" color="danger" testID="task-action-error">
+      {errorMessage}
+    </Text>
+  ) : null;
 
   return (
     <View
@@ -414,125 +467,133 @@ export function TaskActionsScreen(): React.JSX.Element {
       ]}
       testID="task-actions-sheet"
     >
-      <Stack gap="xs">
-        <Text variant="title" numberOfLines={2}>
-          {task ? task.title : 'Task'}
-        </Text>
-        {resumeRowShown ? (
-          <ActionRow
-            label="Resume session"
-            iconName="resume"
-            onPress={onResume}
-            disabled={busy || resumeOffer.attempt?.phase === 'resuming' || !resumeGranted}
-            testID="task-action-resume"
-          />
-        ) : null}
-        {/* Never beside Resume: `pausable` is never true while `paused` is.
-            Kept while a pause is pending, so the row does not vanish under
-            the user the moment the desktop starts shutting the agent down. */}
-        {task?.pausable === true || pausing ? (
-          <ActionRow
-            label={pausing ? 'Pausing agent...' : 'Pause session'}
-            iconName="pause"
-            onPress={onPause}
-            disabled={busy || !pauseGranted}
-            testID="task-action-pause"
-          />
-        ) : null}
-        {prUrl !== null ? (
-          <ActionRow
-            label="View pull request"
-            iconName="git-pull-request"
-            onPress={onViewPr}
-            disabled={busy}
-            caption={prCaption}
-            testID="task-action-view-pr"
-          />
-        ) : null}
-        {/* The task's links (protocol 0.28.0), beside the sheet's other row
-            that goes somewhere. One link is its own row; several are one
-            Artifacts row that opens their sheet, as the desktop's menu has a
-            single Artifacts item (design decision C1). */}
-        {artifactLinks.length === 1 ? (
-          <SheetActionRow
-            label={artifactLinks[0].name}
-            caption={artifactLinks[0].host}
-            glyph={<Link2 size={ROW_GLYPH_SIZE} color={theme.colors.textSecondary} />}
-            singleLineLabel
-            accessibilityRole="link"
-            onPress={onOpenOnlyArtifact}
-            disabled={busy}
-            testID="task-action-artifact"
-          />
-        ) : artifactLinks.length > 1 ? (
-          <SheetActionRow
-            label="Artifacts"
-            caption={artifactNamesCaption(artifactLinks)}
-            glyph={<Shapes size={ROW_GLYPH_SIZE} color={theme.colors.textSecondary} />}
-            singleLineLabel
-            onPress={onOpenArtifacts}
-            disabled={busy}
-            testID="task-action-artifacts"
-          />
-        ) : null}
-        {/* Directly above View workflow: the desktop's menu puts the switch
-            just before the row that goes somewhere else (Open workflow), and
-            a workflow task shows both (design change 1, task #133). */}
-        {automationsRowShown ? (
-          <ActionRow
-            label={offersPauseAutomations ? 'Pause automations' : 'Resume automations'}
-            iconName={offersPauseAutomations ? 'disable-automations' : 'enable-automations'}
-            onPress={onToggleAutomations}
-            disabled={busy || !writeGranted}
-            testID="task-action-automations"
-          />
-        ) : null}
-        {workflow !== null ? (
-          <SheetActionRow
-            label="View workflow"
-            glyph={<WorkflowGlyph colorSlot={workflow.color_slot} size={ROW_GLYPH_SIZE} />}
-            onPress={onViewWorkflow}
-            disabled={busy || !toolReadGranted}
-            testID="task-action-view-workflow"
-          />
-        ) : null}
-        <ActionRow
-          label="Move to column"
-          iconName="swap-horizontal"
-          onPress={onMove}
-          disabled={busy || !moveAvailable || !moveGranted}
-          testID="task-action-move"
+      {deleteAskName !== null ? (
+        <UnsavedWorkAsk
+          title="Delete task?"
+          taskName={deleteAskName}
+          deleted="Task, history and any unsaved work"
+          confirmLabel="Delete"
+          cancelLabel="Cancel"
+          onConfirm={onDelete}
+          onCancel={onKeep}
+          busy={busy}
+          dimmed={!writeGranted}
+          errorMessage={errorMessage}
+          confirmTestID="task-action-delete-confirm"
+          cancelTestID="task-action-delete-cancel"
+          testID="task-action-delete-ask"
         />
-        <ActionRow
-          label="Edit task"
-          iconName="create"
-          onPress={onEdit}
-          disabled={busy || !writeGranted}
-          testID="task-action-edit"
-        />
-        <ActionRow
-          label="Archive"
-          iconName="archive"
-          onPress={onArchive}
-          disabled={busy || !archiveAvailable || archiveBlockedByWorkflow || !moveGranted}
-          caption={archiveAvailable || archiveBlockedByWorkflow ? null : 'No Done column on this board'}
-          testID="task-action-archive"
-        />
-        <ActionRow
-          label={deleteArmed ? 'Tap again to delete' : 'Delete task'}
-          iconName="trash"
-          color="danger"
-          onPress={onDeletePress}
-          disabled={busy || !writeGranted}
-          caption={deleteArmed ? 'Removes the task and stops its session on your desktop' : null}
-          testID={deleteArmed ? 'task-action-delete-confirm' : 'task-action-delete'}
-        />
-        {errorMessage ? (
-          <Text variant="caption" color="danger" testID="task-action-error">
-            {errorMessage}
+      ) : finished ? (
+        <Stack gap="xs">
+          <Text variant="title" numberOfLines={2}>
+            {taskName}
           </Text>
-        ) : null}
-      </Stack>
+          <ActionRow
+            label="View conversation"
+            iconName="conversation"
+            onPress={onViewConversation}
+            disabled={busy || !streamGranted}
+            testID="task-action-view-conversation"
+          />
+          {prRow}
+          {moveRow}
+          {deleteRow}
+          {errorLine}
+        </Stack>
+      ) : (
+        <Stack gap="xs">
+          <Text variant="title" numberOfLines={2}>
+            {taskName}
+          </Text>
+          {resumeRowShown ? (
+            <ActionRow
+              label="Resume session"
+              iconName="resume"
+              onPress={onResume}
+              disabled={busy || resumeOffer.attempt?.phase === 'resuming' || !resumeGranted}
+              testID="task-action-resume"
+            />
+          ) : null}
+          {/* Never beside Resume: `pausable` is never true while `paused` is.
+              Kept while a pause is pending, so the row does not vanish under
+              the user the moment the desktop starts shutting the agent down. */}
+          {task?.pausable === true || pausing ? (
+            <ActionRow
+              label={pausing ? 'Pausing agent...' : 'Pause session'}
+              iconName="pause"
+              onPress={onPause}
+              disabled={busy || !pauseGranted}
+              testID="task-action-pause"
+            />
+          ) : null}
+          {prRow}
+          {/* The task's links (protocol 0.28.0), beside the sheet's other row
+              that goes somewhere. One link is its own row; several are one
+              Artifacts row that opens their sheet, as the desktop's menu has a
+              single Artifacts item (design decision C1). */}
+          {artifactLinks.length === 1 ? (
+            <SheetActionRow
+              label={artifactLinks[0].name}
+              caption={artifactLinks[0].host}
+              glyph={<Link2 size={ROW_GLYPH_SIZE} color={theme.colors.textSecondary} />}
+              singleLineLabel
+              accessibilityRole="link"
+              onPress={onOpenOnlyArtifact}
+              disabled={busy}
+              testID="task-action-artifact"
+            />
+          ) : artifactLinks.length > 1 ? (
+            <SheetActionRow
+              label="Artifacts"
+              caption={artifactNamesCaption(artifactLinks)}
+              glyph={<Shapes size={ROW_GLYPH_SIZE} color={theme.colors.textSecondary} />}
+              singleLineLabel
+              onPress={onOpenArtifacts}
+              disabled={busy}
+              testID="task-action-artifacts"
+            />
+          ) : null}
+          {/* Directly above View workflow: the desktop's menu puts the switch
+              just before the row that goes somewhere else (Open workflow), and
+              a workflow task shows both (design change 1, task #133). */}
+          {automationsRowShown ? (
+            <ActionRow
+              label={offersPauseAutomations ? 'Pause automations' : 'Resume automations'}
+              iconName={offersPauseAutomations ? 'disable-automations' : 'enable-automations'}
+              onPress={onToggleAutomations}
+              disabled={busy || !writeGranted}
+              testID="task-action-automations"
+            />
+          ) : null}
+          {workflow !== null ? (
+            <SheetActionRow
+              label="View workflow"
+              glyph={<WorkflowGlyph colorSlot={workflow.color_slot} size={ROW_GLYPH_SIZE} />}
+              onPress={onViewWorkflow}
+              disabled={busy || !toolReadGranted}
+              testID="task-action-view-workflow"
+            />
+          ) : null}
+          {moveRow}
+          <ActionRow
+            label="Edit task"
+            iconName="create"
+            onPress={onEdit}
+            disabled={busy || !writeGranted}
+            testID="task-action-edit"
+          />
+          <ActionRow
+            label="Archive"
+            iconName="archive"
+            onPress={onArchive}
+            disabled={busy || !archiveAvailable || archiveBlockedByWorkflow || !moveGranted}
+            caption={archiveAvailable || archiveBlockedByWorkflow ? null : 'No Done column on this board'}
+            testID="task-action-archive"
+          />
+          {deleteRow}
+          {errorLine}
+        </Stack>
+      )}
     </View>
   );
 }

@@ -5,7 +5,7 @@
  * - begin, pieces in order, finish; a held file ends ready, a pasted one is
  *   pasted and leaves the draft;
  * - a dropped channel or a timeout pauses the file (still sending) and resumes
- *   from `status` once the channel is back, never "Not sent";
+ *   from `status` once the channel is back, never failed;
  * - `unknown-upload` restarts once from begin; `upload-out-of-order` carries
  *   on from status; refusals a retry cannot fix end with their copy;
  * - a paste is never repeated blindly, and the paperclip's retry re-pastes the
@@ -22,7 +22,7 @@ import type {
 import { base64UrlDecode } from '@kangentic/protocol';
 import { CapabilityError } from '@/channel/verbClient';
 import { CapabilityTimeoutError, ChannelDisconnectedError } from '@/channel/capabilityClient';
-import { NOT_SENT, NOT_SENT_TOO_LARGE, NOT_SENT_UPDATE_DESKTOP } from '@/attachments/attachmentRules';
+import { UPLOAD_FAILED, UPLOAD_TOO_LARGE, UPLOAD_TOO_MANY_FILES, UPLOAD_UPDATE_DESKTOP } from '@/attachments/attachmentRules';
 import { CommandTerminalInputHeldError, NotConnectedError } from '@/connection/connectionErrors';
 import { createAttachmentUploader, type AttachmentUploaderDependencies, type UploadVerbs } from '@/connection/attachmentUpload';
 import { useAttachmentStore, type AttachmentItem } from '@/state/attachmentStore';
@@ -275,7 +275,7 @@ describe('the attachment uploader', () => {
     expect(itemOf(localId)?.status).toBe('ready');
   });
 
-  it('ends Not sent after three timeouts in a row with no answer between them, and reports nothing', async () => {
+  it('ends failed after three timeouts in a row with no answer between them, and reports nothing', async () => {
     const { desktop, dependencies, reconnect, reportUnexpected } = harness();
     for (let attempt = 0; attempt < 3; attempt += 1) desktop.failNext('begin', new CapabilityTimeoutError('upload-attachment'));
     const uploader = createAttachmentUploader(dependencies);
@@ -289,7 +289,7 @@ describe('the attachment uploader', () => {
     await uploader.whenIdle();
 
     expect(desktop.actions()).toEqual(['begin', 'begin', 'begin']);
-    expect(itemOf(localId)).toMatchObject({ status: 'failed', failure: NOT_SENT });
+    expect(itemOf(localId)).toMatchObject({ status: 'failed', failure: UPLOAD_FAILED });
     expect(reportUnexpected).not.toHaveBeenCalled();
   });
 
@@ -311,7 +311,7 @@ describe('the attachment uploader', () => {
     await uploader.whenIdle();
 
     expect(desktop.actions().filter((action) => action === 'begin')).toHaveLength(2);
-    expect(itemOf(localId)).toMatchObject({ status: 'failed', failure: NOT_SENT });
+    expect(itemOf(localId)).toMatchObject({ status: 'failed', failure: UPLOAD_FAILED });
   });
 
   it('carries on from status after upload-out-of-order', async () => {
@@ -329,10 +329,10 @@ describe('the attachment uploader', () => {
   });
 
   it.each([
-    ['attachment-too-large', NOT_SENT_TOO_LARGE],
-    ['unsupported-verb', NOT_SENT_UPDATE_DESKTOP],
-    ['upload-limit', NOT_SENT],
-    ['unknown-project', NOT_SENT],
+    ['attachment-too-large', UPLOAD_TOO_LARGE],
+    ['unsupported-verb', UPLOAD_UPDATE_DESKTOP],
+    ['upload-limit', UPLOAD_TOO_MANY_FILES],
+    ['unknown-project', UPLOAD_FAILED],
   ] as const)('ends %s with its copy, unreported', async (code, failure) => {
     const { desktop, dependencies, reportUnexpected } = harness();
     desktop.failNext('begin', new CapabilityError('upload-attachment', 'Refused', code));
@@ -357,10 +357,10 @@ describe('the attachment uploader', () => {
     await uploader.whenIdle();
 
     expect(desktop.calls).toEqual([]);
-    expect(itemOf(localId)).toMatchObject({ status: 'failed', failure: NOT_SENT_TOO_LARGE });
+    expect(itemOf(localId)).toMatchObject({ status: 'failed', failure: UPLOAD_TOO_LARGE });
   });
 
-  it('reports a failure nothing anticipated, through the attachment-upload door, and ends Not sent', async () => {
+  it('reports a failure nothing anticipated, through the attachment-upload door, and ends failed', async () => {
     const readFailure = new Error('read failed');
     const { dependencies, reportUnexpected } = harness({
       readPiece: async () => {
@@ -374,7 +374,7 @@ describe('the attachment uploader', () => {
     await uploader.whenIdle();
 
     expect(reportUnexpected).toHaveBeenCalledWith(readFailure);
-    expect(itemOf(localId)).toMatchObject({ status: 'failed', failure: NOT_SENT });
+    expect(itemOf(localId)).toMatchObject({ status: 'failed', failure: UPLOAD_FAILED });
   });
 
   it('pastes a Terminal lens file once it arrives, then drops it from the draft', async () => {
@@ -463,7 +463,7 @@ describe('the attachment uploader', () => {
     uploader.kick();
     await uploader.whenIdle();
 
-    expect(itemOf(localId)).toMatchObject({ status: 'failed', failure: NOT_SENT, finished: true });
+    expect(itemOf(localId)).toMatchObject({ status: 'failed', failure: UPLOAD_FAILED, finished: true });
     expect(reportUnexpected).not.toHaveBeenCalled();
   });
 
@@ -532,13 +532,13 @@ describe('the attachment uploader', () => {
 
     expect(desktop.actions().filter((action) => action === 'begin')).toHaveLength(2);
     expect(paste).toHaveBeenCalledTimes(2);
-    expect(itemOf(localId)).toMatchObject({ status: 'failed', failure: NOT_SENT });
+    expect(itemOf(localId)).toMatchObject({ status: 'failed', failure: UPLOAD_FAILED });
   });
 
   /** Waits that resolve at once, for tests that ride through several pauses. */
   const immediateWait = { waitUntilEstablished: async () => undefined };
 
-  it('ends Not sent when status answers but every piece times out, instead of retrying forever', async () => {
+  it('ends failed when status answers but every piece times out, instead of retrying forever', async () => {
     const { desktop, dependencies, reportUnexpected } = harness(immediateWait);
     let pieceCalls = 0;
     desktop.uploadAttachmentPiece = async (input) => {
@@ -555,7 +555,7 @@ describe('the attachment uploader', () => {
     await uploader.whenIdle();
 
     expect(desktop.actions()).toEqual(['begin', 'piece', 'status', 'piece', 'status', 'piece']);
-    expect(itemOf(localId)).toMatchObject({ status: 'failed', failure: NOT_SENT });
+    expect(itemOf(localId)).toMatchObject({ status: 'failed', failure: UPLOAD_FAILED });
     expect(reportUnexpected).not.toHaveBeenCalled();
   });
 
@@ -596,7 +596,7 @@ describe('the attachment uploader', () => {
     expect(itemOf(localId)).toMatchObject({ status: 'ready', finished: true, progress: 100 });
   });
 
-  it('reports a read that comes back short of the piece and ends Not sent', async () => {
+  it('reports a read that comes back short of the piece and ends failed', async () => {
     const { desktop, dependencies, reportUnexpected } = harness({
       readPiece: async (_uri: string, offset: number, length: number) => FILE_BYTES.slice(offset, offset + length - 1),
     });
@@ -608,7 +608,7 @@ describe('the attachment uploader', () => {
 
     expect(desktop.actions()).toEqual(['begin']);
     expect(reportUnexpected).toHaveBeenCalledTimes(1);
-    expect(itemOf(localId)).toMatchObject({ status: 'failed', failure: NOT_SENT });
+    expect(itemOf(localId)).toMatchObject({ status: 'failed', failure: UPLOAD_FAILED });
   });
 
   it('recovers from upload-out-of-order three times, then ends the file failed', async () => {
@@ -665,7 +665,7 @@ describe('the attachment uploader', () => {
       sizeBytes: 10,
       pieceBytes: PIECE_BYTES,
       status: 'failed',
-      failure: NOT_SENT,
+      failure: UPLOAD_FAILED,
     });
 
     useAttachmentStore.getState().retry(localId);
@@ -711,7 +711,7 @@ describe('the attachment uploader', () => {
     uploader.kick();
     await uploader.whenIdle();
 
-    expect(itemOf(localId)).toMatchObject({ status: 'failed', failure: NOT_SENT, finished: true });
+    expect(itemOf(localId)).toMatchObject({ status: 'failed', failure: UPLOAD_FAILED, finished: true });
     expect(reportUnexpected).not.toHaveBeenCalled();
   });
 });

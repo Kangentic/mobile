@@ -210,6 +210,76 @@ describe('MoveTaskScreen', () => {
     expect(screen.queryByTestId('move-target-lane-doing')).toBeNull();
   });
 
+  /** The answer can land after the sheet was swiped away, and a late `router.back()` would pop what is under it. */
+  it('does not pop a screen underneath when the sheet is dismissed before the move resolves', async () => {
+    let resolveMove: () => void = () => undefined;
+    mockMoveTaskOptimistic.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        resolveMove = resolve;
+      }),
+    );
+    const { unmount } = await renderMoveTaskScreen();
+    await fireEvent.press(screen.getByTestId('move-target-lane-doing'));
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('move-confirm'));
+    });
+    expect(mockMoveTaskOptimistic).toHaveBeenCalledTimes(1);
+
+    await unmount();
+    await act(async () => {
+      resolveMove();
+    });
+
+    expect(mockBack).not.toHaveBeenCalled();
+  });
+
+  /**
+   * A finished task's row is in the archive, not on the board (design item 3).
+   * Mutation seen failing: the sheet reading the live boards alone, which left
+   * no column to pick.
+   */
+  it('moves a finished task back out of Done, with Done marked Current', async () => {
+    useBoardStore.setState((state) => ({
+      boardsByProjectId: {
+        'project-1': {
+          ...state.boardsByProjectId['project-1'],
+          columns: [
+            ...state.boardsByProjectId['project-1'].columns,
+            boardColumnFixture({ id: 'lane-done', name: 'Done', position: 2, role: 'done', is_archived: true }),
+          ],
+        },
+      },
+    }));
+    useBoardStore.getState().applyArchivedPage(
+      {
+        projectId: 'project-1',
+        archivedTasks: [
+          boardTaskFixture({ id: 'task-9', title: 'Ship it', swimlane_id: 'lane-done', archived_at: '2026-12-01T10:00:00.000Z' }),
+        ],
+        archivedTotalCount: 1,
+        summariesByTaskId: {},
+      },
+      { append: false },
+    );
+    mockParams = { taskId: 'task-9', projectId: 'project-1' };
+    await renderMoveTaskScreen();
+
+    expect(screen.getByText('Ship it')).toBeTruthy();
+    expect(screen.getByTestId('move-target-lane-done-current')).toBeTruthy();
+    expect(screen.getByTestId('move-target-lane-done').props.accessibilityState.disabled).toBe(true);
+    await fireEvent.press(screen.getByTestId('move-target-lane-doing'));
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('move-confirm'));
+    });
+
+    expect(mockMoveTaskOptimistic).toHaveBeenCalledWith({
+      projectId: 'project-1',
+      taskId: 'task-9',
+      targetSwimlaneId: 'lane-doing',
+      targetPosition: 2,
+    });
+  });
+
   /** Protocol 0.33.0: the grant can narrow while the sheet is open (design A: dim, say nothing). */
   describe('a phone narrowed by the desktop', () => {
     afterEach(async () => {

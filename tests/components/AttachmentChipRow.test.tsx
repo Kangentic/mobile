@@ -81,7 +81,7 @@ describe('AttachmentChipRow', () => {
   it('retries a failed chip by its local id, and offers Retry on no other', async () => {
     const failedId = pick('a.jpg');
     const readyId = pick('b.jpg');
-    useAttachmentStore.getState().update(failedId, { status: 'failed', failure: 'Not sent: over 10 MB' });
+    useAttachmentStore.getState().update(failedId, { status: 'failed', failure: 'Over 10 MB' });
     useAttachmentStore.getState().update(readyId, { status: 'ready', uploadId: 'upload-1', finished: true });
     await renderRow();
 

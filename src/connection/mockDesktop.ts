@@ -3495,7 +3495,8 @@ export function archivedTasksFor(projectId: string): BoardTaskWire[] {
       pr_number: 48,
       pr_url: 'https://github.com/Kangentic/kangentic-mobile/pull/48',
       pr_state: 'merged',
-      // One link (protocol 0.28.0): the long-press hub of its Done card lists it.
+      // A link on a finished task (protocol 0.28.0), which no surface draws:
+      // Done cards have no link row and their menu has no Artifacts row.
       artifacts: [{ url: 'https://www.notion.so/mock-grid-cache-notes', name: 'Grid cache notes' }],
       archived_at: '2026-07-20T18:30:00.000Z',
     }),
@@ -3940,11 +3941,14 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
    */
   const pausedSessionIds = new Set<string>();
   /**
-   * Tasks archived DURING this connection (a move into the done-role column),
-   * per project. archivedPage serves these ahead of the fixed fixtures, so an
-   * archived card lands in the Done column instead of vanishing entirely.
+   * Each project's finished tasks, newest first: the fixed fixtures, plus any
+   * task moved into the done-role column during this connection, so an archived
+   * card lands in the Done column instead of vanishing entirely. A move out of
+   * Done and a delete take a row back out.
    */
-  const archivedDuringSession = new Map<string, BoardTaskWire[]>();
+  const archivedByProject = new Map<string, BoardTaskWire[]>(
+    [MOCK_PROJECT.id, MOCK_PROJECT_2.id].map((projectId) => [projectId, archivedTasksFor(projectId)]),
+  );
   /**
    * Whether ANY read-stream subscription is attached. Gates the whole
    * simulated agent: usage growth, transcript entries, the permission prompt.
@@ -5370,9 +5374,7 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
    * unreachable completed-task screen.
    */
   function archivedPage(projectId: string, limit: number | undefined, offset: number | undefined): JsonValue {
-    // Tasks the reviewer archived just now page ahead of the fixed fixtures,
-    // newest first - the same order the desktop serves.
-    const archivedTasks = [...(archivedDuringSession.get(projectId) ?? []), ...archivedTasksFor(projectId)].map((task) => ({
+    const archivedTasks = (archivedByProject.get(projectId) ?? []).map((task) => ({
       ...task,
       pausable: isTaskPausable(task, projectId),
     }));
@@ -5427,12 +5429,23 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
     } as unknown as JsonValue;
   }
 
-  /** Board write verbs address tasks by id only; resolve which project owns one. */
+  /** The live tasks of one project: the list its board snapshot is built from. */
+  function liveTasksOf(projectId: string): BoardTaskWire[] {
+    return projectId === MOCK_PROJECT_2.id ? tasks2 : tasks;
+  }
+
+  /**
+   * Board write verbs address tasks by id only; resolve which project owns one.
+   * A finished task is found too, in its project's archive, as on the desktop,
+   * where it is the same row with `archived_at` set.
+   */
   function locateTask(taskId: string | undefined): { task: BoardTaskWire; taskList: BoardTaskWire[]; projectId: string } | null {
-    const inFirst = tasks.find((candidate) => candidate.id === taskId);
-    if (inFirst) return { task: inFirst, taskList: tasks, projectId: MOCK_PROJECT.id };
-    const inSecond = tasks2.find((candidate) => candidate.id === taskId);
-    if (inSecond) return { task: inSecond, taskList: tasks2, projectId: MOCK_PROJECT_2.id };
+    for (const projectId of [MOCK_PROJECT.id, MOCK_PROJECT_2.id]) {
+      for (const taskList of [liveTasksOf(projectId), archivedByProject.get(projectId) ?? []]) {
+        const task = taskList.find((candidate) => candidate.id === taskId);
+        if (task) return { task, taskList, projectId };
+      }
+    }
     return null;
   }
 
@@ -5768,6 +5781,16 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
         // Done column instead of vanishing from every screen at once.
         const targetColumns = mockColumnsFor(located.projectId);
         const targetColumn = targetColumns.find((candidate) => candidate.id === payload.targetSwimlaneId);
+        if (located.task.archived_at !== null) {
+          // A finished task coming back: the desktop un-archives the row and
+          // resumes what it suspended on the way in, so the phone is offered
+          // Resume on it wherever it lands but To Do.
+          if (isDoneRole(targetColumn?.role ?? null)) return ok(request, { ok: true });
+          located.taskList.splice(located.taskList.indexOf(located.task), 1);
+          liveTasksOf(located.projectId).push(located.task);
+          located.task.archived_at = null;
+          located.task.resumable = located.task.paused === true;
+        }
         if (isDoneRole(targetColumn?.role ?? null)) {
           const taskIndex = located.taskList.findIndex((candidate) => candidate.id === located.task.id);
           if (taskIndex >= 0) located.taskList.splice(taskIndex, 1);
@@ -5788,9 +5811,7 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
           located.task.paused_by = located.task.paused_by ?? (located.task.session_id !== null ? 'system' : null);
           located.task.resumable = false;
           located.task.session_id = null;
-          const archivedList = archivedDuringSession.get(located.projectId) ?? [];
-          archivedList.unshift(located.task);
-          archivedDuringSession.set(located.projectId, archivedList);
+          archivedByProject.get(located.projectId)?.unshift(located.task);
         } else if (isTodoRole(targetColumn?.role ?? null)) {
           located.task.swimlane_id = payload.targetSwimlaneId;
           located.task.position = payload.targetPosition;
