@@ -39,6 +39,14 @@ export function priorityLevelFor(priority: number | null | undefined, scale: rea
   const placement = { level: priority, levelCount: scale.length };
   const entry = scale[priority];
   if (entry === undefined) return { label: `P${priority}`, color: PRIORITY_FALLBACK_COLOR, ...placement };
-  const color = HEX_COLOR_PATTERN.test(entry.color) ? entry.color : PRIORITY_FALLBACK_COLOR;
-  return { label: entry.label, color, ...placement };
+  return { label: entry.label, color: safeColor(entry.color), ...placement };
+}
+
+/** Every level of the scale, as a picker lists them: the bottom one included, which draws its bars unlit. */
+export function priorityChoices(scale: readonly PriorityLevelWire[]): CardPriorityLevel[] {
+  return scale.map((entry, level) => ({ label: entry.label, color: safeColor(entry.color), level, levelCount: scale.length }));
+}
+
+function safeColor(color: string): string {
+  return HEX_COLOR_PATTERN.test(color) ? color : PRIORITY_FALLBACK_COLOR;
 }

@@ -5,6 +5,7 @@ import { useBoardStore } from '@/state/boardStore';
 import { useCommandTerminalStore } from '@/state/commandTerminalStore';
 import { useDiffStore } from '@/state/diffStore';
 import { useReadingViewStore } from '@/state/readingViewStore';
+import { useTaskFieldStore } from '@/state/taskFieldStore';
 import { useTranscriptStore } from '@/state/transcriptStore';
 import { useWorkflowStore } from '@/state/workflowStore';
 import { appendChunk, getBufferedData, retainTerminal } from '@/state/terminalFeed';
@@ -51,6 +52,7 @@ describe('wipeDesktopContent', () => {
     useDiffStore.setState({ byKey: { 't-1': { files: [] } } } as never);
     useReadingViewStore.setState({ bySessionId: { 's-1': { lines: ['secret output'] } } } as never);
     useBoardStore.setState({ projects: [{ id: 'p-1', name: 'Secret project' }] } as never);
+    useTaskFieldStore.getState().pick('create:p-1', { labels: ['secret label'] });
     // A launch carries the old desktop's project id and terminal name, and a
     // stop its session id, so both outlive an unpair unless the wipe resets
     // this store.
@@ -69,6 +71,7 @@ describe('wipeDesktopContent', () => {
     expect(useDiffStore.getState().byKey).toEqual({});
     expect(useReadingViewStore.getState().bySessionId).toEqual({});
     expect(useBoardStore.getState().projects).toEqual([]);
+    expect(useTaskFieldStore.getState().picksByDraftKey).toEqual({});
     expect(useCommandTerminalStore.getState().launchesById).toEqual({});
     expect(useCommandTerminalStore.getState().stopsBySessionId).toEqual({});
     expect(getBufferedData('s-1')).toBe('');

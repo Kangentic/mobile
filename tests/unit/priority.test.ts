@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PRIORITY_FALLBACK_COLOR, type PriorityLevelWire } from '@kangentic/protocol';
-import { priorityLevelFor } from '../../src/lib/priority';
+import { priorityChoices, priorityLevelFor } from '../../src/lib/priority';
 
 const SCALE: PriorityLevelWire[] = [
   { label: 'None', color: '#888888' },
@@ -33,5 +33,19 @@ describe('priorityLevelFor', () => {
   it('keeps the label but swaps a malformed color for the fallback', () => {
     const scale: PriorityLevelWire[] = [SCALE[0], { label: 'Odd', color: 'red' }];
     expect(priorityLevelFor(1, scale)).toEqual({ label: 'Odd', color: PRIORITY_FALLBACK_COLOR, level: 1, levelCount: 2 });
+  });
+});
+
+describe('priorityChoices', () => {
+  it('lists the whole scale in order, the bottom included, with each place on it', () => {
+    expect(priorityChoices(SCALE)).toEqual([
+      { ...SCALE[0], level: 0, levelCount: 3 },
+      { ...SCALE[1], level: 1, levelCount: 3 },
+      { ...SCALE[2], level: 2, levelCount: 3 },
+    ]);
+  });
+
+  it('swaps a malformed color for the fallback', () => {
+    expect(priorityChoices([{ label: 'Odd', color: 'red' }])).toEqual([{ label: 'Odd', color: PRIORITY_FALLBACK_COLOR, level: 0, levelCount: 1 }]);
   });
 });

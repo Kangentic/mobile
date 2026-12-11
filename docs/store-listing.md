@@ -173,11 +173,11 @@ The reasoning, because the warning implies a deadline that does not exist:
   no announced plan to extend this to phones, so "be adaptive before targetSdk 37" is not the
   situation.
 - **Removing the lock would cost more than it buys.** It would newly expose phone landscape:
-  the four capped `fitToContents` form sheets (`MoveTaskScreen`, `ProjectPickerScreen`,
-  `CreateTaskScreen`, `EditTaskScreen`) now derive their caps from the window height
+  the capped `fitToContents` form sheets derive their caps from the window height
   (`src/lib/sheetContentHeights.ts`), so a ~360dp-tall window shrinks the capped region to its
-  floor instead of overflowing - but a keyboard-up writing sheet still cannot fit that window,
-  and every screen would need a visual pass with no forcing function behind it.
+  floor instead of overflowing - but New task and Edit task have little room left to type in at
+  that height with the keyboard up, and every screen would need a visual pass with no forcing
+  function behind it.
 
 So the advisory will fire on every release, forever. That is the correct signal: we do
 deliberately restrict phones to portrait. (Release 14, 0.8.1, raised it again on 2026-10-06, as

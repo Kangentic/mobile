@@ -23,8 +23,8 @@ appId: com.kangentic.mobile
 - tapOn:
     id: "create-task-title"
 - inputText: "Delete me Maestro"
-- tapOn:
-    id: "create-task-column-To Do"
+# The keyboard lies over the confirm button (TaskFormPage), so it goes first.
+- hideKeyboard
 - tapOn:
     id: "create-task-confirm"
 - extendedWaitUntil:

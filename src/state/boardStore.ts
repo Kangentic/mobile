@@ -150,7 +150,16 @@ export interface PendingMove {
  * present only when the edit touches it, so an absent key means "untouched"
  * on a field whose own value can be null (`automations_disabled`).
  */
-export type TaskEditFields = Partial<Pick<BoardTaskWire, 'title' | 'description' | 'automations_disabled'>>;
+export type TaskEditFields = Partial<Pick<BoardTaskWire, 'title' | 'description' | 'priority' | 'labels' | 'automations_disabled'>>;
+
+/** What an edit changes, as `updateTaskFields` takes it. */
+export interface TaskEdit {
+  title?: string;
+  description?: string;
+  priority?: number;
+  labels?: readonly string[];
+  automationsDisabled?: boolean;
+}
 
 export interface PendingTaskEdit {
   editId: string;
@@ -234,13 +243,7 @@ interface BoardStoreState extends GrantState {
   applyOptimisticMove: (move: { projectId: string; taskId: string; toSwimlaneId: string; toPosition: number }) => string | null;
   commitMove: (moveId: string) => void;
   rollbackMove: (moveId: string) => void;
-  applyOptimisticTaskEdit: (edit: {
-    projectId: string;
-    taskId: string;
-    title?: string;
-    description?: string;
-    automationsDisabled?: boolean;
-  }) => string | null;
+  applyOptimisticTaskEdit: (edit: TaskEdit & { projectId: string; taskId: string }) => string | null;
   commitTaskEdit: (editId: string) => void;
   rollbackTaskEdit: (editId: string) => void;
   applyOptimisticRemoval: (removal: { projectId: string; taskId: string }) => string | null;
@@ -294,10 +297,12 @@ function editTaskInBoard(board: ProjectBoard, taskId: string, fields: TaskEditFi
 }
 
 /** The fields an edit input touches, keyed as the wire names them. */
-function touchedTaskFields(edit: { title?: string; description?: string; automationsDisabled?: boolean }): TaskEditFields {
+function touchedTaskFields(edit: TaskEdit): TaskEditFields {
   return {
     ...(edit.title !== undefined ? { title: edit.title } : {}),
     ...(edit.description !== undefined ? { description: edit.description } : {}),
+    ...(edit.priority !== undefined ? { priority: edit.priority } : {}),
+    ...(edit.labels !== undefined ? { labels: [...edit.labels] } : {}),
     ...(edit.automationsDisabled !== undefined ? { automations_disabled: edit.automationsDisabled } : {}),
   };
 }
@@ -307,6 +312,8 @@ function currentTaskFields(task: BoardTaskWire, fields: TaskEditFields): TaskEdi
   return {
     ...('title' in fields ? { title: task.title } : {}),
     ...('description' in fields ? { description: task.description } : {}),
+    ...('priority' in fields ? { priority: task.priority } : {}),
+    ...('labels' in fields ? { labels: task.labels } : {}),
     ...('automations_disabled' in fields ? { automations_disabled: task.automations_disabled } : {}),
   };
 }

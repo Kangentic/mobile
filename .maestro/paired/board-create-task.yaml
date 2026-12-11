@@ -25,8 +25,22 @@ appId: com.kangentic.mobile
 - tapOn:
     id: "create-task-title"
 - inputText: "Created from Maestro"
+# The keyboard lies over the rows and the confirm button (TaskFormPage), so it
+# goes first.
+- hideKeyboard
+# Column opens a sheet over the form, and a pick closes that sheet alone.
 - tapOn:
-    id: "create-task-column-To Do"
+    id: "create-task-column"
+- extendedWaitUntil:
+    visible:
+      id: "task-field-option-To Do"
+    timeout: 10000
+- tapOn:
+    id: "task-field-option-To Do"
+- extendedWaitUntil:
+    notVisible:
+      id: "task-field-sheet"
+    timeout: 10000
 - tapOn:
     id: "create-task-confirm"
 - extendedWaitUntil:

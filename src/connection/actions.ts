@@ -29,12 +29,14 @@ import {
   selectEarlierConversationsLive,
   selectTaskRow,
   useBoardStore,
+  type TaskEdit,
 } from '@/state/boardStore';
 import { selectResumeInFlight, selectStartingSlots, useCommandTerminalStore, type LaunchResume } from '@/state/commandTerminalStore';
 import { diffKeyFor, useDiffStore, type DiffTarget } from '@/state/diffStore';
 import { useReadingViewStore } from '@/state/readingViewStore';
 import { resumeProgress, useResumeStore, type ResumeAttempt, type ResumeOrigin } from '@/state/resumeStore';
 import { useSettingsStore } from '@/state/settingsStore';
+import { useTaskFieldStore } from '@/state/taskFieldStore';
 import { useTranscriptStore } from '@/state/transcriptStore';
 import { useWorkflowStore } from '@/state/workflowStore';
 import { isTerminalRetained, releaseTerminal, resetTerminalFeed, retainTerminal } from '@/state/terminalFeed';
@@ -625,6 +627,9 @@ export async function createTask(input: {
   title: string;
   description: string;
   column: string;
+  /** An index into the project's priority scale. */
+  priority?: number;
+  labels?: readonly string[];
   uploadIds?: readonly string[];
 }): Promise<void> {
   // create_task resolves the column by NAME desktop-side ("Backlog" creates
@@ -634,14 +639,19 @@ export async function createTask(input: {
     title: input.title,
     description: input.description,
     column: input.column,
+    ...(input.priority !== undefined ? { priority: input.priority } : {}),
+    ...(input.labels !== undefined ? { labels: [...input.labels] } : {}),
     ...(input.uploadIds !== undefined && input.uploadIds.length > 0 ? { uploadIds: [...input.uploadIds] } : {}),
   };
   await requireVerbClient().boardToolWrite('create_task', params);
 }
 
 /**
- * Edits a task's title, description and/or column automations switch
- * (board-tool-write update_task), optimistically applied.
+ * Edits a task's title, description, priority, labels and/or column
+ * automations switch (board-tool-write update_task), optimistically applied.
+ *
+ * `priority` is an index into the project's scale. `labels` is the whole list,
+ * which replaces the task's, so an empty one clears it.
  *
  * The switch (protocol 0.22.0) has no verb of its own: it is this call's
  * camelCase `automationsDisabled` param, never the row's `automations_disabled`
@@ -653,14 +663,9 @@ export async function createTask(input: {
  * task's attachments. The attachment count is not applied optimistically: the
  * desktop's `task-updated` board event brings the new `attachment_count`.
  */
-export async function updateTaskFields(input: {
-  projectId: string;
-  taskId: string;
-  title?: string;
-  description?: string;
-  automationsDisabled?: boolean;
-  uploadIds?: readonly string[];
-}): Promise<void> {
+export async function updateTaskFields(
+  input: TaskEdit & { projectId: string; taskId: string; uploadIds?: readonly string[] },
+): Promise<void> {
   const editId = useBoardStore.getState().applyOptimisticTaskEdit(input);
   try {
     const params: JsonValue = {
@@ -668,6 +673,8 @@ export async function updateTaskFields(input: {
       taskId: input.taskId,
       ...(input.title !== undefined ? { title: input.title } : {}),
       ...(input.description !== undefined ? { description: input.description } : {}),
+      ...(input.priority !== undefined ? { priority: input.priority } : {}),
+      ...(input.labels !== undefined ? { labels: [...input.labels] } : {}),
       ...(input.automationsDisabled !== undefined ? { automationsDisabled: input.automationsDisabled } : {}),
       ...(input.uploadIds !== undefined && input.uploadIds.length > 0 ? { uploadIds: [...input.uploadIds] } : {}),
     };
@@ -1044,6 +1051,7 @@ export function wipeDesktopContent(): void {
   // Picked files and their uploads belong to the old desktop's projects. An
   // upload in flight sees its item gone and stops at its next request.
   useAttachmentStore.getState().reset();
+  useTaskFieldStore.getState().reset();
   resetTerminalFeed();
   awaitedPromptPeekCache.clear();
   lastMessagePeekBySession.clear();

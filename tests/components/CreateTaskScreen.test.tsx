@@ -1,44 +1,14 @@
 import React from 'react';
-import { Dimensions, StyleSheet, type ColorValue, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
-import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
-import type { TestInstance } from 'test-renderer';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { Keyboard, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import type { BoardTaskWire } from '@kangentic/protocol';
 import { CapabilityError, CapabilityTimeoutError } from '@/channel';
 import { ThemeProvider } from '@/components';
-import { darkTerminalTheme } from '@/components/theme/tokens';
 import { CreateTaskScreen } from '@/screens/CreateTaskScreen';
 import { useAttachmentStore, type PickedAttachment } from '@/state/attachmentStore';
 import { useBoardStore } from '@/state/boardStore';
+import { useTaskFieldStore, type TaskFieldPicks } from '@/state/taskFieldStore';
 import { boardColumnFixture, boardTaskFixture } from '@/devsupport/desktopFixtures';
-import {
-  alignHeightToTextLineGrid,
-  ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT,
-  clampSheetContentHeight,
-  CREATE_SHEET_RESERVED_HEIGHT,
-  DESCRIPTION_FLOOR_HEIGHT,
-  DESCRIPTION_FLOOR_WITH_ATTACHMENTS_HEIGHT,
-  SHEET_KEYBOARD_ALLOWANCE,
-} from '@/lib/sheetContentHeights';
-
-/**
- * Returns the nearest HOST ancestor of a queried host node, so the caller can
- * assert that ancestor IS the SheetScrollerSlot's View rather than merely that
- * a slot exists somewhere above it. Test Renderer (RNTL 14) only exposes host
- * instances, so `parent` is already the nearest host: there are no composite
- * wrapper layers to skip any more, which the previous react-test-renderer
- * helper had to walk past. Stopping at anything but the nearest host would let
- * a slot that wraps the wrong element (e.g. the whole Stack, which is exactly
- * the misplacement SheetScrollerSlot's own invariant comment warns against)
- * pass this check by accident.
- */
-function nearestHostAncestor(instance: TestInstance): TestInstance {
-  const hostAncestor = instance.parent;
-  if (hostAncestor === null) {
-    throw new Error('expected a host ancestor');
-  }
-  return hostAncestor;
-}
 
 jest.mock('react-native-safe-area-context', () =>
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy require, evaluated inside the mock factory
@@ -128,6 +98,13 @@ function addCardToBoard(task: BoardTaskWire): void {
   });
 }
 
+/** What a person picks on the form's sheet (TaskFieldScreen), which lands in the store under the form's draft. */
+async function pickOnSheet(picks: TaskFieldPicks): Promise<void> {
+  await act(() => {
+    useTaskFieldStore.getState().pick('create:project-1', picks);
+  });
+}
+
 function renderCreateTaskScreen(): ReturnType<typeof render> {
   return render(
     <ThemeProvider>
@@ -141,6 +118,7 @@ describe('CreateTaskScreen', () => {
     jest.clearAllMocks();
     mockParams = { projectId: 'project-1' };
     useBoardStore.getState().reset();
+    useTaskFieldStore.getState().reset();
     seedBoard();
   });
 
@@ -149,7 +127,7 @@ describe('CreateTaskScreen', () => {
    * pager happened to be showing: a new task is new work, not a continuation
    * of whatever was being read.
    */
-  it('creates in the first column by default and dismisses the sheet on success', async () => {
+  it('creates in the first column by default and closes on success', async () => {
     await renderCreateTaskScreen();
 
     await fireEvent.changeText(screen.getByTestId('create-task-title'), 'New feature');
@@ -163,8 +141,6 @@ describe('CreateTaskScreen', () => {
       description: '',
       column: 'To Do',
     });
-    // Dismissing IS router.back() now: the sheet is a route, so there is no
-    // visible prop for anything to leave stuck open.
     expect(mockBack).toHaveBeenCalled();
     expect(mockReportHandledError).not.toHaveBeenCalled();
     // Counted once the desktop made it, with no title, column or project.
@@ -172,65 +148,106 @@ describe('CreateTaskScreen', () => {
     expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('task_created', {});
   });
 
-  it('sends the tapped column, and offers Backlog alongside the real ones', async () => {
+  it('closes on its X', async () => {
     await renderCreateTaskScreen();
 
-    expect(screen.getByTestId('create-task-column-Backlog')).toBeTruthy();
-    await fireEvent.press(screen.getByTestId('create-task-column-Doing'));
-    expect(screen.getByTestId('create-task-column-Doing').props.accessibilityState).toEqual({ selected: true });
-    expect(screen.getByTestId('create-task-column-To Do').props.accessibilityState).toEqual({ selected: false });
+    await fireEvent.press(screen.getByTestId('create-task-close'));
 
-    await fireEvent.changeText(screen.getByTestId('create-task-title'), 'Ship it');
-    await act(async () => {
-      await fireEvent.press(screen.getByTestId('create-task-confirm'));
-    });
-
-    expect(mockCreateTask).toHaveBeenCalledWith({
-      projectId: 'project-1',
-      title: 'Ship it',
-      description: '',
-      column: 'Doing',
-    });
+    expect(mockBack).toHaveBeenCalledTimes(1);
+    expect(mockCreateTask).not.toHaveBeenCalled();
   });
 
-  /**
-   * Regression cover for task #113 change 7: the destination chips were a
-   * one-off look (a full accent outline, primary ink) that matched nothing
-   * else. They are the Board's column chip now, so the selected one wears the
-   * muted accent outline and accent ink, the same as the chip bar.
-   */
-  describe('destination chips', () => {
-    const { colors } = darkTerminalTheme;
-
-    function chipSurface(columnName: string): ViewStyle {
-      return StyleSheet.flatten(screen.getByTestId(`create-task-column-${columnName}`).props.style as StyleProp<ViewStyle>) as ViewStyle;
+  /** Task #180, item 24: a row each for Column, Priority and Labels, whose picks come back through the task field store. */
+  describe('the field rows', () => {
+    function offerPriorities(): void {
+      useBoardStore.setState((state) => ({
+        boardsByProjectId: {
+          'project-1': {
+            ...state.boardsByProjectId['project-1'],
+            priorities: [
+              { label: 'None', color: '#888888' },
+              { label: 'Low', color: '#22aa44' },
+              { label: 'Urgent', color: '#ff0000' },
+            ],
+          },
+        },
+      }));
     }
 
-    function chipLabelInk(columnName: string): ColorValue | undefined {
-      const labelStyle = StyleSheet.flatten(
-        within(screen.getByTestId(`create-task-column-${columnName}`)).getByText(columnName).props.style as StyleProp<TextStyle>,
-      ) as TextStyle;
-      return labelStyle.color;
+    function rowLabel(field: 'column' | 'priority' | 'labels'): unknown {
+      return screen.getByTestId(`create-task-${field}`).props.accessibilityLabel;
     }
 
-    it("draws the selected chip as the Board's active chip: raised, muted accent outline, accent ink", async () => {
+    it('shows the first column, the bottom of the scale and no labels before anything is picked', async () => {
+      offerPriorities();
       await renderCreateTaskScreen();
-      await fireEvent.press(screen.getByTestId('create-task-column-Doing'));
 
-      expect(chipSurface('Doing').borderColor).toBe(colors.accentMuted);
-      expect(chipSurface('Doing').backgroundColor).toBe(colors.surfaceRaised);
-      expect(chipLabelInk('Doing')).toBe(colors.accent);
+      expect(rowLabel('column')).toBe('Column: To Do');
+      expect(rowLabel('priority')).toBe('Priority: None');
+      expect(rowLabel('labels')).toBe('Labels: None');
     });
 
-    // A control for the test above: it holds under the old look as well, and
-    // exists so the selected look cannot be "fixed" by painting every chip with it.
-    it("draws an unselected chip as the Board's idle chip: hairline outline, no fill, secondary ink", async () => {
+    it.each(['column', 'priority', 'labels'] as const)('opens the %s sheet over the form, putting the keyboard away first', async (field) => {
+      const dismissKeyboard = jest.spyOn(Keyboard, 'dismiss').mockImplementation(() => undefined);
+      offerPriorities();
       await renderCreateTaskScreen();
-      await fireEvent.press(screen.getByTestId('create-task-column-Doing'));
 
-      expect(chipSurface('To Do').borderColor).toBe(colors.border);
-      expect(chipSurface('To Do').backgroundColor).toBe('transparent');
-      expect(chipLabelInk('To Do')).toBe(colors.textSecondary);
+      await fireEvent.press(screen.getByTestId(`create-task-${field}`));
+
+      expect(mockPush).toHaveBeenCalledWith({ pathname: '/task-field', params: { field, draftKey: 'create:project-1', projectId: 'project-1' } });
+      expect(dismissKeyboard).toHaveBeenCalledTimes(1);
+      dismissKeyboard.mockRestore();
+    });
+
+    it('has no Priority row on a desktop that sends no scale', async () => {
+      await renderCreateTaskScreen();
+
+      expect(screen.queryByTestId('create-task-priority')).toBeNull();
+      expect(screen.getByTestId('create-task-labels')).toBeTruthy();
+    });
+
+    it('shows what was picked and sends it with the task', async () => {
+      offerPriorities();
+      await renderCreateTaskScreen();
+      await pickOnSheet({ columnName: 'Doing', priority: 2, labels: ['api', 'bug'] });
+
+      expect(rowLabel('column')).toBe('Column: Doing');
+      expect(rowLabel('priority')).toBe('Priority: Urgent');
+      expect(rowLabel('labels')).toBe('Labels: api, bug');
+
+      await fireEvent.changeText(screen.getByTestId('create-task-title'), 'Ship it');
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('create-task-confirm'));
+      });
+      expect(mockCreateTask).toHaveBeenCalledWith({
+        projectId: 'project-1',
+        title: 'Ship it',
+        description: '',
+        column: 'Doing',
+        priority: 2,
+        labels: ['api', 'bug'],
+      });
+    });
+
+    it('sends no labels once the last one picked was taken off', async () => {
+      await renderCreateTaskScreen();
+      await pickOnSheet({ labels: [] });
+
+      await fireEvent.changeText(screen.getByTestId('create-task-title'), 'Ship it');
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('create-task-confirm'));
+      });
+      expect(mockCreateTask).toHaveBeenCalledWith({ projectId: 'project-1', title: 'Ship it', description: '', column: 'To Do' });
+    });
+
+    it('starts each new task afresh: its picks go when the form closes, and any left behind go when it opens', async () => {
+      useTaskFieldStore.getState().pick('create:project-1', { columnName: 'Doing' });
+      const { unmount } = await renderCreateTaskScreen();
+      expect(rowLabel('column')).toBe('Column: To Do');
+
+      await pickOnSheet({ columnName: 'Doing' });
+      await unmount();
+      expect(useTaskFieldStore.getState().picksByDraftKey).toEqual({});
     });
   });
 
@@ -257,7 +274,7 @@ describe('CreateTaskScreen', () => {
     });
   });
 
-  /** A failed create keeps the sheet open with the reason, so the typing is not lost, and reports through the door. */
+  /** A failed create keeps the form open with the reason, so the typing is not lost, and reports through the door. */
   it('surfaces a failure and stays open', async () => {
     const failure = new Error('relay down');
     mockCreateTask.mockRejectedValueOnce(failure);
@@ -280,16 +297,16 @@ describe('CreateTaskScreen', () => {
    * Sentry MOBILE-P: the desktop answers create_task once the row is written,
    * so a timeout is UNCONFIRMED, not failed. The task may exist with only the
    * answer lost, and "Create failed" invited a second tap that made a second
-   * task. The sheet re-reads the board and settles from it instead.
+   * task. The form re-reads the board and settles from it instead.
    */
   describe('a Create that gets no answer', () => {
     const UNCONFIRMED_LINE = "The desktop didn't answer. Check the board first.";
 
-    async function createAndTimeOut(taskTitle: string, columnTestId?: string): Promise<CapabilityTimeoutError> {
+    async function createAndTimeOut(taskTitle: string, columnName?: string): Promise<CapabilityTimeoutError> {
       const timeout = new CapabilityTimeoutError('board-tool-write');
       mockCreateTask.mockRejectedValueOnce(timeout);
       await renderCreateTaskScreen();
-      if (columnTestId !== undefined) await fireEvent.press(screen.getByTestId(columnTestId));
+      if (columnName !== undefined) await pickOnSheet({ columnName });
       await fireEvent.changeText(screen.getByTestId('create-task-title'), taskTitle);
       await act(async () => {
         await fireEvent.press(screen.getByTestId('create-task-confirm'));
@@ -384,7 +401,7 @@ describe('CreateTaskScreen', () => {
     // The board snapshot carries no backlog, so nothing on the phone can show
     // the item: the line sends the person to the desktop's backlog instead.
     it('says to check the backlog for a Backlog create, and never closes on a board card', async () => {
-      await createAndTimeOut('Someday', 'create-task-column-Backlog');
+      await createAndTimeOut('Someday', 'Backlog');
 
       expect(mockRefreshProjectBoard).toHaveBeenCalledWith('project-1');
       expect(screen.getByText("The desktop didn't answer. Check its backlog first.")).toBeTruthy();
@@ -422,7 +439,7 @@ describe('CreateTaskScreen', () => {
           },
         };
       });
-      await createAndTimeOut('Someday', 'create-task-column-backlog');
+      await createAndTimeOut('Someday', 'backlog');
 
       expect(screen.getByText("The desktop didn't answer. Check its backlog first.")).toBeTruthy();
       await act(() => {
@@ -452,7 +469,7 @@ describe('CreateTaskScreen', () => {
 
     it('stops watching for the unanswered card once Create is tapped again', async () => {
       await createAndTimeOut('New feature');
-      // The retry stays out, so only the first Create's card could close the sheet.
+      // The retry stays out, so only the first Create's card could close the form.
       mockCreateTask.mockReturnValueOnce(new Promise<void>(() => undefined));
       await act(async () => {
         await fireEvent.press(screen.getByTestId('create-task-confirm'));
@@ -550,8 +567,7 @@ describe('CreateTaskScreen attachments', () => {
     seedBoard();
   });
 
-  // The height describes below assert the no-chip budget, so nothing picked
-  // here may outlive this block.
+  // The store is shared, so nothing picked here may outlive this block.
   afterEach(async () => {
     await act(() => {
       useAttachmentStore.getState().reset();
@@ -568,7 +584,7 @@ describe('CreateTaskScreen attachments', () => {
     expect(mockPush).not.toHaveBeenCalled();
   });
 
-  it('opens the source sheet over this one for the new task, where the desktop takes files', async () => {
+  it('opens the source sheet for the new task, where the desktop takes files', async () => {
     offerAttachments();
     await renderCreateTaskScreen();
 
@@ -612,7 +628,7 @@ describe('CreateTaskScreen attachments', () => {
     expect(mockBack).toHaveBeenCalled();
   });
 
-  it('discards what was picked when the sheet closes without Create, and after one only what it did not carry', async () => {
+  it('discards what was picked when the form closes without Create, and after one only what it did not carry', async () => {
     const { unmount } = await renderCreateTaskScreen();
     await unmount();
     expect(mockDiscardDraftAttachments).toHaveBeenCalledWith(DRAFT_KEY, []);
@@ -634,7 +650,7 @@ describe('CreateTaskScreen attachments', () => {
     expect(mockClearSentAttachments.mock.invocationCallOrder[0]).toBeLessThan(mockDiscardDraftAttachments.mock.invocationCallOrder[0]);
   });
 
-  describe('the sheet closing while Create is in flight', () => {
+  describe('the form closing while Create is in flight', () => {
     async function pressCreateAndLeaveItPending(): Promise<{
       created: Awaited<ReturnType<typeof render>>;
       settle: { resolve: () => void; reject: (error: Error) => void };
@@ -670,11 +686,11 @@ describe('CreateTaskScreen attachments', () => {
         settle.resolve();
       });
       expect(mockClearSentAttachments).toHaveBeenCalledWith(DRAFT_KEY, ['upload-1']);
-      // The sheet is gone: going back would pop the screen beneath it.
+      // The form is gone: going back would pop the screen beneath it.
       expect(mockBack).not.toHaveBeenCalled();
     });
 
-    it('discards the spared file once the create fails after the sheet closed', async () => {
+    it('discards the spared file once the create fails after the form closed', async () => {
       const { created, settle } = await pressCreateAndLeaveItPending();
       await created.unmount();
       mockDiscardDraftAttachments.mockClear();
@@ -691,8 +707,8 @@ describe('CreateTaskScreen attachments', () => {
 
     // With no answer the create may have landed, and then the desktop consumed
     // the file, so the discard finds nothing there. Nothing on the phone shows
-    // the file again either way, and the board under the sheet is re-read.
-    it('discards the spared file and still re-reads the board when the create gets no answer after the sheet closed', async () => {
+    // the file again either way, and the board under the form is re-read.
+    it('discards the spared file and still re-reads the board when the create gets no answer after the form closed', async () => {
       const { created, settle } = await pressCreateAndLeaveItPending();
       await created.unmount();
       mockDiscardDraftAttachments.mockClear();
@@ -711,7 +727,7 @@ describe('CreateTaskScreen attachments', () => {
   /**
    * A Create with no answer (Sentry MOBILE-P) settles its files the way the
    * create settles: as sent once the board shows the task (the desktop
-   * consumed them), and discarded by the close if the sheet closes first.
+   * consumed them), and discarded by the close if the form closes first.
    */
   describe('a Create with files that gets no answer', () => {
     async function createWithFileAndTimeOut(): Promise<{ created: Awaited<ReturnType<typeof render>>; localId: string }> {
@@ -727,7 +743,7 @@ describe('CreateTaskScreen attachments', () => {
       return { created, localId };
     }
 
-    it('keeps the file while the sheet waits, then clears it as sent once the board shows the task', async () => {
+    it('keeps the file while the form waits, then clears it as sent once the board shows the task', async () => {
       const { localId } = await createWithFileAndTimeOut();
 
       // Neither outcome yet: the file is not resent, not discarded, not cleared.
@@ -743,7 +759,7 @@ describe('CreateTaskScreen attachments', () => {
       expect(mockBack).toHaveBeenCalledTimes(1);
     });
 
-    it('discards the file, sparing nothing, when the sheet closes before the board shows the task', async () => {
+    it('discards the file, sparing nothing, when the form closes before the board shows the task', async () => {
       const { created } = await createWithFileAndTimeOut();
 
       await created.unmount();
@@ -768,158 +784,5 @@ describe('CreateTaskScreen attachments', () => {
     expect(mockRefreshExpiredAttachments).toHaveBeenCalledWith(DRAFT_KEY);
     expect(mockReportHandledError).not.toHaveBeenCalled();
     expect(mockBack).not.toHaveBeenCalled();
-  });
-
-  it('drops the description floor to three lines while chips show, so the sheet fits an 852pt window', async () => {
-    jest.spyOn(Dimensions, 'get').mockImplementation(() => ({ width: 400, height: 852, scale: 2, fontScale: 1 }));
-    pickFile();
-    await render(
-      <ThemeProvider>
-        <SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: 400, height: 800 }, insets: { top: 0, left: 0, right: 0, bottom: 34 } }}>
-          <CreateTaskScreen />
-        </SafeAreaProvider>
-      </ThemeProvider>,
-    );
-
-    const expectedMaxHeight = alignHeightToTextLineGrid({
-      height: clampSheetContentHeight({
-        windowHeight: 852,
-        reservedHeight: CREATE_SHEET_RESERVED_HEIGHT + ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT + 34 + SHEET_KEYBOARD_ALLOWANCE,
-        floorHeight: DESCRIPTION_FLOOR_WITH_ATTACHMENTS_HEIGHT,
-      }),
-      lineHeight: darkTerminalTheme.typography.body.lineHeight,
-      verticalPadding: 2 * darkTerminalTheme.spacing.sm,
-    });
-    const style = StyleSheet.flatten(screen.getByTestId('create-task-description').props.style);
-    expect(expectedMaxHeight).toBe(76);
-    expect(style.maxHeight).toBe(76);
-    expect(style.minHeight).toBe(76);
-    jest.restoreAllMocks();
-  });
-});
-
-/**
- * The iOS form-sheet fix (SheetScrollerSlot) works by owning the scroller's
- * layout slot (see the component's invariant comment); a future refactor
- * that unwraps the ScrollView from its slot would silently reopen the bug
- * the wrapper exists to fix, and nothing else here would notice. This locks
- * the WIRING (the slot actually sits between the Stack and the column-chip
- * scroller), not the slot's own structural behavior, which
- * SheetScrollerSlot.test.tsx already covers.
- */
-describe('CreateTaskScreen scroller slot wiring', () => {
-  beforeEach(() => {
-    mockParams = { projectId: 'project-1' };
-    useBoardStore.getState().reset();
-    seedBoard();
-  });
-
-  it('renders the column-chip scroller inside a SheetScrollerSlot', async () => {
-    await renderCreateTaskScreen();
-
-    const scroller = screen.getByTestId('create-task-column-scroller');
-    const slotHost = nearestHostAncestor(scroller);
-
-    expect(slotHost.props.collapsable).toBe(false);
-    expect(StyleSheet.flatten(slotHost.props.style)).toMatchObject({ overflow: 'hidden' });
-  });
-});
-
-/**
- * The description box's height cap is derived from the window, not fixed: a
- * fixed maxHeight: 420 shipped first and hid the confirm button behind the
- * keyboard on small phones (the 2026-08-15 iOS tester recording). These tests
- * pin the WIRING (windowHeight + insets.bottom + the screen's own budget
- * reach the rendered style), not the derivation math itself, which is
- * pinned separately in tests/unit/sheetContentHeights.test.ts.
- */
-describe('CreateTaskScreen description height cap', () => {
-  // A non-zero, non-default gesture-bar-shaped inset: with the safe-area
-  // mock's default of 0, a screen that forgot to add insets.bottom would
-  // pass every assertion below by coincidence.
-  const BOTTOM_INSET = 34;
-  const HISTORICAL_FIXED_CAP = 420; // the bug this module's derivation replaced
-
-  beforeEach(() => {
-    // Deliberately independent of the sibling describe above: do not rely on
-    // whatever mockParams/store state its last test happened to leave behind.
-    mockParams = { projectId: 'project-1' };
-    useBoardStore.getState().reset();
-    seedBoard();
-  });
-
-  afterEach(() => {
-    jest.restoreAllMocks();
-  });
-
-  function mockWindowHeight(height: number): void {
-    jest.spyOn(Dimensions, 'get').mockImplementation(() => ({ width: 400, height, scale: 2, fontScale: 1 }));
-  }
-
-  function renderWithInsets(): ReturnType<typeof render> {
-    return render(
-      <ThemeProvider>
-        <SafeAreaProvider
-          initialMetrics={{
-            frame: { x: 0, y: 0, width: 400, height: 800 },
-            insets: { top: 0, left: 0, right: 0, bottom: BOTTOM_INSET },
-          }}
-        >
-          <CreateTaskScreen />
-        </SafeAreaProvider>
-      </ThemeProvider>,
-    );
-  }
-
-  /** Mirrors exactly what CreateTaskScreen derives descriptionMaxHeight from. */
-  function expectedDescriptionMaxHeight(windowHeight: number): number {
-    return alignHeightToTextLineGrid({
-      height: clampSheetContentHeight({
-        windowHeight,
-        reservedHeight: CREATE_SHEET_RESERVED_HEIGHT + BOTTOM_INSET + SHEET_KEYBOARD_ALLOWANCE,
-        floorHeight: DESCRIPTION_FLOOR_HEIGHT,
-      }),
-      lineHeight: darkTerminalTheme.typography.body.lineHeight,
-      verticalPadding: 2 * darkTerminalTheme.spacing.sm,
-    });
-  }
-
-  it('caps the description at the aligned ceiling on a tall window, resting at 120', async () => {
-    mockWindowHeight(1280);
-    await renderWithInsets();
-
-    const style = StyleSheet.flatten(screen.getByTestId('create-task-description').props.style);
-    const expectedMaxHeight = expectedDescriptionMaxHeight(1280);
-
-    expect(expectedMaxHeight).not.toBe(HISTORICAL_FIXED_CAP); // alignment brings the 420 ceiling down to 416
-    expect(style.maxHeight).toBe(expectedMaxHeight);
-    expect(style.minHeight).toBe(120);
-  });
-
-  /** The exact window size from the tester recording that motivated this module. */
-  it('shrinks the description cap on the 852pt tester-recording window', async () => {
-    mockWindowHeight(852);
-    await renderWithInsets();
-
-    const style = StyleSheet.flatten(screen.getByTestId('create-task-description').props.style);
-    const expectedMaxHeight = expectedDescriptionMaxHeight(852);
-
-    expect(expectedMaxHeight).not.toBe(HISTORICAL_FIXED_CAP);
-    expect(style.maxHeight).toBe(expectedMaxHeight);
-    expect(style.minHeight).toBe(120);
-  });
-
-  /** Below this window, the cap itself drops under the 120 resting height, and minHeight must follow it down. */
-  it('follows the cap below the 120 resting height on a very small window', async () => {
-    mockWindowHeight(830);
-    await renderWithInsets();
-
-    const style = StyleSheet.flatten(screen.getByTestId('create-task-description').props.style);
-    const expectedMaxHeight = expectedDescriptionMaxHeight(830);
-
-    expect(expectedMaxHeight).toBeLessThan(120); // sanity: this window actually exercises the cap-below-rest branch
-    expect(expectedMaxHeight).not.toBe(HISTORICAL_FIXED_CAP);
-    expect(style.maxHeight).toBe(expectedMaxHeight);
-    expect(style.minHeight).toBe(expectedMaxHeight);
   });
 });

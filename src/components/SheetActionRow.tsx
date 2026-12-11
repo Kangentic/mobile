@@ -20,8 +20,13 @@ export interface SheetActionRowProps {
   trailing?: React.ReactNode;
   /** One line for the label, truncating: peer-supplied names (a link's) can run long. */
   singleLineLabel?: boolean;
-  /** The role a screen reader announces: `link` for a row that opens a web page rather than acting on the task. */
-  accessibilityRole?: 'button' | 'link';
+  /**
+   * The role a screen reader announces: `link` for a row that opens a web page
+   * rather than acting on the task, `radio` or `checkbox` for a row that is picked.
+   */
+  accessibilityRole?: 'button' | 'link' | 'radio' | 'checkbox';
+  /** Picked, on a row that can be: the sheets' selected surface. */
+  selected?: boolean;
 }
 
 /**
@@ -41,18 +46,21 @@ export function SheetActionRow({
   trailing = null,
   singleLineLabel = false,
   accessibilityRole = 'button',
+  selected = false,
 }: SheetActionRowProps): React.JSX.Element {
   const theme = useTheme();
+  const pickedState =
+    accessibilityRole === 'radio' ? { selected } : accessibilityRole === 'checkbox' ? { checked: selected } : {};
   return (
     <Pressable
       accessibilityRole={accessibilityRole}
-      accessibilityState={{ disabled }}
+      accessibilityState={{ disabled, ...pickedState }}
       disabled={disabled}
       onPress={onPress}
       testID={testID}
       style={[
         styles.actionRow,
-        sheetRowSurface(theme),
+        sheetRowSurface(theme, selected),
         {
           minHeight: theme.minTouchSize,
           paddingHorizontal: theme.spacing.md,

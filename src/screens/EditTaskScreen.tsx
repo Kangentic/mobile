@@ -1,9 +1,7 @@
 import React, { useCallback, useState } from 'react';
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import type { BoardTaskWire } from '@kangentic/protocol';
-import { Button, Stack, Text, TextField, useTheme } from '@/components';
+import { Button, Screen, Text } from '@/components';
 import { AttachmentChipRow } from '@/components/composer/AttachmentChipRow';
 import { TaskSheetConfirmRow } from '@/components/composer/TaskSheetAttachButton';
 import { useTaskSheetAttachments } from '@/components/composer/useTaskSheetAttachments';
@@ -12,19 +10,11 @@ import { uploadRefusalCopy } from '@/attachments/attachmentRules';
 import { editTaskDraftKey } from '@/attachments/attachmentTargets';
 import { updateTaskFields } from '@/connection/actions';
 import { findTaskById, selectAttachmentsOffered, useBoardStore, useGranted } from '@/state/boardStore';
-import {
-  alignHeightToTextLineGrid,
-  ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT,
-  ATTACHMENT_COUNT_LINE_EXTRA_HEIGHT,
-  clampSheetContentHeight,
-  DESCRIPTION_FLOOR_HEIGHT,
-  EDIT_SHEET_RESERVED_HEIGHT,
-  SHEET_KEYBOARD_ALLOWANCE,
-} from '@/lib/sheetContentHeights';
+import { sameLabels } from '@/lib/taskFields';
 import { DESKTOP_TASK_TITLE_MAX_LENGTH } from '@/lib/taskTitle';
-
-/** The short-description resting height, when the window's cap leaves room. */
-const DESCRIPTION_PREFERRED_MIN_HEIGHT = 160;
+import { TaskFieldRows } from './taskForm/TaskFieldRows';
+import { TaskFormHeader, TaskFormPage } from './taskForm/TaskFormPage';
+import { useClearTaskFieldsOnClose, useTaskFields } from './taskForm/useTaskFields';
 
 /** Edit task's line about the files the task already carries (design 6), from the board row's count. */
 export function existingAttachmentsLine(attachmentCount: number): string | null {
@@ -33,7 +23,8 @@ export function existingAttachmentsLine(attachmentCount: number): string | null 
 }
 
 /**
- * Edit a task's title/description, as a native form sheet route.
+ * Edit a task's title, description, priority and labels, as a full screen
+ * (TaskFormPage has the layout).
  *
  * Save stays disabled until something actually changed and sends only the
  * changed fields, so an untouched open cannot overwrite a field the desktop
@@ -44,14 +35,18 @@ export function EditTaskScreen(): React.JSX.Element {
   const task = useBoardStore((state) => (taskId ? (findTaskById(state, taskId)?.task ?? null) : null));
   // Keyed on the task id so opening a different task always starts from that
   // task's current values rather than the previous one's edits.
-  return task ? <EditTaskForm key={task.id} task={task} /> : <View />;
+  if (task) return <EditTaskForm key={task.id} task={task} />;
+  // A task the phone does not hold, or no longer does: nothing to edit, and a
+  // way back.
+  return (
+    <Screen testID="edit-task-missing">
+      <TaskFormHeader idPrefix="edit-task" heading="Edit task" />
+    </Screen>
+  );
 }
 
 function EditTaskForm({ task }: { task: BoardTaskWire }): React.JSX.Element {
-  const theme = useTheme();
   const router = useRouter();
-  const insets = useSafeAreaInsets();
-  const { height: windowHeight } = useWindowDimensions();
   const { projectId } = useLocalSearchParams<{ projectId?: string }>();
   const [title, setTitle] = useState(task.title);
   const [description, setDescription] = useState(task.description);
@@ -60,15 +55,16 @@ function EditTaskForm({ task }: { task: BoardTaskWire }): React.JSX.Element {
   // Files picked for the task (task #172, design 6), stored on it by
   // update_task's uploadIds. A workflow task takes none, as on the desktop.
   const draftKey = editTaskDraftKey(task.id);
+  const fields = useTaskFields(draftKey, projectId ?? null, task);
+  useClearTaskFieldsOnClose(draftKey);
   // Design B1 (protocol 0.33.0): a phone without board-tool-write still opens
-  // the sheet, from a sessionless card's tap, to READ the task. Title and
-  // Description take no edits, and the paperclip and Save dim. A narrowing
-  // while it is open keeps what was typed.
+  // the form, from a sessionless card's tap, to READ the task. Title and
+  // Description take no edits, and the rows, the paperclip and Save dim. A
+  // narrowing while it is open keeps what was typed.
   const writeGranted = useGranted('board-tool-write');
   const attachmentsOffered = useBoardStore((state) => selectAttachmentsOffered(state, projectId ?? null));
   const attachmentsAvailable = attachmentsOffered && writeGranted && (task.workflow === null || task.workflow === undefined);
   const {
-    hasAttachments,
     readyCount: readyAttachmentCount,
     blocksSubmit: attachmentsBlockSave,
     beginSubmit,
@@ -78,47 +74,19 @@ function EditTaskForm({ task }: { task: BoardTaskWire }): React.JSX.Element {
   } = useTaskSheetAttachments(draftKey);
   const existingAttachments = existingAttachmentsLine(task.attachment_count);
 
-  /**
-   * The description box is sized by its CONTENT, not pinned: a multiline
-   * TextInput with no fixed height grows to fit, and 'fitToContents' grows
-   * the sheet with it. So a long description opens a tall sheet and a short
-   * one does not reserve dead space - which a fixed height gets wrong in
-   * both directions at once. Past the cap the box scrolls internally, the
-   * honest trade for a description longer than a phone screen. See
-   * CreateTaskScreen for why this is a cap and not a flex or a fractional
-   * detent.
-   *
-   * The cap derives from the window height so the whole keyboard-up sheet
-   * fits above the keyboard on small phones too (a fixed 420 hid the Save
-   * button behind the keyboard in the 2026-08-15 iOS tester recording), and
-   * it is aligned to the text line grid so an overflowing description clips
-   * at a whole line instead of mid-line. The chip row and the existing-files
-   * line join the budget while they show; the four-line floor still fits an
-   * 852pt window with both (pinned in tests/unit/sheetContentHeights.test.ts).
-   */
-  const descriptionMaxHeight = alignHeightToTextLineGrid({
-    height: clampSheetContentHeight({
-      windowHeight,
-      reservedHeight:
-        EDIT_SHEET_RESERVED_HEIGHT +
-        (hasAttachments ? ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT : 0) +
-        (existingAttachments !== null ? ATTACHMENT_COUNT_LINE_EXTRA_HEIGHT : 0) +
-        insets.bottom +
-        SHEET_KEYBOARD_ALLOWANCE,
-      floorHeight: DESCRIPTION_FLOOR_HEIGHT,
-    }),
-    lineHeight: theme.typography.body.lineHeight,
-    verticalPadding: 2 * theme.spacing.sm,
-  });
-
   const trimmedTitle = title.trim().slice(0, DESKTOP_TASK_TITLE_MAX_LENGTH);
   const titleChanged = trimmedTitle !== task.title;
   const descriptionChanged = description !== task.description;
+  // Read from what was picked, so a field the desktop changes while the form
+  // is open does not read as an edit made here.
+  const { priority: pickedPriority, labels: pickedLabels } = fields.picks;
+  const newPriority = pickedPriority !== undefined && pickedPriority !== task.priority ? pickedPriority : null;
+  const newLabels = pickedLabels !== undefined && !sameLabels(pickedLabels, task.labels) ? pickedLabels : null;
   const saveDisabled =
     saveInFlight ||
     trimmedTitle.length === 0 ||
     attachmentsBlockSave ||
-    (!titleChanged && !descriptionChanged && readyAttachmentCount === 0);
+    (!titleChanged && !descriptionChanged && newPriority === null && newLabels === null && readyAttachmentCount === 0);
 
   const confirm = useCallback(() => {
     if (!projectId) return;
@@ -130,6 +98,8 @@ function EditTaskForm({ task }: { task: BoardTaskWire }): React.JSX.Element {
       taskId: task.id,
       ...(titleChanged ? { title: trimmedTitle } : {}),
       ...(descriptionChanged ? { description } : {}),
+      ...(newPriority !== null ? { priority: newPriority } : {}),
+      ...(newLabels !== null ? { labels: newLabels } : {}),
       ...(uploadIds.length > 0 ? { uploadIds } : {}),
     })
       .then(() => {
@@ -153,6 +123,8 @@ function EditTaskForm({ task }: { task: BoardTaskWire }): React.JSX.Element {
     descriptionChanged,
     trimmedTitle,
     description,
+    newPriority,
+    newLabels,
     router,
     beginSubmit,
     submitSucceeded,
@@ -161,53 +133,12 @@ function EditTaskForm({ task }: { task: BoardTaskWire }): React.JSX.Element {
   ]);
 
   return (
-    <View
-      style={[
-        styles.container,
-        {
-          backgroundColor: theme.colors.surfaceOverlay,
-          padding: theme.spacing.lg,
-          paddingBottom: theme.spacing.xl + insets.bottom,
-        },
-      ]}
-      testID="edit-task-sheet"
-    >
-      <Stack gap="sm">
-        <Text variant="title">Edit task</Text>
-        <TextField
-          value={title}
-          onChangeText={setTitle}
-          editable={writeGranted}
-          placeholder="Title"
-          testID="edit-task-title"
-        />
-        {/* Plain TextField, not DictationTextField - see CreateTaskScreen for why. */}
-        <TextField
-          value={description}
-          onChangeText={setDescription}
-          editable={writeGranted}
-          placeholder="Description"
-          multiline
-          testID="edit-task-description"
-          style={{
-            maxHeight: descriptionMaxHeight,
-            // minHeight follows the cap: in layout, minHeight beats maxHeight,
-            // so a fixed floor above a tiny window's cap would grow the box
-            // right back past it.
-            minHeight: Math.min(DESCRIPTION_PREFERRED_MIN_HEIGHT, descriptionMaxHeight),
-          }}
-        />
-        <AttachmentChipRow draftKey={draftKey} inSheet testID="edit-task-attachments" />
-        {existingAttachments !== null ? (
-          <Text variant="caption" color="secondary" testID="edit-task-attachment-count">
-            {existingAttachments}
-          </Text>
-        ) : null}
-        {errorMessage ? (
-          <Text variant="caption" color="danger">
-            {errorMessage}
-          </Text>
-        ) : null}
+    <TaskFormPage
+      idPrefix="edit-task"
+      heading="Edit task"
+      title={{ value: title, onChangeText: setTitle, placeholder: 'Title', editable: writeGranted }}
+      description={{ value: description, onChangeText: setDescription, placeholder: 'Description', editable: writeGranted }}
+      confirmRow={
         <TaskSheetConfirmRow
           attach={{ draftKey, projectId: projectId ?? null, available: attachmentsAvailable, testID: 'edit-task-attach' }}
         >
@@ -219,14 +150,29 @@ function EditTaskForm({ task }: { task: BoardTaskWire }): React.JSX.Element {
             testID="edit-task-save"
           />
         </TaskSheetConfirmRow>
-      </Stack>
-    </View>
+      }
+    >
+      {projectId ? (
+        <TaskFieldRows
+          idPrefix="edit-task"
+          draftKey={draftKey}
+          projectId={projectId}
+          taskId={task.id}
+          fields={fields}
+          dimmed={!writeGranted}
+        />
+      ) : null}
+      <AttachmentChipRow draftKey={draftKey} testID="edit-task-attachments" />
+      {existingAttachments !== null ? (
+        <Text variant="caption" color="secondary" testID="edit-task-attachment-count">
+          {existingAttachments}
+        </Text>
+      ) : null}
+      {errorMessage ? (
+        <Text variant="caption" color="danger">
+          {errorMessage}
+        </Text>
+      ) : null}
+    </TaskFormPage>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    // Deliberately not flex: 1 - 'fitToContents' needs measurable content.
-    width: '100%',
-  },
-});

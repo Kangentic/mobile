@@ -1361,6 +1361,8 @@ function runSession(relayUrl, desktopStatic, phoneStaticPublicKey, scale) {
             createdTaskCounter += 1;
             const created = stubTask(`stub-created-${createdTaskCounter}`, 100 + createdTaskCounter, String(params.title ?? 'Untitled stub task'), 'lane-todo', 0, null);
             created.description = String(params.description ?? '');
+            if (typeof params.priority === 'number') created.priority = params.priority;
+            if (Array.isArray(params.labels)) created.labels = params.labels;
             boardMutations.created.push(created);
             setTimeout(() => sendEvent({ kind: 'board', projectId: STUB_PROJECT.id, taskId: created.id, payload: { change: 'task-created', ids: [created.id] } }), 50);
             return ok({ result: { created: created.id } });
@@ -1369,6 +1371,8 @@ function runSession(relayUrl, desktopStatic, phoneStaticPublicKey, scale) {
             const patch = boardMutations.patches.get(params.taskId) ?? {};
             if (typeof params.title === 'string') patch.title = params.title;
             if (typeof params.description === 'string') patch.description = params.description;
+            if (typeof params.priority === 'number') patch.priority = params.priority;
+            if (Array.isArray(params.labels)) patch.labels = params.labels;
             boardMutations.patches.set(params.taskId, patch);
             setTimeout(() => sendEvent({ kind: 'board', projectId: STUB_PROJECT.id, taskId: params.taskId, payload: { change: 'task-updated', ids: [params.taskId] } }), 50);
             return ok({ result: { updated: params.taskId } });
