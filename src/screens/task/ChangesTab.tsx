@@ -21,6 +21,7 @@ import { diffKeyFor, selectDiff, useDiffStore } from '@/state/diffStore';
 import { setDiffWatch } from '@/connection/actions';
 import { splitPathForDisplay } from '@/diff/pathDisplay';
 import { ChangesBranchLine } from './ChangesBranchLine';
+import { PullRequestSection } from './PullRequestSection';
 
 export interface ChangesTabProps {
   /**
@@ -140,6 +141,7 @@ export function ChangesTab({ taskId, projectId, isActive }: ChangesTabProps): Re
   return (
     <View style={styles.flex}>
       {taskId !== null ? <ChangesBranchLine taskId={taskId} /> : null}
+      {taskId !== null && projectId !== null ? <PullRequestSection taskId={taskId} projectId={projectId} isActive={isActive} /> : null}
       <SegmentedTabBar compact items={SCOPE_ITEMS} activeKey={scope} onChange={onScopeChange} testID="changes-scope" />
       {diffState?.stale === true ? (
         <View style={{ paddingHorizontal: theme.spacing.md, paddingVertical: theme.spacing.xs }}>

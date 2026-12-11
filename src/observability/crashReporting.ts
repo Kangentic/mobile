@@ -211,6 +211,7 @@ export type HandledErrorSite =
   | 'create-task'
   | 'devices-paired-info'
   | 'diff-comment-send'
+  | 'pull-request-send'
   | 'task-artifact-open'
   | 'task-automations';
 
@@ -272,14 +273,16 @@ const CAPABILITY_ERROR_CODES = {
   'upload-needs-live-session': true,
   'upload-not-on-host': true,
   'not-granted': true,
+  'unsaved-work': true,
 } as const satisfies Record<CapabilityErrorCode, true>;
 
 /**
  * Refusal codes that are an answer, never a defect, so no site reports them.
  * `not-granted` (protocol 0.33.0): the person narrowed this phone on the
  * desktop and a tap raced it. The control dims; there is nothing to fix.
+ * `unsaved-work` (protocol 0.34.0): the desktop's cue to ask the person first.
  */
-const HANDLED_ERROR_EXCLUDED_CODES: ReadonlySet<CapabilityErrorCode> = new Set<CapabilityErrorCode>(['not-granted']);
+const HANDLED_ERROR_EXCLUDED_CODES: ReadonlySet<CapabilityErrorCode> = new Set<CapabilityErrorCode>(['not-granted', 'unsaved-work']);
 
 function isCapabilityErrorCode(candidate: unknown): candidate is CapabilityErrorCode {
   return typeof candidate === 'string' && Object.prototype.hasOwnProperty.call(CAPABILITY_ERROR_CODES, candidate);

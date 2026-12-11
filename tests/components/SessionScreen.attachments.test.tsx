@@ -87,6 +87,7 @@ function seedBoard(attachmentsOffered: boolean): void {
         commandTerminalsOffered: false,
         earlierConversationsOffered: false,
         resumeOnOpenOffered: false,
+        pullRequestChecksOffered: false,
         attachmentsOffered,
         priorities: null,
       },

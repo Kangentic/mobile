@@ -148,9 +148,9 @@ export function SessionScreen(): React.JSX.Element {
   const locatedSwimlaneId = useBoardStore((state) => findTaskById(state, taskId)?.task.swimlane_id ?? null);
   // The role of the column the task is in RIGHT NOW, optimistic overlay
   // included. Reading the optimistic value is what makes the Done check below
-  // fire the instant the user confirms the move rather than a round trip
-  // later - "fixing" this to read only authoritative snapshots reintroduces a
-  // full "Switching session" window on every move to Done.
+  // fire the instant the desktop takes the move rather than at its next
+  // snapshot - "fixing" this to read only authoritative snapshots reintroduces
+  // a full "Switching session" window on every move to Done.
   const locatedColumnRole = useBoardStore((state) => {
     const located = findTaskById(state, taskId);
     if (!located) return null;
@@ -415,10 +415,11 @@ export function SessionScreen(): React.JSX.Element {
    * the sheet already implied. Never to the completed-task view: a move the
    * user just made is not a reason to push a new screen at them.
    *
-   * Two signals. The COLUMN ROLE fires the instant a move is confirmed on
-   * this phone (applyOptimisticMove writes the destination column before any
-   * round trip) and on the next snapshot for a move made on the desktop under
-   * the full projection. Gated on a bound session, so a To Do task opened
+   * Two signals. The COLUMN ROLE fires the instant the desktop takes a move
+   * made on this phone (moveTaskOptimistic writes the destination column then,
+   * since it may refuse one into these two, and the desktop answers before it
+   * suspends the agent) and on the next snapshot for a move made on the
+   * desktop under the full projection. Gated on a bound session, so a To Do task opened
    * with no session (the board routes those to the edit form, but a stale
    * row can still land here) simply shows its empty state. The ARCHIVE covers
    * the rest: under the sessions projection a task moved to Done leaves the

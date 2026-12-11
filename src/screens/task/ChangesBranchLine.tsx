@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Folder, GitBranch } from 'lucide-react-native';
 import { Text, useTheme } from '@/components';
-import { selectTaskRow, useBoardStore } from '@/state/boardStore';
+import { useHeldTaskRow } from './useHeldTaskRow';
 
 const LINE_HEIGHT = 32;
 const GLYPH_SIZE = 14;
@@ -15,17 +15,12 @@ const CHIP_PADDING_HORIZONTAL = 6;
  * behind counts, which are not on the wire.
  *
  * Read off the board's row, so the branch is the one the desktop recorded and
- * not live git. Through a session swap, which can take the row off the board
- * for a second or two, it keeps what it showed, so the tabs under it hold
- * still.
+ * not live git.
  */
 export function ChangesBranchLine({ taskId }: { taskId: string }): React.JSX.Element | null {
   const theme = useTheme();
-  const locatedTask = useBoardStore((state) => selectTaskRow(state, taskId));
-  const [heldTask, setHeldTask] = useState(locatedTask);
-  if (locatedTask !== null && locatedTask !== heldTask) setHeldTask(locatedTask);
-  const task = locatedTask ?? heldTask;
-  if (task === null || task.id !== taskId) return null;
+  const task = useHeldTaskRow(taskId);
+  if (task === null) return null;
 
   const branchName = task.branch_name;
   const baseBranch = task.base_branch;

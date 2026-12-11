@@ -28,6 +28,8 @@ export interface ButtonProps {
   dimmed?: boolean;
   /** A glyph drawn before the label (e.g. a play icon or a spinner), in the label's colour by the caller's choice. */
   leading?: React.ReactNode;
+  /** The label's weight: `body` for an action that closes a list of rows and should read no louder than they do. */
+  labelVariant?: 'bodyStrong' | 'body';
   /** Caller layout overrides (width, extra padding, alignSelf), merged last over the base style. */
   style?: StyleProp<ViewStyle>;
 }
@@ -40,6 +42,7 @@ export function Button({
   disabled = false,
   dimmed = false,
   leading,
+  labelVariant = 'bodyStrong',
   style,
 }: ButtonProps): React.JSX.Element {
   const theme = useTheme();
@@ -74,12 +77,12 @@ export function Button({
       {leading !== undefined ? (
         <Row gap="sm" style={styles.content}>
           {leading}
-          <Text variant="bodyStrong" style={{ color: textColor }}>
+          <Text variant={labelVariant} style={{ color: textColor }}>
             {label}
           </Text>
         </Row>
       ) : (
-        <Text variant="bodyStrong" style={{ color: textColor }}>
+        <Text variant={labelVariant} style={{ color: textColor }}>
           {label}
         </Text>
       )}

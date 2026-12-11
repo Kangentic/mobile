@@ -353,7 +353,7 @@ describe('board writes across both projects', () => {
   });
 
   it('archives on a move into the done-role column instead of vanishing the task', async () => {
-    const moved = await controller.verbs.moveTask({ projectId: MOCK_PROJECT_2_ID, taskId: 'mock-task-idle', targetSwimlaneId: 'lane2-shipped', targetPosition: 0 });
+    const moved = await controller.verbs.moveTask({ projectId: MOCK_PROJECT_2_ID, taskId: 'mock-task-idle', targetSwimlaneId: 'lane2-shipped', targetPosition: 0, confirmUnsavedWork: true });
     expect(moved.ok).toBe(true);
 
     const snapshot = await controller.verbs.readBoardSubscribe(MOCK_PROJECT_2_ID, { view: 'full' });
@@ -1025,7 +1025,7 @@ describe('the paused fact (protocol 0.17.0)', () => {
   });
 
   it('keeps the paused fact and drops the Resume gate when a paused task moves into Done', async () => {
-    const moved = await controller.verbs.moveTask({ projectId: 'mock-project', taskId: PAUSED_TASK_ID, targetSwimlaneId: 'lane-done', targetPosition: 0 });
+    const moved = await controller.verbs.moveTask({ projectId: 'mock-project', taskId: PAUSED_TASK_ID, targetSwimlaneId: 'lane-done', targetPosition: 0, confirmUnsavedWork: true });
     expect(moved.ok).toBe(true);
 
     const archivedPage = await controller.verbs.readBoardArchived('mock-project', {});
@@ -1053,7 +1053,7 @@ describe('the paused fact (protocol 0.17.0)', () => {
     expect(liveTask?.paused).toBe(false);
     expect(liveTask?.session_id).not.toBeNull();
 
-    const moved = await controller.verbs.moveTask({ projectId: 'mock-project', taskId: 'mock-task-1', targetSwimlaneId: 'lane-done', targetPosition: 0 });
+    const moved = await controller.verbs.moveTask({ projectId: 'mock-project', taskId: 'mock-task-1', targetSwimlaneId: 'lane-done', targetPosition: 0, confirmUnsavedWork: true });
     expect(moved.ok).toBe(true);
 
     const archivedPage = await controller.verbs.readBoardArchived('mock-project', {});
@@ -1066,7 +1066,7 @@ describe('the paused fact (protocol 0.17.0)', () => {
   });
 
   it('resets a paused task on a move into To Do: no session, nothing paused, its feed ended', async () => {
-    const moved = await controller.verbs.moveTask({ projectId: 'mock-project', taskId: PAUSED_TASK_ID, targetSwimlaneId: 'lane-todo', targetPosition: 0 });
+    const moved = await controller.verbs.moveTask({ projectId: 'mock-project', taskId: PAUSED_TASK_ID, targetSwimlaneId: 'lane-todo', targetPosition: 0, confirmUnsavedWork: true });
     expect(moved.ok).toBe(true);
 
     const snapshot = await controller.verbs.readBoardSubscribe('mock-project', { view: 'full' });
@@ -1082,7 +1082,7 @@ describe('the paused fact (protocol 0.17.0)', () => {
   });
 
   it('ends a LIVE session on a move into To Do, as the desktop kills it', async () => {
-    const moved = await controller.verbs.moveTask({ projectId: 'mock-project', taskId: 'mock-task-1', targetSwimlaneId: 'lane-todo', targetPosition: 0 });
+    const moved = await controller.verbs.moveTask({ projectId: 'mock-project', taskId: 'mock-task-1', targetSwimlaneId: 'lane-todo', targetPosition: 0, confirmUnsavedWork: true });
     expect(moved.ok).toBe(true);
 
     await waitUntil(() => sessionEnded(MOCK_STREAMING_SESSION_ID), { label: 'the streaming session ends' });
@@ -1234,6 +1234,7 @@ describe('Pause (protocol 0.18.0)', () => {
       taskId: MOCK_IDLE_STATIC_SESSION.taskId,
       targetSwimlaneId: doneColumn?.id ?? '',
       targetPosition: 0,
+      confirmUnsavedWork: true,
     });
     expect(moved.ok).toBe(true);
 

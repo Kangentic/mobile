@@ -14,7 +14,13 @@ import {
 } from '@kangentic/protocol';
 import { SessionManager } from '@/channel/sessionManager';
 import { CapabilityClient, CapabilityTimeoutError } from '@/channel/capabilityClient';
-import { COMMAND_TERMINAL_START_TIMEOUT_MS, CapabilityError, VerbClient, isNotGrantedRefusal } from '@/channel/verbClient';
+import {
+  COMMAND_TERMINAL_START_TIMEOUT_MS,
+  CapabilityError,
+  VerbClient,
+  isNotGrantedRefusal,
+  unsavedWorkRefusal,
+} from '@/channel/verbClient';
 import { createLoopbackPair } from '@/devsupport/loopbackTransport';
 import { StubSessionInitiator } from '@/devsupport/stubDesktopPeer';
 import { boardSnapshotFixture, diffFileListFixture, streamSnapshotFixture } from '@/devsupport/desktopFixtures';
@@ -294,6 +300,103 @@ describe('VerbClient', () => {
       'board-tool-write',
     ]);
     expect(requests[4].payload).toEqual({ tool: 'create_task', params: { title: 'New', description: '', column: 'To Do' } });
+  });
+
+  describe('unsavedWorkRefusal (protocol 0.34.0)', () => {
+    const MOVE = { taskId: 'task-1', targetSwimlaneId: 'lane-done', targetPosition: 0, projectId: 'project-1' };
+
+    async function refusalOf(fields: { code?: CapabilityErrorCode; payload?: JsonValue }): Promise<unknown> {
+      const { verbs } = await establishedHarness((request) => ({
+        type: 'capability-response',
+        requestId: request.requestId,
+        ok: false,
+        error: 'This task has unsaved work.',
+        ...fields,
+      }));
+      return verbs.moveTask(MOVE).catch((error: unknown) => error);
+    }
+
+    /** Mutation seen failing: dropping `response.payload` from requireOk's CapabilityError (both counts zero). */
+    it('reads the counts the refusal carried, over the wire', async () => {
+      const error = await refusalOf({ code: 'unsaved-work', payload: { uncommittedFileCount: 3, unpushedCommitCount: 2 } });
+      expect(unsavedWorkRefusal(error)).toEqual({ uncommittedFileCount: 3, unpushedCommitCount: 2 });
+    });
+
+    it.each([
+      ['no payload', undefined],
+      ['a count that is not a number', { uncommittedFileCount: 'three', unpushedCommitCount: 2 }],
+      ['a missing count', { uncommittedFileCount: 3 }],
+    ])('reads %s as a desktop that could not count', async (_label, payload) => {
+      const error = await refusalOf({ code: 'unsaved-work', ...(payload === undefined ? {} : { payload }) });
+      expect(unsavedWorkRefusal(error)).toEqual({ uncommittedFileCount: 0, unpushedCommitCount: 0 });
+    });
+
+    it('is null for any other failure', async () => {
+      expect(unsavedWorkRefusal(await refusalOf({ code: 'unknown-project', payload: { uncommittedFileCount: 3, unpushedCommitCount: 2 } }))).toBeNull();
+      expect(unsavedWorkRefusal(await refusalOf({}))).toBeNull();
+      expect(unsavedWorkRefusal(new Error('unsaved-work'))).toBeNull();
+    });
+  });
+
+  describe('pull request checks (protocol 0.34.0)', () => {
+    const TARGET = { taskId: 'task-1', projectId: 'project-1' };
+    const CHECKS = {
+      checks: [{ id: 'check-1', name: 'Unit tests', group: 'CI', url: 'https://example.com/1', status: 'failed' }],
+      checksPageUrl: 'https://example.com/checks',
+    };
+
+    it('reads them with read-diff\'s own action, naming only the task and its project', async () => {
+      const { verbs, requests } = await establishedHarness((request) => okResponse(request, { pullRequestChecks: CHECKS } as unknown as JsonValue));
+
+      await expect(verbs.readPullRequestChecks(TARGET)).resolves.toEqual(CHECKS);
+      expect(requests[0].verb).toBe('read-diff');
+      expect(requests[0].payload).toEqual({ ...TARGET, action: 'pull-request-checks' });
+    });
+
+    it('reads a pull request with no checks as null', async () => {
+      const { verbs } = await establishedHarness((request) => okResponse(request, { pullRequestChecks: null }));
+      await expect(verbs.readPullRequestChecks(TARGET)).resolves.toBeNull();
+    });
+
+    it('sends its problems with no message of the phone\'s own', async () => {
+      const { verbs, requests } = await establishedHarness((request) => okResponse(request, { outcome: 'held', count: 2 }));
+
+      await expect(verbs.sendPullRequestProblems(TARGET)).resolves.toEqual({ outcome: 'held', count: 2 });
+      expect(requests[0].verb).toBe('send-user-message');
+      expect(requests[0].payload).toEqual({ ...TARGET, action: 'pull-request-problems' });
+    });
+
+    it('refuses an answer it cannot read, for both', async () => {
+      const { verbs } = await establishedHarness((request) => okResponse(request, { outcome: 'queued' }));
+      await expect(verbs.readPullRequestChecks(TARGET)).rejects.toThrowError(CapabilityError);
+      await expect(verbs.sendPullRequestProblems(TARGET)).rejects.toThrowError(CapabilityError);
+    });
+
+    /**
+     * The desktop waits on the pull request's host, so both outlast the
+     * ordinary 10 s: 60 s for a read, 150 s for a send. Mutations seen failing:
+     * dropping either call's `timeoutMs`.
+     */
+    it('waits for a slow host', async () => {
+      const { verbs } = await establishedHarness(() => null);
+      vi.useFakeTimers();
+      try {
+        const settled: string[] = [];
+        verbs.readPullRequestChecks(TARGET).catch(() => settled.push('read'));
+        verbs.sendPullRequestProblems(TARGET).catch(() => settled.push('send'));
+
+        await vi.advanceTimersByTimeAsync(59_000);
+        expect(settled).toEqual([]);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(settled).toEqual(['read']);
+        await vi.advanceTimersByTimeAsync(88_000);
+        expect(settled).toEqual(['read']);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(settled).toEqual(['read', 'send']);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   /**

@@ -4,6 +4,7 @@ import {
   isRecord,
   NOT_GRANTED_ERROR_CODE,
   parseCapabilityRequestPayload,
+  UNSAVED_WORK_ERROR_CODE,
   UPLOAD_ATTACHMENT_MAX_BYTES,
   UPLOAD_PIECE_MAX_BYTES,
   type BoardColumnWire,
@@ -19,6 +20,8 @@ import {
   type JsonValue,
   type PermissionWaitKindWire,
   type PriorityLevelWire,
+  type PullRequestCheckStatusWire,
+  type PullRequestChecksWire,
   type ReadBoardView,
   type ReadStreamResponsePayload,
   type ReadStreamSessionStatusWire,
@@ -29,12 +32,14 @@ import {
   type Transport,
   type TranscriptEntryWire,
   type TranscriptTurnUsageWire,
+  type UnsavedWorkRefusalPayload,
   type X25519KeyPair,
 } from '@kangentic/protocol';
 import { resolveMediaType } from '@/attachments/attachmentRules';
 import { createLoopbackPair } from '@/devsupport/loopbackTransport';
 import { StubSessionInitiator } from '@/devsupport/stubDesktopPeer';
 import { boardColumnFixture, boardTaskFixture } from '@/devsupport/desktopFixtures';
+import { hasCheckablePullRequest, pullRequestProblemCount } from '@/lib/pullRequestChecks';
 import { hasSpawnLabel, isDoneRole, isTodoRole } from '@/state/boardStore';
 import { CLAUDE_CAPTURE_SHOTS } from '@/devsupport/claudeCapture';
 import {
@@ -3212,6 +3217,59 @@ function baseTranscript(): TranscriptEntryWire[] {
  * Regenerate both this and diffFileContent from the patch whenever the capture
  * is re-recorded.
  */
+/** How a mock pull request's checks stand, by its own verdict, so its chip and its Changes section agree. */
+const MOCK_CHECK_STATUSES: Record<string, readonly PullRequestCheckStatusWire[]> = {
+  failing: ['failed', 'passed', 'passed', 'passed', 'passed'],
+  conflicting: ['failed', 'failed', 'passed', 'passed', 'pending'],
+  queued: ['pending', 'pending', 'pending', 'pending', 'pending'],
+  running: ['passed', 'passed', 'passed', 'passed', 'pending'],
+};
+const MOCK_ALL_PASSED: readonly PullRequestCheckStatusWire[] = ['passed', 'passed', 'passed', 'passed', 'passed'];
+const MOCK_CHECKS = [
+  { group: 'CI', name: 'Unit tests' },
+  { group: 'CI', name: 'Lint' },
+  { group: 'CI', name: 'Type check' },
+  { group: 'CI', name: 'Build' },
+  { group: 'E2E', name: 'Checkout flow' },
+] as const;
+
+/** The checks on a mock task's pull request (protocol 0.34.0). Every link is a pull request's own page, as `pr_url` is. */
+function mockPullRequestChecks(task: BoardTaskWire): PullRequestChecksWire | null {
+  if (!hasCheckablePullRequest(task) || task.pr_url === null) return null;
+  const checksPageUrl = `${task.pr_url}/checks`;
+  const statuses = MOCK_CHECK_STATUSES[task.pr_merge_readiness ?? ''] ?? MOCK_ALL_PASSED;
+  return {
+    checks: MOCK_CHECKS.map((check, index) => ({
+      id: `mock-check-${index}`,
+      name: check.name,
+      group: check.group,
+      url: checksPageUrl,
+      status: statuses[index],
+    })),
+    checksPageUrl,
+  };
+}
+
+/** The commits a mock task with changed files is said to hold beside them. */
+const MOCK_UNPUSHED_COMMIT_COUNT = 2;
+
+/**
+ * What the desktop refuses a move over (protocol 0.34.0's `unsaved-work`): a
+ * task whose Changes lens lists files loses them on the way into To Do or Done.
+ * One already in Done has only its branch's commits left to lose, and only To
+ * Do takes those.
+ */
+function mockUnsavedWork(task: BoardTaskWire, toRole: string | null): UnsavedWorkRefusalPayload | null {
+  if (!isTodoRole(toRole) && !isDoneRole(toRole)) return null;
+  const files =
+    task.id === MOCK_TASK_ID
+      ? diffFileList().files
+      : (MOCK_STATIC_SESSIONS.find((candidate) => candidate.taskId === task.id)?.diff?.files ?? []);
+  if (files.length === 0) return null;
+  if (task.archived_at === null) return { uncommittedFileCount: files.length, unpushedCommitCount: MOCK_UNPUSHED_COMMIT_COUNT };
+  return isTodoRole(toRole) ? { uncommittedFileCount: 0, unpushedCommitCount: MOCK_UNPUSHED_COMMIT_COUNT } : null;
+}
+
 export function diffFileList(): DiffFileListWire {
   return {
     files: [
@@ -5249,6 +5307,9 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
       // Protocol 0.28.0: the resume on open is offered (see start-session's
       // `trigger: 'open'` below), and the desktop's default priority scale.
       resumeOnOpenOffered: true,
+      // Protocol 0.34.0: the pull request section in Changes, whatever the
+      // phone was granted (the flag says only what the desktop serves).
+      pullRequestChecksOffered: true,
       // Protocol 0.32.0: files from the phone, served by the upload-attachment
       // case below, so the paperclip is live on the rig and the store shelves.
       attachmentsOffered: true,
@@ -5463,6 +5524,33 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
     return null;
   }
 
+  /**
+   * `pull-request-problems` (protocol 0.34.0): the desktop writes the message
+   * itself and submits it to the task's agent, or holds it for the next one.
+   * Here it lands in the task's own chat, as a message from the person does.
+   */
+  function sendMockPullRequestProblems(request: CapabilityRequestMessage, taskId: string): CapabilityResponseMessage {
+    const task = locateTask(taskId)?.task ?? null;
+    const count = task === null ? 0 : pullRequestProblemCount(task, mockPullRequestChecks(task));
+    if (task === null || count === 0) return failWith(request, 'This pull request has nothing to fix.');
+    const sessionId = task.session_id;
+    const text = `Pull request #${task.pr_number} has ${count} ${count === 1 ? 'problem' : 'problems'} to fix.`;
+    entryCounter += 1;
+    const entry: TranscriptEntryWire = { kind: 'user', uuid: `mock-pull-request-problems-${entryCounter}`, ts: Date.now(), text };
+    const staticState = sessionId === null ? undefined : staticSessionStates.get(sessionId);
+    if (staticState !== undefined && !pausedSessionIds.has(staticState.spec.sessionId)) {
+      appendStaticSessionEntry(staticState, entry);
+      emitStaticSessionActivity(staticState.spec, 'thinking');
+      return ok(request, { outcome: 'sent', count });
+    }
+    if (sessionId !== null && sessionId === activeSessionId) {
+      appendTranscriptEntry(entry);
+      emitActivity('thinking');
+      return ok(request, { outcome: 'sent', count });
+    }
+    return ok(request, { outcome: 'held', count });
+  }
+
   peer.setRequestHandler((request) => {
     // The desktop's capability router checks the grant before any handler
     // runs (protocol 0.33.0), so every action of a verb the phone lost is
@@ -5607,6 +5695,12 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
       case 'read-diff': {
         const payload = parseCapabilityRequestPayload('read-diff', request.payload);
         if (payload.action === 'unsubscribe') return ok(request);
+        if (payload.action === 'pull-request-checks') {
+          const checkedTask = locateTask(payload.taskId)?.task ?? null;
+          return ok(request, {
+            pullRequestChecks: checkedTask === null ? null : mockPullRequestChecks(checkedTask),
+          } as unknown as JsonValue);
+        }
         // The project folder (protocol 0.20.0, a Command Terminal's Changes):
         // the mock's folders are clean, which is the honest answer.
         if (payload.taskId === undefined) {
@@ -5641,6 +5735,7 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
       }
       case 'send-user-message': {
         const payload = parseCapabilityRequestPayload('send-user-message', request.payload);
+        if (payload.action === 'pull-request-problems') return sendMockPullRequestProblems(request, payload.taskId);
         // Protocol 0.32.0: finished uploads pasted ahead of the text, which may
         // then be empty. Checked before anything is held or typed, as the
         // desktop does; a session the message would be held for refuses them.
@@ -5795,6 +5890,15 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
         // Done column instead of vanishing from every screen at once.
         const targetColumns = mockColumnsFor(located.projectId);
         const targetColumn = targetColumns.find((candidate) => candidate.id === payload.targetSwimlaneId);
+        if (payload.confirmUnsavedWork !== true && located.task.swimlane_id !== payload.targetSwimlaneId) {
+          const unsavedWork = mockUnsavedWork(located.task, targetColumn?.role ?? null);
+          if (unsavedWork !== null) {
+            return {
+              ...failWithCode(request, UNSAVED_WORK_ERROR_CODE, 'This move would delete unsaved work.'),
+              payload: { ...unsavedWork },
+            };
+          }
+        }
         if (located.task.archived_at !== null) {
           // A finished task coming back: the desktop un-archives the row and
           // resumes what it suspended on the way in, so the phone is offered

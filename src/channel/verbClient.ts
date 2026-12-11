@@ -2,11 +2,14 @@ import {
   parseCommandTerminalEarlierResponsePayload,
   parseCommandTerminalStartResponsePayload,
   parsePauseSessionResponsePayload,
+  parsePullRequestChecksResponsePayload,
   parseReadBoardResponsePayload,
   parseReadDiffResponsePayload,
   parseReadStreamResponsePayload,
+  parseSendPullRequestProblemsResponsePayload,
   parseStartSessionResponsePayload,
   parseTranscriptWindowResponsePayload,
+  parseUnsavedWorkRefusalPayload,
   parseUploadAttachmentBeginResponsePayload,
   parseUploadAttachmentFinishResponsePayload,
   parseUploadAttachmentPieceResponsePayload,
@@ -29,6 +32,7 @@ import {
   type MoveTaskResponsePayload,
   type PauseSessionRequestPayload,
   type PauseSessionResponsePayload,
+  type PullRequestChecksWire,
   type ReadBoardArchivedResponsePayload,
   type ReadBoardProjectListResponsePayload,
   type ReadBoardSnapshotResponsePayload,
@@ -38,11 +42,14 @@ import {
   type ReadStreamResponsePayload,
   type RegisterPushRequestPayload,
   type RegisterPushResponsePayload,
+  type SendPullRequestProblemsRequestPayload,
+  type SendPullRequestProblemsResponsePayload,
   type SendUserMessageRequestPayload,
   type SendUserMessageResponsePayload,
   type StartSessionRequestPayload,
   type StartSessionResponsePayload,
   type TranscriptWindowResponsePayload,
+  type UnsavedWorkRefusalPayload,
   type UploadAttachmentBeginResponsePayload,
   type UploadAttachmentDiscardResponsePayload,
   type UploadAttachmentFinishResponsePayload,
@@ -52,6 +59,9 @@ import {
   type UploadAttachmentStatusResponsePayload,
   type Unsubscribe,
   NOT_GRANTED_ERROR_CODE,
+  PULL_REQUEST_CHECKS_TIMEOUT_MS,
+  PULL_REQUEST_PROBLEMS_TIMEOUT_MS,
+  UNSAVED_WORK_ERROR_CODE,
   isRecord,
 } from '@kangentic/protocol';
 import type { CapabilityClient } from './capabilityClient';
@@ -114,12 +124,15 @@ export class CapabilityError extends Error {
    * is a string, so a code newer than this build can arrive despite the type.
    */
   readonly code?: CapabilityErrorCode;
+  /** What the refusal carried beside its text, unparsed. Only `unsaved-work` (protocol 0.34.0) carries anything. */
+  readonly payload?: JsonValue;
 
-  constructor(verb: CapabilityVerb, message: string, code?: CapabilityErrorCode) {
+  constructor(verb: CapabilityVerb, message: string, code?: CapabilityErrorCode, payload?: JsonValue) {
     super(message);
     this.name = 'CapabilityError';
     this.verb = verb;
     this.code = code;
+    this.payload = payload;
   }
 }
 
@@ -132,6 +145,21 @@ export class CapabilityError extends Error {
  */
 export function isNotGrantedRefusal(error: unknown): error is CapabilityError {
   return error instanceof CapabilityError && error.code === NOT_GRANTED_ERROR_CODE;
+}
+
+/**
+ * What a move would delete, when `error` is the desktop's refusal to make it
+ * without asking (protocol 0.34.0's `unsaved-work`), or null for any other
+ * error. Counts this build cannot read come back as both zero, which is also
+ * how the desktop says it could not count.
+ */
+export function unsavedWorkRefusal(error: unknown): UnsavedWorkRefusalPayload | null {
+  if (!(error instanceof CapabilityError) || error.code !== UNSAVED_WORK_ERROR_CODE) return null;
+  try {
+    return parseUnsavedWorkRefusalPayload(error.payload);
+  } catch {
+    return { uncommittedFileCount: 0, unpushedCommitCount: 0 };
+  }
 }
 
 export interface ReadDiffFileListInput {
@@ -309,6 +337,37 @@ export class VerbClient {
       projectId: input.projectId,
       action: 'unsubscribe',
     });
+  }
+
+  /**
+   * The checks on a task's pull request (protocol 0.34.0): a one-shot read that
+   * leaves the diff watch alone, or null when the task has no pull request or
+   * its host lists no checks. Send it only to a desktop whose snapshot carries
+   * `pullRequestChecksOffered`.
+   */
+  async readPullRequestChecks(input: { taskId: string; projectId: string }): Promise<PullRequestChecksWire | null> {
+    const response = await this.requireOk(
+      'read-diff',
+      { taskId: input.taskId, projectId: input.projectId, action: 'pull-request-checks' },
+      { timeoutMs: PULL_REQUEST_CHECKS_TIMEOUT_MS },
+    );
+    return this.parsePayload('read-diff', response, parsePullRequestChecksResponsePayload).pullRequestChecks;
+  }
+
+  /**
+   * Has the desktop tell the task's agent what is wrong with its pull request
+   * (protocol 0.34.0). The phone names only the task: the desktop lists the
+   * checks again and writes the message itself. Never retried blindly: a send
+   * after the first one finished, its answer lost, types the message again.
+   */
+  async sendPullRequestProblems(input: { taskId: string; projectId: string }): Promise<SendPullRequestProblemsResponsePayload> {
+    const payload: SendPullRequestProblemsRequestPayload = {
+      action: 'pull-request-problems',
+      taskId: input.taskId,
+      projectId: input.projectId,
+    };
+    const response = await this.requireOk('send-user-message', asRequestJson(payload), { timeoutMs: PULL_REQUEST_PROBLEMS_TIMEOUT_MS });
+    return this.parsePayload('send-user-message', response, parseSendPullRequestProblemsResponsePayload);
   }
 
   /**
@@ -565,7 +624,7 @@ export class VerbClient {
       if (response.code === NOT_GRANTED_ERROR_CODE) {
         for (const listener of this.notGrantedListeners) listener(verb);
       }
-      throw new CapabilityError(verb, response.error ?? `The desktop rejected the ${verb} request`, response.code);
+      throw new CapabilityError(verb, response.error ?? `The desktop rejected the ${verb} request`, response.code, response.payload);
     }
     return response;
   }

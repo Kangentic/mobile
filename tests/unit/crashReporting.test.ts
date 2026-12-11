@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as SentryReactNative from '@sentry/react-native';
-import { NOT_GRANTED_ERROR_CODE } from '@kangentic/protocol';
+import { NOT_GRANTED_ERROR_CODE, UNSAVED_WORK_ERROR_CODE } from '@kangentic/protocol';
 
 /**
  * `src/observability/crashReporting.ts` is the single place every crash-reporting privacy
@@ -807,12 +807,12 @@ describe('reportHandledError', () => {
     // The door's list is checked against the CapabilityErrorCode union at
     // compile time; this checks it against the package's runtime constants.
     const protocol: Record<string, unknown> = await import('@kangentic/protocol');
-    // `not-granted` is the one code the door reports nothing for at all (see the
-    // test below), so it has no tag to carry.
+    // The two codes the door reports nothing for at all (see the tests below)
+    // have no tag to carry.
     const exportedCodes = Object.entries(protocol)
       .filter(([exportName]) => exportName.endsWith('_ERROR_CODE'))
       .map(([, value]) => value)
-      .filter((value) => value !== NOT_GRANTED_ERROR_CODE);
+      .filter((value) => value !== NOT_GRANTED_ERROR_CODE && value !== UNSAVED_WORK_ERROR_CODE);
     expect(exportedCodes.length).toBeGreaterThan(0);
     const crashReporting = await loadInitialisedCrashReporting();
 
@@ -837,6 +837,15 @@ describe('reportHandledError', () => {
 
     crashReporting.reportHandledError('composer-send', capabilityErrorLike('peer text', 'send-user-message', NOT_GRANTED_ERROR_CODE));
     crashReporting.reportHandledError('create-task', capabilityErrorLike('peer text', 'board-tool-write', NOT_GRANTED_ERROR_CODE));
+
+    expect(sentryState.captureException).not.toHaveBeenCalled();
+  });
+
+  /** `unsaved-work` (protocol 0.34.0) is the desktop's cue to ask the person before a move. */
+  it('drops an unsaved-work refusal', async () => {
+    const crashReporting = await loadInitialisedCrashReporting();
+
+    crashReporting.reportHandledError('composer-send', capabilityErrorLike('peer text', 'move-task', UNSAVED_WORK_ERROR_CODE));
 
     expect(sentryState.captureException).not.toHaveBeenCalled();
   });

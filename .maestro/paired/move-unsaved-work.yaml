@@ -1,0 +1,101 @@
+appId: com.kangentic.mobile
+---
+# Precondition: paired to scripts/stubDesktopPeer.mjs (see open-task-from-triage.yaml).
+#
+# A move into Done that would delete work asks first (task #180, protocol
+# 0.34.0): the desktop refuses it with what would go, and the Move sheet turns
+# into the question. Backing out keeps the pick, and agreeing moves the card.
+#
+# `/unsaved-work` makes the stub refuse such a move until it is confirmed. The
+# stub stops refusing on every session establish, so the next flow's
+# launchApp moves unasked again.
+#
+# Committed unrun: no rig was up for this worktree when it was written, so CI's
+# paired job is its first run.
+- launchApp
+# 60s: cold boot + channel re-establish after launchApp's force-stop.
+- extendedWaitUntil:
+    visible:
+      id: "triage-home-list"
+    timeout: 60000
+# The Agents feed's section collapse is PERSISTED, so it survives launchApp
+# and leaks between flows. Wait for the header first, then expand only if
+# the row is still missing (same defensive entry as open-task-from-triage).
+- extendedWaitUntil:
+    visible:
+      id: "section-header-idle"
+    timeout: 60000
+- runFlow:
+    when:
+      notVisible:
+        id: "activity-row-stub-session-1"
+    commands:
+      - tapOn:
+          id: "section-header-idle"
+- extendedWaitUntil:
+    visible:
+      id: "activity-row-stub-session-1"
+    timeout: 20000
+- tapOn:
+    id: "activity-row-stub-session-1"
+- extendedWaitUntil:
+    visible:
+      id: "session-screen"
+    # 45s: this screen mounts all three panes at once, terminal WebView
+    # included. 20s held only on a warm emulator.
+    timeout: 45000
+- tapOn:
+    id: "session-mode-chat"
+- extendedWaitUntil:
+    visible:
+      id: "composer-input"
+    timeout: 10000
+- tapOn:
+    id: "composer-input"
+- inputText: "/unsaved-work"
+- tapOn:
+    id: "composer-send"
+# Off the composer before the sheet opens, so no keyboard is in its way.
+- tapOn:
+    id: "session-mode-terminal"
+- tapOn:
+    id: "task-header-column"
+- extendedWaitUntil:
+    visible:
+      id: "move-task-sheet"
+    timeout: 10000
+- tapOn:
+    id: "move-target-lane-done"
+- tapOn:
+    id: "move-confirm"
+- extendedWaitUntil:
+    visible:
+      id: "move-task-ask"
+    timeout: 15000
+# The counts came over the wire.
+- assertVisible: "3 uncommitted files"
+# Backing out returns to the list, the pick kept.
+- tapOn:
+    id: "move-task-ask-cancel"
+- extendedWaitUntil:
+    visible:
+      id: "move-target-list"
+    timeout: 10000
+- assertNotVisible:
+    id: "move-task-ask"
+- tapOn:
+    id: "move-confirm"
+- extendedWaitUntil:
+    visible:
+      id: "move-task-ask"
+    timeout: 15000
+- tapOn:
+    id: "move-task-ask-confirm"
+# A task in Done leaves the session screen for wherever it was opened from
+# (session-move.yaml carries the reasons).
+- extendedWaitUntil:
+    visible:
+      id: "triage-home-list"
+    timeout: 15000
+- assertNotVisible:
+    id: "session-screen"

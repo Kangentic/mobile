@@ -121,9 +121,9 @@ decides *what* it may do:
 |------|---------|
 | `read-stream` | Subscribe one session's live feeds: raw PTY tail, activity/usage/permission telemetry, and chunked transcript deltas; its `transcript-window` action serves byte-budgeted history pages (the subscribe response carries the scrollback snapshot and the outstanding `awaitedPromptId`). `transcript-window` alone needs no LIVE session (protocol 0.10.0): it reads session records plus their on-disk JSONL, which is what lets a completed task's conversation be read after its agent is gone. Every other action still requires one. |
 | `read-board` | Project list (no `projectId`, carrying the desktop's project groups since 0.11.0), a board snapshot + live board-change subscription, or - via the `archived` action (0.10.0) - a one-shot page of COMPLETED tasks with each one's lifetime session summary. Archived tasks are deliberately not in the snapshot: a board subscription re-snapshots on every change, and the archive only grows. |
-| `read-diff` | A task's diff file list (+ a live change-signal watch) or one file's old/new content. With no `taskId` (protocol 0.20.0) it diffs the PROJECT FOLDER against the project's default base branch, a Command Terminal's Changes, and its pings carry `projectId` instead |
-| `send-user-message` | Send a composed message into an agent session (bracketed paste desktop-side). Since protocol 0.32.0 it may carry `uploadIds`, finished `upload-attachment` uploads pasted ahead of the text (which may then be empty), refused for a held session with `upload-needs-live-session` |
-| `move-task` | Move a task between board columns |
+| `read-diff` | A task's diff file list (+ a live change-signal watch) or one file's old/new content. With no `taskId` (protocol 0.20.0) it diffs the PROJECT FOLDER against the project's default base branch, a Command Terminal's Changes, and its pings carry `projectId` instead. Its `pull-request-checks` action (protocol 0.34.0) names a task and answers the checks on its pull request, read by the desktop from the host, or null |
+| `send-user-message` | Send a composed message into an agent session (bracketed paste desktop-side). Since protocol 0.32.0 it may carry `uploadIds`, finished `upload-attachment` uploads pasted ahead of the text (which may then be empty), refused for a held session with `upload-needs-live-session`. Its `pull-request-problems` action (protocol 0.34.0) names a task and carries no text: the desktop writes the message from the pull request's conflict and failed checks, and answers `sent`, or `held` for the task's next agent |
+| `move-task` | Move a task between board columns. Since protocol 0.34.0 a move into To Do or Done that would delete work is refused `unsaved-work` with the counts, until it carries `confirmUnsavedWork` (see Moving to To Do or Done below) |
 | `answer-permission-prompt` | Respond to an outstanding agent permission prompt |
 | `interactive-terminal` | Raw keystroke write to the session PTY (full terminal parity) |
 | `board-tool-read` | The allowlisted read half of the desktop's task/backlog command registry (search, stats, transcripts, ...). A completed task's Summary reads `get_task_report` (protocol 0.24.0: its route, span, commits and per-file changes) and falls back to `find_task` when an older desktop refuses it |
@@ -166,7 +166,9 @@ honest controls, not enforcement. Three things tell the phone its grant:
 - **`grantedCapabilities`** on every read-board snapshot. An older desktop sends none, and the
   phone then treats every verb as granted. On a desktop that sends it, the four `*Offered` flags
   equal the grant (its `read-board.ts`), so once the grant is known a false flag means "not
-  granted" and the control dims instead of hiding.
+  granted" and the control dims instead of hiding. Protocol 0.34.0's `pullRequestChecksOffered` is
+  not one of the four: it says what the desktop serves, whatever this phone holds, so absent draws
+  nothing and the phone checks `read-diff` itself.
 - **`grant-changed`**, a board change that asks the phone to re-read. The desktop sends it to
   every project when the phone watches no board, so a phone with Boards off still hears Boards
   come back; the phone then re-runs the bootstrap (`connectionManager`'s `onGrantChanged`).
@@ -676,10 +678,26 @@ it, and takes the feed over from following the newest entry. It never calls `scr
 
 **Changes** opens, for a task, with the branch the diff is on: the branch, its base when the task
 names one, and "Project folder" when the task has no worktree. It reads the board row, where the
-desktop reads live git. In a file's diff a tap picks a line and a second tap the rest of a range,
-which never crosses into another hunk; the bar that comes up names the lines, moves the last one by
-a line (the rows are a line tall, under the 44 pt floor, so that a diff stays readable), and sends
-the agent a comment on them. The message is the desktop's own (`src/diff/diffComment.ts`, after its
+desktop reads live git.
+
+Under it, for a task with a pull request on a desktop that serves its checks (protocol 0.34.0's
+`pullRequestChecksOffered`), is the desktop's **Pull request section** (`PullRequestSection`, task
+#180): a conflict, the failed checks, Send to agent, the running checks and how many passed, in the
+desktop's order. It is one line when nothing needs fixing and opens by itself when something does;
+closing it lasts until the problems are gone. A merged or closed pull request is the header and its
+link alone. The conflict is the board row's own verdict, as on the desktop, so it needs no read. The
+checks are read while the lens shows (`usePullRequestChecks`): when the row says something new, and
+every 30 seconds while one is running, each read waiting up to a minute because the desktop asks the
+pull request's host. Send to agent carries no words of the phone's: the desktop writes the message.
+It dims without `send-user-message`, and a send the desktop could not deliver reads "Held for the
+next agent". A check's row opens its page, and only an https one. Two differences are forced: the
+row opens the phone's browser where the desktop opens its own pane, and what the desktop says in a
+toast is a line under the button.
+
+In a file's diff a tap picks a line and a second tap the rest of a range, which never crosses into
+another hunk; the bar that comes up names the lines, moves the last one by a line (the rows are a
+line tall, under the 44 pt floor, so that a diff stays readable), and sends the agent a comment on
+them. The message is the desktop's own (`src/diff/diffComment.ts`, after its
 `comment-payload.ts`): the comment, then the branch, the view and the picked lines as an escaped
 `<changes_context>` block. It goes by `send-user-message` to the task's session, or to the one a
 paused task's messages are held for, so a task with no agent picks nothing, and neither does a
@@ -1144,9 +1162,10 @@ resumes them. Planning, starting and deleting a workflow stay on the desktop.
   task to, with no reason, as the desktop's menu keeps them. A locked card's Move and every
   workflow task's Archive are disabled in the long-press sheet. Archive is disabled by the
   phone itself, because the desktop would accept a paused workflow's archive as a plain move
-  into Done. A running workflow's card follows the desktop's "in motion, locked; stopped, the
-  owner's" (kangentic v0.55.0): a stopped card (no lock) moves by hand to any column but To Do,
-  as a paused workflow's card does, and the Move sheet chooses its next column for it in advance.
+  into Done. A draft, paused or finished workflow's card moves anywhere, To Do included (task
+  #180), and asks first where work would be lost. A running workflow's card follows the desktop's
+  "in motion, locked; stopped, the owner's" (kangentic v0.55.0): a stopped card (no lock) moves by
+  hand to any column but To Do, and the Move sheet chooses its next column for it in advance.
   A card in To Do or Done is never stopped. No protocol field marks that desktop, so
   `workflowMove.ts` reads the field that changed in the same release: its running and paused
   rows send `automations_pausable: false`, where v0.51.0 to v0.54.0 send `true` on every
@@ -1570,8 +1589,8 @@ arriving, and the last is the likeliest on a phone, so it says nothing. The labe
 the text, and the label is rendered nowhere; the column latch stays for the move opener, still
 bounded by `SESSION_SWAP_GRACE_MS`. The veil leaves by the same 220 ms crossfade it arrives by.
 Every normal move never reaches the waiting phase. A move to To Do or Done leaves the screen
-instead, back to wherever the task was opened from (on the column role the instant the move is
-confirmed on the phone, or on the archive page for a desktop-made move under the sessions
+instead, back to wherever the task was opened from (on the column role the instant the desktop
+takes a move made on the phone, or on the archive page for a desktop-made move under the sessions
 projection): neither promises a successor, so waiting would be waiting for nothing, and the old
 completed-task redirect pushed a screen at a user who had just confirmed a move. An end handled
 that way is marked spent at once, or a reset task dropped by the sessions projection would get a
@@ -1796,6 +1815,17 @@ the board is read again for the unarchived card.
 **Delete asks first**, in the hub's own sheet (`UnsavedWorkAsk`): what goes, then Delete above
 Cancel, so a double tap on the row lands on Cancel. It asks every time, because the desktop counts no
 unsaved work for a delete, and it stays up until it is answered.
+
+**Moving to To Do or Done** asks first too, but only when the desktop says work would be lost (task
+#180, protocol 0.34.0). Both delete the task's uncommitted files, and To Do deletes its branch as
+well. The desktop checks before such a move and refuses it `unsaved-work` with the number of files
+and commits, and the sheet that asked for the move (the Move sheet, or the hub's Archive) turns into
+the question: what is deleted, what is kept, then the move above the way out. Agreeing sends the
+move again with `confirmUnsavedWork`. So the card never jumps there and back,
+`moveTaskOptimistic` moves it into those two columns only once the desktop has taken the move; into
+any other column it still goes at once. Done keeps the branch, so a Done refusal that counts commits
+and no files is confirmed without asking. Both counts zero means the desktop could not check, which
+reads "Any unsaved work". A desktop before 0.34.0 refuses nothing, so the move goes through unasked.
 
 **Resume** is the desktop task view's, from the phone, on three surfaces: the session screen's
 terminal lens shows the desktop's "Resume session" button in place of the terminal (`ResumePanel`,

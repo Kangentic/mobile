@@ -819,9 +819,11 @@ configured, and `.claude/rules/crash-reporting-scope.md` is the rule that keeps 
   existed, a "Create failed" the user saw was invisible here, and every deliberate catch in the
   app swallowed. It forwards no message text, only the site, the class name, a verb and the
   frames. It drops a refusal coded `not-granted` (protocol 0.33.0): a tap that raced the desktop
-  narrowing this phone is an answer, not a failure, so the door sends nothing about it. A refusal
-  no call site catches still reaches the global handler, and its message ships as on any uncaught
-  crash (the Known limitations of `.claude/rules/crash-reporting-scope.md`).
+  narrowing this phone is an answer, not a failure, so the door sends nothing about it. It drops
+  `unsaved-work` (protocol 0.34.0) the same way: that one is the desktop's cue to ask the person
+  before a move that deletes work. A refusal no call site catches still reaches the global
+  handler, and its message ships as on any uncaught crash (the Known limitations of
+  `.claude/rules/crash-reporting-scope.md`).
 - **Degradation:** entirely optional and entirely absent when unconfigured. There is no runtime
   dependency on it, no user-facing behaviour attached to it, and no failure mode if Sentry is
   unreachable.

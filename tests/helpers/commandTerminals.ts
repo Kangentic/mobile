@@ -50,6 +50,7 @@ export function seedCommandTerminalBoard({
         commandTerminalsOffered: offered,
         earlierConversationsOffered: earlierOffered,
         resumeOnOpenOffered: false,
+        pullRequestChecksOffered: false,
         attachmentsOffered,
         showTaskPriority: true,
         showTaskLabels: true,

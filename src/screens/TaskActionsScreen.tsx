@@ -4,10 +4,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Linking from 'expo-linking';
 import { Link2, Shapes } from 'lucide-react-native';
+import type { UnsavedWorkRefusalPayload } from '@kangentic/protocol';
 import { Icon, SheetActionRow, Stack, Text, useTheme, type TextColorRole } from '@/components';
 import { prStateSummary } from '@/components/board/prChipPresentation';
 import { UnsavedWorkAsk } from '@/components/board/UnsavedWorkAsk';
-import { CapabilityError, isNotGrantedRefusal } from '@/channel';
+import { CapabilityError, isNotGrantedRefusal, unsavedWorkRefusal } from '@/channel';
 import {
   PAUSE_WAIT_MS,
   archiveTask,
@@ -20,6 +21,7 @@ import { reportHandledError } from '@/observability/crashReporting';
 import { isDoneColumn, selectColumnsOrdered, useBoardStore, useGranted } from '@/state/boardStore';
 import { triggerHaptic } from '@/lib/haptics';
 import { httpsUrlOrNull } from '@/lib/httpsUrl';
+import { unsavedWorkQuestion } from '@/lib/unsavedWork';
 import { WorkflowGlyph } from '@/components/board/WorkflowGlyph';
 import { workflowBlocksArchive, workflowMoveTargetIds } from '@/workflow/workflowMove';
 import { artifactNamesCaption } from '@/lib/taskArtifacts';
@@ -72,7 +74,8 @@ function messageForActionError(error: unknown, fallback: string): string | null 
  *
  * Delete asks first, in this same sheet (`UnsavedWorkAsk`) rather than a system
  * Alert, so it stays themed and Maestro-testable. Deleting also kills the
- * task's live desktop session.
+ * task's live desktop session. Archive asks the same way, and only when the
+ * desktop refuses it because it would delete work.
  *
  * A FINISHED task's hub is its own shorter list (design item 3, the desktop's
  * ArchivedTaskContextMenu): View conversation, View pull request, Move to
@@ -110,6 +113,9 @@ export function TaskActionsScreen(): React.JSX.Element {
   // The task's name while the delete question is up, or null. Held rather than
   // read from the row, which the delete takes off the board as it is sent.
   const [deleteAskName, setDeleteAskName] = useState<string | null>(null);
+  // The archive the desktop refused for the work it would delete, while the
+  // person is being asked about it. Its name is held for the same reason.
+  const [unsavedArchive, setUnsavedArchive] = useState<{ taskName: string; work: UnsavedWorkRefusalPayload } | null>(null);
   // Design review round 2, decision B: the desktop card's right-click menu
   // has no Resume, so this row is the phone's one addition to the hub, shown
   // only where the session view would offer Resume.
@@ -374,25 +380,36 @@ export function TaskActionsScreen(): React.JSX.Element {
     router.replace({ pathname: '/workflow', params: { workflowId, projectId: workflowHomeProjectId } });
   }, [workflowId, workflowHomeProjectId, router]);
 
-  const onArchive = useCallback(() => {
-    if (!taskId || !projectId) {
-      setErrorMessage(MISSING_TASK_CONTEXT);
-      return;
-    }
-    setActionInFlight(true);
-    setErrorMessage(null);
-    void archiveTask({ projectId, taskId })
-      .then(() => closeIfStillOpen())
-      .catch((error: unknown) => setErrorMessage(messageForActionError(error, 'Archive failed - check the connection')))
-      .finally(() => setActionInFlight(false));
-  }, [taskId, projectId, closeIfStillOpen]);
+  const taskName = task?.title ?? 'Task';
+
+  const archive = useCallback(
+    (confirmUnsavedWork: boolean) => {
+      if (!taskId || !projectId) {
+        setErrorMessage(MISSING_TASK_CONTEXT);
+        return;
+      }
+      setActionInFlight(true);
+      setErrorMessage(null);
+      void archiveTask({ projectId, taskId, ...(confirmUnsavedWork ? { confirmUnsavedWork: true } : {}) })
+        .then(() => closeIfStillOpen())
+        .catch((error: unknown) => {
+          const work = unsavedWorkRefusal(error);
+          if (work !== null) {
+            setUnsavedArchive({ taskName, work });
+            return;
+          }
+          setErrorMessage(messageForActionError(error, 'Archive failed - check the connection'));
+        })
+        .finally(() => setActionInFlight(false));
+    },
+    [taskId, projectId, taskName, closeIfStillOpen],
+  );
 
   /**
    * Asks, always: the desktop counts no unsaved work for a delete, so there is
    * never a delete known to be safe (design decision 2 N1). The question stays
    * up until it is answered, never on a clock.
    */
-  const taskName = task?.title ?? 'Task';
   const onAskDelete = useCallback(() => {
     setErrorMessage(null);
     setDeleteAskName(taskName);
@@ -401,6 +418,7 @@ export function TaskActionsScreen(): React.JSX.Element {
   const onKeep = useCallback(() => {
     setErrorMessage(null);
     setDeleteAskName(null);
+    setUnsavedArchive(null);
   }, []);
 
   const onDelete = useCallback(() => {
@@ -482,6 +500,19 @@ export function TaskActionsScreen(): React.JSX.Element {
           confirmTestID="task-action-delete-confirm"
           cancelTestID="task-action-delete-cancel"
           testID="task-action-delete-ask"
+        />
+      ) : unsavedArchive !== null ? (
+        <UnsavedWorkAsk
+          {...unsavedWorkQuestion('done', unsavedArchive.work)}
+          taskName={unsavedArchive.taskName}
+          onConfirm={() => archive(true)}
+          onCancel={onKeep}
+          busy={busy}
+          dimmed={!moveGranted}
+          errorMessage={errorMessage}
+          confirmTestID="task-action-archive-confirm"
+          cancelTestID="task-action-archive-cancel"
+          testID="task-action-archive-ask"
         />
       ) : finished ? (
         <Stack gap="xs">
@@ -585,7 +616,7 @@ export function TaskActionsScreen(): React.JSX.Element {
           <ActionRow
             label="Archive"
             iconName="archive"
-            onPress={onArchive}
+            onPress={() => archive(false)}
             disabled={busy || !archiveAvailable || archiveBlockedByWorkflow || !moveGranted}
             caption={archiveAvailable || archiveBlockedByWorkflow ? null : 'No Done column on this board'}
             testID="task-action-archive"

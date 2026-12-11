@@ -565,8 +565,20 @@ describe('boardStore - the capability grant', () => {
 
   describe('the shown and live feature selectors', () => {
     const PROJECT = 'project-1';
-    const flagsOff = { commandTerminalsOffered: false, earlierConversationsOffered: false, resumeOnOpenOffered: false, attachmentsOffered: false };
-    const flagsOn = { commandTerminalsOffered: true, earlierConversationsOffered: true, resumeOnOpenOffered: true, attachmentsOffered: true };
+    const flagsOff = {
+      commandTerminalsOffered: false,
+      earlierConversationsOffered: false,
+      resumeOnOpenOffered: false,
+      pullRequestChecksOffered: false,
+      attachmentsOffered: false,
+    };
+    const flagsOn = {
+      commandTerminalsOffered: true,
+      earlierConversationsOffered: true,
+      resumeOnOpenOffered: true,
+      pullRequestChecksOffered: true,
+      attachmentsOffered: true,
+    };
 
     const seed = (flags: typeof flagsOn, grantedCapabilities?: CapabilityVerb[]): void => {
       state().applyBoardSnapshot(boardSnapshotFixture({ projectId: PROJECT, ...flags, grantedCapabilities }));

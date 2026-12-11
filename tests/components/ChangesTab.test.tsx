@@ -15,6 +15,8 @@ jest.mock('expo-router', () => ({
 
 jest.mock('@/connection/actions', () => ({
   setDiffWatch: jest.fn(),
+  readPullRequestChecks: jest.fn().mockResolvedValue(null),
+  sendPullRequestProblems: jest.fn().mockResolvedValue('sent'),
 }));
 
 function seedFileList(): void {
@@ -178,6 +180,49 @@ describe('ChangesTab', () => {
       await renderProjectFolderChangesTab(true);
 
       expect(screen.queryByTestId('changes-branch-line')).toBeNull();
+    });
+  });
+
+  /** Task #180 item 21. Its own cases are in PullRequestSection.test.tsx. */
+  describe('the pull request section', () => {
+    function seedLinkedTask(): void {
+      useBoardStore.getState().applyBoardSnapshot(
+        boardSnapshotFixture({
+          projectId: 'project-1',
+          tasks: [
+            boardTaskFixture({
+              id: 'task-1',
+              branch_name: 'fix/retry-backoff',
+              pr_number: 38,
+              pr_url: 'https://github.com/acme/checkout/pull/38',
+              pr_state: 'open',
+            }),
+          ],
+          pullRequestChecksOffered: true,
+        }),
+      );
+    }
+
+    afterEach(() => {
+      useBoardStore.getState().reset();
+    });
+
+    it('sits between the branch and the tabs', async () => {
+      seedLinkedTask();
+      await renderChangesTab(true);
+
+      const order = screen
+        .getAllByTestId(/^(changes-branch-line|pull-request-section|changes-scope)$/)
+        .map((element) => element.props.testID as string);
+      expect(order).toEqual(['changes-branch-line', 'pull-request-section', 'changes-scope']);
+    });
+
+    it('is not there for a project folder\'s own changes', async () => {
+      seedLinkedTask();
+      seedProjectFolderFileList();
+      await renderProjectFolderChangesTab(true);
+
+      expect(screen.queryByTestId('pull-request-section')).toBeNull();
     });
   });
 

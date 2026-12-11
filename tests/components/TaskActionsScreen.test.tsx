@@ -100,6 +100,7 @@ function seedBoard({
         commandTerminalsOffered: false,
         earlierConversationsOffered: false,
         resumeOnOpenOffered: false,
+        pullRequestChecksOffered: false,
         attachmentsOffered: false,
         showTaskPriority: true,
         showTaskLabels: true,
@@ -1467,6 +1468,65 @@ describe('TaskActionsScreen', () => {
     });
 
     expect(mockBack).not.toHaveBeenCalled();
+  });
+
+  /** Task #180 item 2, protocol 0.34.0: the desktop refuses an archive that would delete work. */
+  describe('an archive that would delete work', () => {
+    const refusal = (): CapabilityError =>
+      new CapabilityError('move-task', 'This task has unsaved work.', 'unsaved-work', { uncommittedFileCount: 3, unpushedCommitCount: 2 });
+
+    async function pressArchive(): Promise<void> {
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('task-action-archive'));
+      });
+    }
+
+    it('asks, and archives only once the person agrees', async () => {
+      mockArchiveTask.mockRejectedValueOnce(refusal());
+      await renderTaskActions();
+      await pressArchive();
+
+      const ask = within(screen.getByTestId('task-action-archive-ask'));
+      expect(ask.getByText('Move to Done?')).toBeTruthy();
+      expect(ask.getByText('Fix the login bug')).toBeTruthy();
+      // Done keeps the branch, so its commits are never mentioned.
+      expect(ask.getByText('3 uncommitted files')).toBeTruthy();
+      expect(ask.getByText('Branch and history')).toBeTruthy();
+      expect(screen.queryByTestId('task-action-edit')).toBeNull();
+      expect(mockBack).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('task-action-archive-confirm'));
+      });
+      expect(mockArchiveTask).toHaveBeenLastCalledWith({ projectId: 'project-1', taskId: 'task-1', confirmUnsavedWork: true });
+      expect(mockBack).toHaveBeenCalledTimes(1);
+    });
+
+    it('goes back to its rows on Cancel, with nothing archived', async () => {
+      mockArchiveTask.mockRejectedValueOnce(refusal());
+      await renderTaskActions();
+      await pressArchive();
+      await fireEvent.press(screen.getByTestId('task-action-archive-cancel'));
+
+      expect(screen.getByTestId('task-action-edit')).toBeTruthy();
+      expect(mockArchiveTask).toHaveBeenCalledTimes(1);
+      expect(mockBack).not.toHaveBeenCalled();
+    });
+
+    it('dims Move when the phone loses move-task while it asks', async () => {
+      mockArchiveTask.mockRejectedValueOnce(refusal());
+      await renderTaskActions();
+      await pressArchive();
+      await act(async () => {
+        useBoardStore.setState({ grantedCapabilities: ['read-board'] });
+      });
+
+      expect(screen.getByTestId('task-action-archive-confirm')).toBeDisabled();
+      expect(screen.getByTestId('task-action-archive-cancel')).not.toBeDisabled();
+      await act(async () => {
+        useBoardStore.setState({ grantedCapabilities: undefined });
+      });
+    });
   });
 
   it('does not pop a screen underneath when the sheet is dismissed before a delete resolves', async () => {

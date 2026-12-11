@@ -207,6 +207,7 @@ function seedBoard({
         commandTerminalsOffered: false,
         earlierConversationsOffered: false,
         resumeOnOpenOffered,
+        pullRequestChecksOffered: false,
         attachmentsOffered: false,
         priorities: null,
       },

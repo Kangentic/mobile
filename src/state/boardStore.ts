@@ -92,6 +92,13 @@ export interface ProjectBoard {
    */
   resumeOnOpenOffered: boolean;
   /**
+   * Whether this desktop lists a pull request's checks and sends its problems
+   * to the agent (protocol 0.34.0): Changes' Pull request section. Unlike the
+   * flags around it, it says only what the DESKTOP serves, whatever this phone
+   * was granted. Absent on the wire (an older desktop) reads false.
+   */
+  pullRequestChecksOffered: boolean;
+  /**
    * Whether this desktop serves `upload-attachment` AND this phone holds it
    * (protocol 0.32.0): the paperclip in the session footer and on the task
    * sheets is live only on this flag, and `uploadIds` ride `send-user-message`
@@ -501,6 +508,7 @@ export const useBoardStore = create<BoardStoreState>((set, get) => ({
         commandTerminalsOffered: snapshot.commandTerminalsOffered === true,
         earlierConversationsOffered: snapshot.earlierConversationsOffered === true,
         resumeOnOpenOffered: snapshot.resumeOnOpenOffered === true,
+        pullRequestChecksOffered: snapshot.pullRequestChecksOffered === true,
         attachmentsOffered: snapshot.attachmentsOffered === true,
         priorities: snapshot.priorities ?? null,
       };
@@ -931,6 +939,12 @@ export function selectEarlierConversationsLive(state: OfferState, projectId: str
 export function selectResumeOnOpenOffered(state: OfferState, projectId: string | null): boolean {
   if (projectId === null) return false;
   return (state.boardsByProjectId[projectId]?.resumeOnOpenOffered ?? false) && selectIsGranted(state, 'start-session');
+}
+
+/** Whether Changes draws its Pull request section (protocol 0.34.0): the desktop serves the checks and `read-diff`, which reads them, is granted. */
+export function selectPullRequestChecksOffered(state: OfferState, projectId: string | null): boolean {
+  if (projectId === null) return false;
+  return (state.boardsByProjectId[projectId]?.pullRequestChecksOffered ?? false) && selectIsGranted(state, 'read-diff');
 }
 
 /**

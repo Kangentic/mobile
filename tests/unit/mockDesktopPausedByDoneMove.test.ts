@@ -14,7 +14,7 @@
  * `archived` read-board action.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ChannelController } from '@/channel';
+import { ChannelController, unsavedWorkRefusal } from '@/channel';
 import { createMockDesktop, MOCK_IDLE_STATIC_SESSION, type MockDesktop } from '@/connection/mockDesktop';
 import { waitUntil } from '../helpers/async';
 
@@ -88,6 +88,56 @@ describe('a finished task in the mock desktop', () => {
   });
 });
 
+/** Protocol 0.34.0's question, which the demo asks too: a task whose Changes lens lists files loses them. */
+describe('a mock move that would delete work', () => {
+  const LIVE_TASK_ID = 'mock-task-1';
+
+  async function refusedMove(taskId: string, targetSwimlaneId: string): Promise<unknown> {
+    return controller.verbs.moveTask({ projectId: MOCK_PROJECT_ID, taskId, targetSwimlaneId, targetPosition: 0 }).then(
+      () => null,
+      (error: unknown) => unsavedWorkRefusal(error),
+    );
+  }
+
+  it.each(['lane-todo', MOCK_PROJECT_DONE_COLUMN_ID])('is refused into %s with the counts, and leaves the card alone', async (columnId) => {
+    const refusal = await refusedMove(LIVE_TASK_ID, columnId);
+    expect(refusal).toEqual({ uncommittedFileCount: expect.any(Number) as number, unpushedCommitCount: 2 });
+
+    const board = await controller.verbs.readBoardSubscribe(MOCK_PROJECT_ID, { view: 'full' });
+    const task = board.tasks.find((candidate) => candidate.id === LIVE_TASK_ID);
+    expect(task?.swimlane_id).toBe('lane-executing');
+    expect(task?.session_id).not.toBeNull();
+  });
+
+  it('goes through to any other column, and once agreed to', async () => {
+    expect(await refusedMove(LIVE_TASK_ID, 'lane-code-review')).toBeNull();
+
+    await controller.verbs.moveTask({
+      projectId: MOCK_PROJECT_ID,
+      taskId: LIVE_TASK_ID,
+      targetSwimlaneId: MOCK_PROJECT_DONE_COLUMN_ID,
+      targetPosition: 0,
+      confirmUnsavedWork: true,
+    });
+    const archivedPage = await controller.verbs.readBoardArchived(MOCK_PROJECT_ID, {});
+    expect(archivedPage.archivedTasks.map((task) => task.id)).toContain(LIVE_TASK_ID);
+
+    // In Done its branch is all it has left, and only To Do deletes that.
+    expect(await refusedMove(LIVE_TASK_ID, 'lane-executing')).toBeNull();
+  });
+
+  it('counts only the commits for a finished task going back to To Do', async () => {
+    await controller.verbs.moveTask({
+      projectId: MOCK_PROJECT_ID,
+      taskId: LIVE_TASK_ID,
+      targetSwimlaneId: MOCK_PROJECT_DONE_COLUMN_ID,
+      targetPosition: 0,
+      confirmUnsavedWork: true,
+    });
+    expect(await refusedMove(LIVE_TASK_ID, 'lane-todo')).toEqual({ uncommittedFileCount: 0, unpushedCommitCount: 2 });
+  });
+});
+
 describe('mock desktop paused_by on a move into Done', () => {
   it('keeps `idle` on an idle-paused task moved into Done', async () => {
     const board = await controller.verbs.readBoardSubscribe(MOCK_PROJECT_ID, { view: 'full' });
@@ -100,6 +150,7 @@ describe('mock desktop paused_by on a move into Done', () => {
       taskId: IDLE_PAUSED_TASK_ID,
       targetSwimlaneId: MOCK_PROJECT_DONE_COLUMN_ID,
       targetPosition: 0,
+      confirmUnsavedWork: true,
     });
     expect(moved.ok).toBe(true);
 
@@ -121,6 +172,7 @@ describe('mock desktop paused_by on a move into Done', () => {
       taskId: liveTaskId,
       targetSwimlaneId: MOCK_PROJECT_2_DONE_COLUMN_ID,
       targetPosition: 0,
+      confirmUnsavedWork: true,
     });
     expect(moved.ok).toBe(true);
 
