@@ -73,9 +73,10 @@ scrubber is therefore a second line of defence, never the control itself.
   patterns by the ORIGINAL message, and rate-limits per fingerprint (one a minute, ten a launch). `scrubEvent`
   re-redacts every exception value on any event tagged `site`, as the second line. Adding a site
   means adding the literal and asserting the call in that surface's component test, on failure
-  and not on success. Sites still owed: MoveTask, EditTask, TaskActions (all but its
-  automations switch and its single-link row, which report as `task-automations` and
-  `task-artifact-open`; the Artifacts sheet reports as `task-artifact-open` too), the Devices unpair,
+  and not on success. Sites still owed: EditTask, TaskActions' Resume, Pause and View pull
+  request rows (its Archive, Delete, automations switch and single-link row report as
+  `task-archive`, `task-delete`, `task-automations` and `task-artifact-open`; the Artifacts sheet
+  reports as `task-artifact-open` too, and the Move sheet as `task-move`), the Devices unpair,
   FileDiff, and `settingsStore.readSetting` (its import graph reaches a dozen test files; do it
   once a shared vitest mock for the door exists). `usePromptAnswer` matches on message text today
   and needs a typed stale-prompt error at the verb layer, not a door call.

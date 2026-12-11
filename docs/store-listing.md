@@ -206,11 +206,11 @@ expected. Nothing changed.)
   this advisory anyway: it is a manifest scan, not a distribution check.
 
 **What would reopen this.** If phone landscape ever becomes a supported shape, the known first
-blocker is the keyboard-up writing sheets: the caps now derive from the window height and shrink
-to their floors on a short window, but a ~360dp-tall landscape window minus a keyboard cannot
-host even the floored Create/Edit sheets. Then `/store-screenshots` plus the Play large-screen
-listing come into scope. Nothing about the shelves changes otherwise: Play requires 9:16 on all three Android
-shelves, tablets included, so the captures are portrait by rule.
+blocker is writing with the keyboard up: New task and Edit task are full screens now, whose
+description takes the room there is, and a ~360dp-tall landscape window minus a keyboard leaves
+almost none. Then `/store-screenshots` plus the Play large-screen listing come into scope. Nothing
+about the shelves changes otherwise: Play requires 9:16 on all three Android shelves, tablets
+included, so the captures are portrait by rule.
 
 ## App title
 

@@ -7,8 +7,9 @@ import { PriorityMeter } from '@/components/board/PriorityMeter';
 import { priorityLevelFor } from '@/lib/priority';
 import { LIST_FLOOR_HEIGHT, TASK_DETAILS_SHEET_RESERVED_HEIGHT, clampSheetContentHeight } from '@/lib/sheetContentHeights';
 import { useActivityStore } from '@/state/activityStore';
-import { findTaskById, selectPriorityScale, selectTaskRow, useBoardStore } from '@/state/boardStore';
+import { findTaskById, selectPriorityScale, useBoardStore } from '@/state/boardStore';
 import { formatCost } from '@/taskReport/format';
+import { useHeldTaskRow } from './task/useHeldTaskRow';
 
 /**
  * An open task's details as a native form sheet, read only (task #180 item
@@ -26,16 +27,12 @@ export function TaskDetailsScreen(): React.JSX.Element {
   const params = useLocalSearchParams<{ taskId?: string }>();
   const taskId = params.taskId !== undefined && params.taskId.length > 0 ? params.taskId : null;
 
-  const locatedTask = useBoardStore((state) => selectTaskRow(state, taskId));
+  const task = useHeldTaskRow(taskId);
   const locatedProjectId = useBoardStore((state) => (taskId === null ? null : (findTaskById(state, taskId)?.projectId ?? null)));
-  // Held, because a session swap can take the task off the board for a second
-  // or two under an open sheet (the 'sessions' projection).
-  const [held, setHeld] = useState({ task: locatedTask, projectId: locatedProjectId });
-  if (locatedTask !== null && (held.task !== locatedTask || held.projectId !== locatedProjectId)) {
-    setHeld({ task: locatedTask, projectId: locatedProjectId });
-  }
-  const task = locatedTask ?? held.task;
-  const priorityScale = useBoardStore((state) => selectPriorityScale(state, locatedProjectId ?? held.projectId));
+  // Held as its row is, so the priority stays through a session swap too.
+  const [heldProjectId, setHeldProjectId] = useState(locatedProjectId);
+  if (locatedProjectId !== null && locatedProjectId !== heldProjectId) setHeldProjectId(locatedProjectId);
+  const priorityScale = useBoardStore((state) => selectPriorityScale(state, locatedProjectId ?? heldProjectId));
   const priorityLevel = priorityLevelFor(task?.priority, priorityScale);
   const sessionId = task?.session_id ?? null;
   const costUsd = useActivityStore((state) => (sessionId === null ? null : (state.bySessionId[sessionId]?.usage?.cost.totalCostUsd ?? null)));

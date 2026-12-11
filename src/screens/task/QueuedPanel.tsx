@@ -3,12 +3,14 @@ import { StyleSheet, View } from 'react-native';
 import { Gauge } from 'lucide-react-native';
 import type { BoardColumnWire, BoardTaskQueuePlaceWire } from '@kangentic/protocol';
 import { Row, Stack, Text, useTheme } from '@/components';
-import { getColumnIcon } from '@/components/board/columnIcons';
+import { columnGlyph } from '@/components/board/columnGlyph';
 import { TINTED_PILL_EDGE_ALPHA, TINTED_PILL_FILL_ALPHA, hexWithAlpha } from '@/components/theme/color';
 import { queuedCount, queuedHeading, queuedReason } from '@/lib/queuePlace';
 
 /** The desktop's reason-line glyph size (QueueReason: Gauge / SwimlaneIcon at 16). */
 const REASON_GLYPH_SIZE = 16;
+/** The desktop's SwimlaneIcon stroke. */
+const REASON_GLYPH_STROKE = 1.75;
 /** The desktop's column dot (`w-2.5 h-2.5`), for a column with no icon. */
 const REASON_DOT_SIZE = 10;
 /** Where the heading sits: the desktop puts it 14% down its window; on a phone's lens that is about 64 pt. */
@@ -77,7 +79,7 @@ export function QueuedPanel({
             {reason.kind === 'global' ? (
               <Gauge size={REASON_GLYPH_SIZE} color={theme.colors.textSecondary} />
             ) : column !== null ? (
-              columnGlyph(column)
+              columnGlyph(column, REASON_GLYPH_SIZE, { strokeWidth: REASON_GLYPH_STROKE, dotSize: REASON_DOT_SIZE })
             ) : null}
             <Text color="secondary" style={styles.reasonText}>
               {reason.text}
@@ -87,20 +89,6 @@ export function QueuedPanel({
       </Stack>
     </View>
   );
-}
-
-/**
- * The column's glyph for the reason line, as the desktop's SwimlaneIcon draws
- * it: the column's icon in its color, else a dot in its color. A plain function
- * rather than a component, as board/columnGlyph.tsx's is: the icon is a
- * stable entry of columnIcons' registry, but the React Compiler's
- * static-components rule cannot see that through a function call.
- */
-function columnGlyph(column: BoardColumnWire): React.JSX.Element | null {
-  const ColumnIcon = getColumnIcon(column);
-  if (ColumnIcon !== null) return <ColumnIcon size={REASON_GLYPH_SIZE} color={column.color} strokeWidth={1.75} />;
-  if (column.color) return <View style={[styles.columnDot, { backgroundColor: column.color }]} />;
-  return null;
 }
 
 const styles = StyleSheet.create({
@@ -128,11 +116,6 @@ const styles = StyleSheet.create({
   countText: {
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
-  },
-  columnDot: {
-    width: REASON_DOT_SIZE,
-    height: REASON_DOT_SIZE,
-    borderRadius: REASON_DOT_SIZE / 2,
   },
   reasonText: {
     textAlign: 'center',

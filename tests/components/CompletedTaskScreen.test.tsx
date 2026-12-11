@@ -523,7 +523,7 @@ describe('CompletedTaskScreen', () => {
 
         expect(mockOpenURL).toHaveBeenCalledTimes(1);
         // The only observable trace of the catch: the chip has no error surface of its own.
-        expect(warnSpy).toHaveBeenCalledWith('[completed-task] could not open the pull request:', refusal);
+        expect(warnSpy).toHaveBeenCalledWith('[completed-task] could not open the link:', refusal);
         expect(screen.getByTestId('completed-strip-pr')).toBeTruthy();
       } finally {
         warnSpy.mockRestore();

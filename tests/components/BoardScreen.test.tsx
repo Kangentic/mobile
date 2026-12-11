@@ -836,6 +836,13 @@ describe('BoardScreen', () => {
 
       expect(screen.getByTestId('board-card-task-1-pr')).toHaveTextContent('#42Ready');
       expect(screen.getByTestId('board-card-task-1-pr').props.accessibilityRole).toBeUndefined();
+
+      await fireEvent.press(screen.getByTestId('board-card-task-1-pr'));
+      expect(mockPush).toHaveBeenCalledWith({
+        pathname: '/task/[taskId]',
+        params: { taskId: 'task-1', projectId: 'project-1', sessionId: 'sess-1' },
+      });
+      expect(mockOpenUrl).not.toHaveBeenCalled();
     });
 
     it('draws no links on a completed card', async () => {

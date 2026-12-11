@@ -11,7 +11,7 @@ import { formatTokenCount } from '@/taskReport/format';
  */
 export const SESSION_USAGE_STRIP_HEIGHT = 32;
 
-/** The room for a pill's caption line, its padding and border, inside the fixed height. */
+/** The largest text the fixed height holds, with a pill's border around it. */
 const MAX_FONT_SCALE = 1.3;
 const TRACK_HEIGHT = 6;
 /** The least bar that still reads as one, once the model's name has given way. */

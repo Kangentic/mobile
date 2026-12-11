@@ -1808,9 +1808,9 @@ enforce itself. A link the OS refuses reports through the handled-error door as
 
 **A finished task's hub** (task #180) is its own list, the desktop's Done card menu: View
 conversation, View pull request, Move to column and Delete task. The hub and the Move sheet find the
-task among the loaded archive rows when no board holds it (`useHeldTask`), and Done reads Current in
-the Move sheet. An accepted move or delete drops the archive row at once (`removeArchivedTask`), and
-the board is read again for the unarchived card.
+task among the loaded archive rows when no board holds it (`useLiveOrArchivedTask`), and Done reads
+Current in the Move sheet. An accepted move or delete drops the archive row at once
+(`removeArchivedTask`), and the board is read again for the unarchived card.
 
 **Delete asks first**, in the hub's own sheet (`UnsavedWorkAsk`): what goes, then Delete above
 Cancel, so a double tap on the row lands on Cancel. It asks every time, because the desktop counts no

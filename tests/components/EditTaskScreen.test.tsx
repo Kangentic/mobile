@@ -240,6 +240,21 @@ describe('EditTaskScreen', () => {
       expect(screen.getByTestId('edit-task-save').props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
     });
 
+    /** The same for the typed fields. Seen failing before the fix: Save sent the old title and description back. */
+    it('does not put back a title and description the desktop changed while the form is open', async () => {
+      await renderEditTaskScreen();
+      await act(() => {
+        changeTask({ title: 'Desktop title', description: 'Desktop description' });
+      });
+      expect(screen.getByTestId('edit-task-save').props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+
+      await pickOnSheet({ priority: 2 });
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('edit-task-save'));
+      });
+      expect(mockUpdateTaskFields).toHaveBeenCalledWith({ projectId: 'project-1', taskId: 'task-1', priority: 2 });
+    });
+
     it('drops its picks when the form closes', async () => {
       const { unmount } = await renderEditTaskScreen();
       await pickOnSheet({ priority: 2 });

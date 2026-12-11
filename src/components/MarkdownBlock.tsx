@@ -1,9 +1,9 @@
 import React, { useCallback, useMemo } from 'react';
 import { Platform } from 'react-native';
-import * as Linking from 'expo-linking';
 import { EnrichedMarkdownText, type LinkPressEvent, type MarkdownStyle } from 'react-native-enriched-markdown';
 import { getRetentionProbeVariant } from '@/devsupport/retentionProbe';
 import { httpsUrlOrNull } from '@/lib/httpsUrl';
+import { openLink } from '@/lib/openLink';
 import { useTheme } from './theme/ThemeProvider';
 import type { Theme } from './theme/tokens';
 
@@ -66,7 +66,7 @@ export function MarkdownBlock({ markdown, testID, flavor = 'commonmark' }: Markd
   const selectable = getRetentionProbeVariant() !== 'markdown-not-selectable';
 
   /**
-   * `Linking.openURL` hands the URL to the OS default handler, so a github.com
+   * `openLink` hands the URL to the OS default handler, so a github.com
    * link opens in the GitHub app where it is installed, as the task actions
    * sheet's View pull request does. Anything that is not https is ignored
    * (see `httpsUrlOrNull`). A refusal is dropped: a markdown block has no
@@ -74,10 +74,7 @@ export function MarkdownBlock({ markdown, testID, flavor = 'commonmark' }: Markd
    */
   const onLinkPress = useCallback((event: LinkPressEvent) => {
     const url = httpsUrlOrNull(event.url);
-    if (url === null) return;
-    void Linking.openURL(url).catch((error: unknown) => {
-      if (__DEV__) console.warn('[markdown] could not open link:', error);
-    });
+    if (url !== null) openLink(url, 'markdown');
   }, []);
 
   return (

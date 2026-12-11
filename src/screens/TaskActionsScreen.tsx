@@ -25,7 +25,7 @@ import { unsavedWorkQuestion } from '@/lib/unsavedWork';
 import { WorkflowGlyph } from '@/components/board/WorkflowGlyph';
 import { workflowBlocksArchive, workflowMoveTargetIds } from '@/workflow/workflowMove';
 import { artifactNamesCaption } from '@/lib/taskArtifacts';
-import { useHeldTask } from './board/useHeldTask';
+import { useLiveOrArchivedTask } from './board/useLiveOrArchivedTask';
 import { RESUME_FAILED_MESSAGE, useResumeOffer } from './task/useResumeOffer';
 import { ARTIFACT_OPEN_FAILED_MESSAGE, openArtifactLink, useTaskArtifactLinks } from './artifacts/taskArtifactLinks';
 
@@ -88,7 +88,7 @@ export function TaskActionsScreen(): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const { taskId, projectId } = useLocalSearchParams<{ taskId?: string; projectId?: string }>();
 
-  const task = useHeldTask(taskId ?? null);
+  const task = useLiveOrArchivedTask(taskId ?? null);
   const finished = task !== null && task.archived_at !== null;
   const board = useBoardStore((state) => (projectId ? (state.boardsByProjectId[projectId] ?? null) : null));
   // Archive is a move into the board's done-role column, so it needs one.
@@ -398,6 +398,7 @@ export function TaskActionsScreen(): React.JSX.Element {
             setUnsavedArchive({ taskName, work });
             return;
           }
+          reportHandledError('task-archive', error);
           setErrorMessage(messageForActionError(error, 'Archive failed - check the connection'));
         })
         .finally(() => setActionInFlight(false));
@@ -433,7 +434,10 @@ export function TaskActionsScreen(): React.JSX.Element {
         triggerHaptic('destructiveConfirmed');
         closeIfStillOpen();
       })
-      .catch((error: unknown) => setErrorMessage(messageForActionError(error, 'Delete failed - check the connection')))
+      .catch((error: unknown) => {
+        reportHandledError('task-delete', error);
+        setErrorMessage(messageForActionError(error, 'Delete failed - check the connection'));
+      })
       .finally(() => setActionInFlight(false));
   }, [taskId, projectId, closeIfStillOpen]);
 

@@ -49,7 +49,6 @@ export function ColumnChipBar({ columns, taskCounts, activeIndex, onSelect }: Co
           active={columnIndex === activeIndex}
           count={taskCounts[columnIndex] ?? 0}
           testID={`board-column-chip-${column.id}`}
-
           accessibilityLabel={`${column.name}, ${taskCounts[columnIndex] ?? 0} tasks`}
           onPress={() => onSelect(columnIndex)}
           onLayout={(event) => {

@@ -1,10 +1,10 @@
 import React, { useCallback } from 'react';
 import { StyleSheet, View } from 'react-native';
-import * as Linking from 'expo-linking';
 import { CircleCheck, CircleX } from 'lucide-react-native';
 import { PressScale, Text, colorForTextRole, useTheme } from '@/components';
 import { prChipPresentation } from '@/components/board/prChipPresentation';
 import { prGlyph } from '@/components/board/prGlyph';
+import { openLink } from '@/lib/openLink';
 import type { HeaderStripModel, StripCell, StripPullRequest } from '@/taskReport/headerStrip';
 import { FigureRow, type FigureCellSpec } from './FigureRow';
 
@@ -122,10 +122,7 @@ function PullRequestChip({
   const presentation = prChipPresentation(prState, prMergeReadiness);
   const url = pullRequest.url;
   const onPress = useCallback(() => {
-    if (url === null) return;
-    void Linking.openURL(url).catch((error: unknown) => {
-      if (__DEV__) console.warn('[completed-task] could not open the pull request:', error);
-    });
+    if (url !== null) openLink(url, 'completed-task');
   }, [url]);
 
   const content = (

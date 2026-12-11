@@ -11,7 +11,10 @@ const GLYPH_SIZE = 16;
 export interface ConversationSearchBarProps {
   /** The loaded window of the transcript: the only messages a search can reach. */
   entries: TranscriptEntryWire[];
-  /** Goes to the cell a match is in, or null when there is no match to be on any more. */
+  /**
+   * Goes to the cell a match is in, or null when there is no match to be on
+   * any more. Must be stable: a new one restarts the wait before a search.
+   */
   onNavigate: (cellKey: string | null) => void;
 }
 
@@ -45,11 +48,17 @@ export function ConversationSearchBar({ entries, onNavigate }: ConversationSearc
   const currentIndex = currentMatchKey === null ? -1 : matchKeys.indexOf(currentMatchKey);
 
   const step = (direction: 1 | -1): void => {
-    if (matchCount === 0) return;
-    const firstIndex = direction === 1 ? 0 : matchCount - 1;
-    const nextIndex = currentIndex < 0 ? firstIndex : (currentIndex + direction + matchCount) % matchCount;
-    setCurrentMatchKey(matchKeys[nextIndex]);
-    onNavigate(matchKeys[nextIndex]);
+    // The search key can beat the wait, and it searches for what the field says now.
+    const unsearched = query !== searchedQuery;
+    const keys = unsearched ? findConversationMatches(entries, query) : matchKeys;
+    const fromIndex = unsearched ? -1 : currentIndex;
+    const firstIndex = direction === 1 ? 0 : keys.length - 1;
+    const nextIndex = fromIndex < 0 ? firstIndex : (fromIndex + direction + keys.length) % keys.length;
+    const nextKey = keys[nextIndex] ?? null;
+    if (nextKey === null && !unsearched) return;
+    setSearchedQuery(query);
+    setCurrentMatchKey(nextKey);
+    onNavigate(nextKey);
   };
 
   const searching = searchedQuery.trim().length > 0;

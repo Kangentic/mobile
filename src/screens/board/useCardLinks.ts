@@ -1,9 +1,9 @@
 import { useCallback, useMemo } from 'react';
-import * as Linking from 'expo-linking';
 import { useRouter } from 'expo-router';
 import type { BoardTaskWire } from '@kangentic/protocol';
 import type { CardLinks } from '@/components/board/CardLinkRow';
 import { httpsUrlOrNull } from '@/lib/httpsUrl';
+import { openLink } from '@/lib/openLink';
 import { openableArtifacts } from '@/lib/taskArtifacts';
 import { reportHandledError } from '@/observability/crashReporting';
 import { selectShowTaskArtifacts, selectShowTaskPullRequests, useBoardStore } from '@/state/boardStore';
@@ -37,10 +37,7 @@ export function useCardLinks(task: BoardTaskWire, projectId: string, { artifacts
   );
 
   const openPullRequest = useCallback(() => {
-    if (prUrl === null) return;
-    void Linking.openURL(prUrl).catch((error: unknown) => {
-      if (__DEV__) console.warn('[card-links] could not open the pull request:', error);
-    });
+    if (prUrl !== null) openLink(prUrl, 'card-links');
   }, [prUrl]);
 
   const openArtifacts = useCallback(() => {

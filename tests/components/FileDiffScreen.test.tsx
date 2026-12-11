@@ -319,6 +319,36 @@ describe('FileDiffScreen', () => {
       expect(screen.getByTestId('diff-comment-send')).toBeDisabled();
     });
 
+    /** Both seen failing before the fix: a comment that went cleared whatever the bar then held, and put it away. */
+    describe('what is done while a comment is on its way', () => {
+      async function sendAndLeaveItPending(): Promise<() => void> {
+        let finish: () => void = () => undefined;
+        jest.mocked(sendUserMessage).mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+        await renderDiff();
+        await tapRow(2);
+        await writeAndSend('Why two?');
+        return finish;
+      }
+
+      it('keeps the next comment, and its lines', async () => {
+        const finish = await sendAndLeaveItPending();
+        await fireEvent.changeText(screen.getByTestId('diff-comment-input'), 'And this one?');
+        await act(async () => finish());
+
+        expect(screen.getByTestId('diff-comment-input').props.value).toBe('And this one?');
+        expect(screen.getByTestId('diff-comment-lines')).toHaveTextContent('Line 1');
+      });
+
+      it('keeps the lines picked for the next comment', async () => {
+        const finish = await sendAndLeaveItPending();
+        await tapRow(3);
+        await act(async () => finish());
+
+        expect(screen.getByTestId('diff-comment-lines')).toHaveTextContent('Lines 1-2');
+        expect(screen.getByTestId('diff-comment-input').props.value).toBe('');
+      });
+    });
+
     it('keeps the comment and says why when it did not go, and reports it', async () => {
       const failure = new Error('No room in the queue');
       jest.mocked(sendUserMessage).mockRejectedValue(failure);
