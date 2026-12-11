@@ -77,7 +77,7 @@ describe('fetchProjectWorkflows', () => {
     expect(boardToolRead).toHaveBeenCalledWith('list_workflows', { project: 'project-1' });
     expect(useWorkflowStore.getState().listsByProjectId['project-1']).toEqual({
       status: 'ready',
-      entries: [{ id: 'workflow-1', title: 'Checkout hardening', state: 'running' }],
+      entries: [{ id: 'workflow-1', title: 'Checkout hardening', state: 'running', shownState: 'running' }],
     });
   });
 
