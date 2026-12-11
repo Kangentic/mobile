@@ -124,10 +124,6 @@ function RootStack(): React.JSX.Element {
     sheetGrabberVisible: true,
     contentStyle: { backgroundColor: theme.colors.surfaceOverlay },
   } as const;
-  // Every sheet shares the options above, the writing ones included.
-  // Fractional detents were tried for those two and reverted: a fixed-fraction
-  // sheet does not shrink when the keyboard opens, so its lower third went
-  // unreachable. See CreateTaskScreen's comment for the reasoning that stuck.
   return (
     <>
       <StatusBar style="light" />
@@ -151,20 +147,21 @@ function RootStack(): React.JSX.Element {
         <Stack.Screen name="(tabs)" options={{ headerShown: false, title: 'Kangentic' }} />
         <Stack.Screen name="task/[taskId]/index" options={{ headerShown: false, title: 'Session' }} />
         <Stack.Screen name="task/[taskId]/changes" options={{ headerShown: false, title: 'Changes' }} />
-        {/* New task and Edit task GROW after they open once a file is picked
-            (task #172: a chip row appears above the confirm row), so they turn
-            off the default animated resize for the reason the Terminals sheet
-            below does (Android, task #160). */}
-        <Stack.Screen name="create-task" options={{ ...formSheetOptions, sheetResizeAnimationEnabled: false }} />
+        {/* New task and Edit task (task #180) are full screens with their own
+            header, so the description gets all the room there is. The sheet
+            their Column, Priority and Labels rows open grows when a label is
+            added, so it turns off the default animated resize for the reason
+            the Terminals sheet below does (Android, task #160). */}
+        <Stack.Screen name="create-task" options={{ headerShown: false, title: 'New task' }} />
+        <Stack.Screen name="edit-task" options={{ headerShown: false, title: 'Edit task' }} />
+        <Stack.Screen name="task-field" options={{ ...formSheetOptions, sheetResizeAnimationEnabled: false }} />
         {/* Move and the long-press hub trade their list for a shorter question
             before work is deleted, and grow back if the person backs out, so
             they turn it off too. */}
         <Stack.Screen name="move-task" options={{ ...formSheetOptions, sheetResizeAnimationEnabled: false }} />
-        <Stack.Screen name="edit-task" options={{ ...formSheetOptions, sheetResizeAnimationEnabled: false }} />
         <Stack.Screen name="project-picker" options={formSheetOptions} />
         {/* The paperclip's source sheet (task #172, design 3): Photos, Camera
-            or Files. Opened from the session footer and, over a sheet, from
-            New task and Edit task. */}
+            or Files. Opened from the session footer, New task and Edit task. */}
         <Stack.Screen name="attach-source" options={formSheetOptions} />
         <Stack.Screen name="task-actions" options={{ ...formSheetOptions, sheetResizeAnimationEnabled: false }} />
         {/* A task's links (protocol 0.28.0, task #145), for a task with more

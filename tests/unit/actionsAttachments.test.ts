@@ -108,6 +108,30 @@ describe('createTask upload ids', () => {
   });
 });
 
+describe('createTask priority and labels', () => {
+  const base = { projectId: 'project-1', title: 'A task', description: 'Details', column: 'To Do' };
+
+  it('puts both in the create_task params', async () => {
+    await createTask({ ...base, priority: 2, labels: ['api', 'ui'] });
+
+    expect(mocks.boardToolWrite).toHaveBeenCalledWith('create_task', {
+      project: 'project-1',
+      title: 'A task',
+      description: 'Details',
+      column: 'To Do',
+      priority: 2,
+      labels: ['api', 'ui'],
+    });
+  });
+
+  it('carries neither key when neither was picked', async () => {
+    await createTask(base);
+
+    const params = mocks.boardToolWrite.mock.calls[0][1] as Record<string, unknown>;
+    expect(Object.keys(params).sort()).toEqual(['column', 'description', 'project', 'title']);
+  });
+});
+
 describe('updateTaskFields upload ids', () => {
   const base = { projectId: 'project-1', taskId: 'task-1', title: 'Renamed' };
 

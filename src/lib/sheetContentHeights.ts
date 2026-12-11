@@ -1,15 +1,15 @@
 /**
  * Height caps for the scrollable region inside a 'fitToContents' form sheet.
  *
- * Every form sheet caps its tallest child (a column list or a multiline
- * description box) so the sheet never grows past what the window can show.
- * A fixed 420 cap shipped first and failed on small phones: with the keyboard
- * up, an 852pt window minus a 340pt keyboard cannot host 420pt of description
- * plus the sheet's chrome, so the confirm button landed behind the keyboard
- * (seen in the 2026-08-15 iOS tester recording). The cap therefore derives
- * from the window height, reserving the space the rest of the sheet and the
- * keyboard will consume, and 420 becomes the ceiling that tall windows still
- * get.
+ * Every form sheet caps its tallest child (a list, or a description it shows)
+ * so the sheet never grows past what the window can show. A fixed 420 cap
+ * shipped first and failed on small phones: with the keyboard up, an 852pt
+ * window minus a 340pt keyboard cannot host 420pt of content plus the sheet's
+ * chrome, so a confirm button landed behind the keyboard (seen in the
+ * 2026-08-15 iOS tester recording, when New task and Edit task were sheets).
+ * The cap therefore derives from the window height, reserving the space the
+ * rest of the sheet and the keyboard will consume, and 420 becomes the ceiling
+ * that tall windows still get.
  *
  * Pure math on purpose: no react-native imports, so vitest can execute the
  * derivations (tests/unit/sheetContentHeights.test.ts). Screens feed in
@@ -18,9 +18,7 @@
 
 /**
  * The historical fixed cap, now the ceiling. Tall phones and tablets render
- * the list sheets exactly as they did before the cap became adaptive; the
- * description boxes align the ceiling to the text line grid, so their
- * effective ceiling is 416 (pinned in the unit test).
+ * the list sheets exactly as they did before the cap became adaptive.
  */
 export const SHEET_CONTENT_CEILING = 420;
 
@@ -72,37 +70,6 @@ const SHEET_ERROR_ALLOWANCE = 32;
 const SHEET_STACK_GAP = 8;
 
 /**
- * CreateTaskScreen, around the description box: title, title field, the
- * 46-high column-chips row (minTouchSize chips plus their 1px borders),
- * error allowance, button, and the five gaps of its six-child Stack. The
- * keyboard allowance is added at the call site: the sheet exists to type
- * into.
- */
-export const CREATE_SHEET_RESERVED_HEIGHT =
-  SHEET_TOP_CLEARANCE +
-  SHEET_CONTAINER_PADDING +
-  SHEET_TITLE_LINE +
-  SHEET_TEXT_FIELD +
-  46 +
-  SHEET_ERROR_ALLOWANCE +
-  SHEET_BUTTON +
-  5 * SHEET_STACK_GAP;
-
-/**
- * EditTaskScreen, around the description box: title, title field, error
- * allowance, button, and the four gaps of its five-child Stack. The keyboard
- * allowance is added at the call site: the sheet exists to type into.
- */
-export const EDIT_SHEET_RESERVED_HEIGHT =
-  SHEET_TOP_CLEARANCE +
-  SHEET_CONTAINER_PADDING +
-  SHEET_TITLE_LINE +
-  SHEET_TEXT_FIELD +
-  SHEET_ERROR_ALLOWANCE +
-  SHEET_BUTTON +
-  4 * SHEET_STACK_GAP;
-
-/**
  * MoveTaskScreen, around the column list: title, the task title clamped to
  * two body lines (2 x 20), error allowance, button plus the spacing.xs (4)
  * marginTop on its wrapper, and the four gaps of its five-child Stack. No
@@ -119,8 +86,8 @@ export const MOVE_SHEET_RESERVED_HEIGHT =
   4 * SHEET_STACK_GAP;
 
 /**
- * ProjectPickerScreen, around the project list: title and the one gap of
- * its two-child Stack. No error line: picking a project cannot fail locally.
+ * ProjectPickerScreen and TaskFieldScreen, around their lists: title and the
+ * one gap of a two-child Stack. No error line: a pick cannot fail locally.
  */
 export const PICKER_SHEET_RESERVED_HEIGHT =
   SHEET_TOP_CLEARANCE + SHEET_CONTAINER_PADDING + SHEET_TITLE_LINE + SHEET_STACK_GAP;
@@ -223,45 +190,11 @@ export function terminalsSheetReservedHeight(runningRowCount: number, fontScale 
 
 /**
  * What the picker's filter field adds when it shows (above SEARCH_THRESHOLD
- * projects): the field and its extra Stack gap. The keyboard allowance joins
- * at the call site in this case only, because only the filter can summon one.
+ * projects), and the Labels sheet's New label row: the field and its extra
+ * Stack gap. The keyboard allowance joins at the call site in those cases
+ * only, because only a field can summon one.
  */
 export const PICKER_FILTER_EXTRA_HEIGHT = SHEET_TEXT_FIELD + SHEET_STACK_GAP;
-
-/**
- * Four body lines (4 x 20) plus the field's vertical padding (2 x spacing.sm):
- * the least description box that still invites writing. Kept a whole number
- * of text lines so alignHeightToTextLineGrid returns the floor unchanged
- * instead of rounding below it (pinned in the unit test).
- */
-export const DESCRIPTION_FLOOR_HEIGHT = 96;
-
-/**
- * One AttachmentChip's height (task #172, design 2): a 42 dp thumbnail inside
- * 4 dp of padding and a hairline. Declared here, where the sheet budget counts
- * it, and imported by the chip, so the two cannot drift apart.
- */
-export const ATTACHMENT_CHIP_HEIGHT = 52;
-
-/**
- * A draft's chip row on New task and Edit task (design 6): one chip's height,
- * the same whether one chip fills the row or several scroll in it, plus its
- * Stack gap. Added to a sheet's budget only while the row shows. The paperclip
- * shares the confirm button's 44-high row, so it adds nothing.
- */
-export const ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT = ATTACHMENT_CHIP_HEIGHT + SHEET_STACK_GAP;
-
-/** Edit task's muted "N files already on this task" line and its gap, added while the task has any. */
-export const ATTACHMENT_COUNT_LINE_EXTRA_HEIGHT = SHEET_CAPTION_LINE + SHEET_STACK_GAP;
-
-/**
- * Three body lines (3 x 20) plus the field's padding: New task's description
- * floor while chips show. With the row, the four-line floor no longer fits an
- * 852pt window with the keyboard up (340 + 60 + a 34pt inset + 340 = 774, and
- * 96 + 774 = 870), the failure this module exists to prevent. Three lines
- * does: 76 + 774 = 850. A whole number of lines, like DESCRIPTION_FLOOR_HEIGHT.
- */
-export const DESCRIPTION_FLOOR_WITH_ATTACHMENTS_HEIGHT = 76;
 
 /** Three touch-height rows (3 x minTouchSize): the least list that still reads as a list. */
 export const LIST_FLOOR_HEIGHT = 132;
@@ -294,32 +227,4 @@ export function clampSheetContentHeight({
 }: ClampSheetContentHeightOptions): number {
   const availableHeight = windowHeight - reservedHeight;
   return Math.min(ceilingHeight, Math.max(floorHeight, availableHeight));
-}
-
-export interface AlignHeightToTextLineGridOptions {
-  height: number;
-  /** The field's text line height (theme.typography.body.lineHeight). */
-  lineHeight: number;
-  /** The field's summed top + bottom padding (2 * theme.spacing.sm). */
-  verticalPadding: number;
-}
-
-/**
- * Rounds a text-box cap down to a whole number of text lines plus padding,
- * so a box that overflows clips at a line boundary instead of mid-line
- * (a half-visible line reads as broken occlusion; the tester recording's
- * "Edit clip"). Never returns less than one full line. The TextField's
- * hairline border shifts the grid by under a point, which is invisible and
- * deliberately ignored.
- *
- * List caps stay unaligned on purpose: a half-visible row is a scroll
- * affordance, not an artifact.
- */
-export function alignHeightToTextLineGrid({
-  height,
-  lineHeight,
-  verticalPadding,
-}: AlignHeightToTextLineGridOptions): number {
-  const wholeLineCount = Math.max(1, Math.floor((height - verticalPadding) / lineHeight));
-  return wholeLineCount * lineHeight + verticalPadding;
 }

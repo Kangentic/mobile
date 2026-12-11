@@ -1026,6 +1026,27 @@ Chat's footer is therefore taller than the Terminal lens's quick-key row. The Te
 keeps its own fit while Chat shows: `TerminalPane` ignores a layout taken while its lens is not
 showing once the Terminal lens has a height of its own (pinned in `TerminalPane.test.tsx`).
 
+## New task and Edit task
+
+Since task #180 both are full screens with their own header (an X and the title), so the
+description gets all the room there is (`src/screens/taskForm/TaskFormPage.tsx`). Under it sit a
+row each for Column (New task only: Move does that on an existing task), Priority and Labels,
+then the files and the confirm row.
+
+- **A row opens a sheet** (`/task-field`, `TaskFieldScreen`). Column and Priority take one pick
+  and close; Labels takes several and adds new ones. A route cannot hand a pick back to the
+  screen under it, so picks land in `src/state/taskFieldStore.ts` under the form's attachment
+  draft key, and go when the form closes. Only what was picked is held: an untouched field
+  follows the board, so Save never sends back a value the desktop has since changed.
+- **Priority** is the project's own scale, so a desktop that sends none gets no row. **Labels**
+  are the ones on the board's cards and on the task itself; the phone is not sent the labels used
+  only in the Backlog or Done.
+- **The keyboard lies over the rows**, so nothing moves when it opens. The description alone
+  gives up the part of itself the keyboard would cover (`coveredDescriptionHeight`), so the line
+  being typed stays in view, and a tap outside the text puts the keyboard away.
+- Both go as `create_task` and `update_task`'s `priority` (an index into the scale) and `labels`
+  (the whole list, so an empty one clears them).
+
 ## Attachments from the phone
 
 Protocol 0.32.0's `upload-attachment` (task #172, design #169) sends a photo or file from the
@@ -1036,12 +1057,10 @@ phone to the desktop, then into a running agent or onto a task.
   dimmed and inert where it cannot send: a snapshot without `attachmentsOffered`, a paused task's
   held composer (files go only to a running session), and Edit task for a workflow task (as on
   the desktop). It opens the `attach-source` form sheet (Photos, Camera, Files), titled "Send to
-  the agent" in a session and "Attach to the task" on a task sheet. From the task sheets that is
-  a sheet opened over a sheet. On an Android release build the task sheet stays drawn under it.
-  On the iOS simulator (build-ios.yml run 46619364821, 2026-12-01) iOS hides the task sheet while
-  the source sheet is up, but keeps it: with the source sheet swiped away, New task came back
-  with its typed title and the paperclip opened the source sheet again. react-native-screens
-  presents each modal from the one under it (`RNSScreenStack.mm`), so nothing is dismissed.
+  the agent" in a session and "Attach to the task" on New task and Edit task. No sheet opens over
+  another now that those two are full screens. (When they were sheets, it did: an Android release
+  build kept the one underneath drawn, and the iOS simulator hid it but kept it, build-ios.yml run
+  46619364821, 2026-12-01.)
 - **What happens to a file.** A photo from Photos or Camera is decoded at a 2048 px long edge and
   saved as JPEG at 0.8 (`src/attachments/attachmentPicker.ts`): it shrinks, loses its EXIF and
   location, and HEIC becomes JPEG, under a name ending `.jpg` because the desktop types a stored
@@ -1080,9 +1099,10 @@ phone to the desktop, then into a running agent or onto a task.
   else "Upload failed"), the same words on a chip, on the Terminal lens's notice line, and for a
   message, Create or Save refused over the files it carried. A paste is never repeated blindly,
   since a paste whose answer was lost may already be in the agent's input: a failed one shows its
-  reason on that notice line and the paperclip pastes the held upload again. A task sheet closed without a Create or Save that landed discards its uploads, so none
+  reason on that notice line and the paperclip pastes the held upload again. New task or Edit task
+  closed without a Create or Save that landed discards its uploads, so none
   sit against the device's cap of eight unused uploads; files riding a Create or Save still in
-  flight are left to its outcome, and a sheet swiped away mid-request does not pop the screen
+  flight are left to its outcome, and a form closed mid-request does not pop the screen
   beneath it when the answer lands (`useTaskSheetAttachments`). The desktop refuses a paste only while the agent has
   turned bracketed paste OFF (its `paste-uploads.ts`), which is how an agent marks a prompt or
   dialog as open. Seen 2026-12-01 with Claude Code 2.1.333: a paste sent while its permission

@@ -4,7 +4,7 @@ import { useShallow } from 'zustand/react/shallow';
 import type { AttachmentDelivery } from '@/attachments/attachmentTargets';
 import { removeAttachment, retryAttachment } from '@/connection/attachmentActions';
 import { selectDraftItems, useAttachmentStore } from '@/state/attachmentStore';
-import { SheetScrollerSlot } from '../SheetScrollerSlot';
+
 import { useTheme } from '../theme/ThemeProvider';
 import { AttachmentChip } from './AttachmentChip';
 
@@ -19,13 +19,12 @@ export interface AttachmentChipRowProps {
   draftKey: string;
   /** Only this delivery's files: Chat shows the held ones, never the Terminal lens's pastes. */
   delivery?: AttachmentDelivery;
-  /** In a form sheet, the scroll view sits in a SheetScrollerSlot (see that component). */
-  inSheet?: boolean;
+
   testID: string;
 }
 
 /**
- * A draft's picked files above the composer or a task sheet's confirm row
+ * A draft's picked files above the composer or a task form's confirm row
  * (task #172). One file takes the whole row; several share it and scroll
  * sideways. Renders nothing while the draft is empty, so the row costs no
  * height until something is picked.
@@ -35,7 +34,7 @@ export interface AttachmentChipRowProps {
  * may name, so the list cannot grow past that (ui-conventions: the FlashList
  * rule is for lists that can grow).
  */
-export function AttachmentChipRow({ draftKey, delivery, inSheet = false, testID }: AttachmentChipRowProps): React.JSX.Element | null {
+export function AttachmentChipRow({ draftKey, delivery, testID }: AttachmentChipRowProps): React.JSX.Element | null {
   const theme = useTheme();
   const items = useAttachmentStore(useShallow((state) => selectDraftItems(state, draftKey, delivery)));
   if (items.length === 0) return null;
@@ -46,7 +45,7 @@ export function AttachmentChipRow({ draftKey, delivery, inSheet = false, testID 
       </View>
     );
   }
-  const scroller = (
+  return (
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
@@ -62,7 +61,6 @@ export function AttachmentChipRow({ draftKey, delivery, inSheet = false, testID 
       </View>
     </ScrollView>
   );
-  return inSheet ? <SheetScrollerSlot>{scroller}</SheetScrollerSlot> : scroller;
 }
 
 const styles = StyleSheet.create({

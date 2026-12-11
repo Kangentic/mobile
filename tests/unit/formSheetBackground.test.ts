@@ -71,7 +71,7 @@ function readSheetRouteNames(): string[] {
   ].map((match) => match[1]);
 }
 
-/** The screen file each sheet route renders, by the repo's naming: `create-task` -> CreateTaskScreen. */
+/** The screen file each sheet route renders, by the repo's naming: `move-task` -> MoveTaskScreen. */
 function screenSourceFor(routeName: string): string {
   const componentName = `${routeName
     .split('-')
@@ -136,16 +136,15 @@ describe('form sheet background', () => {
  * of its own, task #160), and on Android the default animated resize of a
  * 'fitToContents' sheet left it at its shrunk height with the list below the
  * screen: seen on a release build (the stop-then-Earlier flow failed with the
- * Earlier heading off screen, and passed once this switch was off). New task and
- * Edit task grow the same way once a file is picked and the chip row appears
- * (task #172), so they carry the same switch, and so do Move and the long-press
- * hub, which shrink to a question before work is deleted and grow back on
- * Cancel (task #180). The task details sheet can grow too, when its cost row
- * arrives. It is a per-route override, so it is pinned here rather than
- * trusted to survive a refactor of the shared options.
+ * Earlier heading off screen, and passed once this switch was off). Move and the
+ * long-press hub shrink to a question before work is deleted and grow back on
+ * Cancel (task #180), so they carry the same switch. So do the task details
+ * sheet, when its cost row arrives, and the task field sheet, when a label is
+ * added. It is a per-route override, so it is pinned here rather than trusted
+ * to survive a refactor of the shared options.
  */
 describe('the resize of a sheet that grows after it opens', () => {
-  it.each(['command-terminals', 'create-task', 'edit-task', 'move-task', 'task-actions', 'task-details'])(
+  it.each(['command-terminals', 'move-task', 'task-actions', 'task-details', 'task-field'])(
     '%s is registered with the shared sheet options and the default resize animation off',
     (routeName) => {
       expect(sheetRouteNames).toContain(routeName);

@@ -1,24 +1,14 @@
 import React from 'react';
-import { Dimensions, StyleSheet } from 'react-native';
+import { StyleSheet } from 'react-native';
 import type { BoardTaskWire } from '@kangentic/protocol';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { CapabilityError } from '@/channel';
 import { ThemeProvider } from '@/components';
-import { darkTerminalTheme } from '@/components/theme/tokens';
 import { EditTaskScreen } from '@/screens/EditTaskScreen';
 import { useAttachmentStore } from '@/state/attachmentStore';
 import { useBoardStore } from '@/state/boardStore';
+import { useTaskFieldStore, type TaskFieldPicks } from '@/state/taskFieldStore';
 import { boardColumnFixture, boardTaskFixture } from '@/devsupport/desktopFixtures';
-import {
-  alignHeightToTextLineGrid,
-  ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT,
-  ATTACHMENT_COUNT_LINE_EXTRA_HEIGHT,
-  clampSheetContentHeight,
-  DESCRIPTION_FLOOR_HEIGHT,
-  EDIT_SHEET_RESERVED_HEIGHT,
-  SHEET_KEYBOARD_ALLOWANCE,
-} from '@/lib/sheetContentHeights';
 
 jest.mock('react-native-safe-area-context', () =>
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy require, evaluated inside the mock factory
@@ -80,6 +70,35 @@ function seedBoard(): void {
   });
 }
 
+const SCALE = [
+  { label: 'None', color: '#888888' },
+  { label: 'Low', color: '#22aa44' },
+  { label: 'Urgent', color: '#ff0000' },
+];
+
+/** Changes the task's row as a board event from the desktop would, and the project's priority scale with it. */
+function changeTask(fields: Partial<BoardTaskWire>): void {
+  useBoardStore.setState((state) => {
+    const board = state.boardsByProjectId['project-1'];
+    return {
+      boardsByProjectId: {
+        'project-1': { ...board, priorities: SCALE, tasksById: { 'task-1': { ...board.tasksById['task-1'], ...fields } } },
+      },
+    };
+  });
+}
+
+/** What a person picks on the form's sheet (TaskFieldScreen), which lands in the store under the form's draft. */
+async function pickOnSheet(picks: TaskFieldPicks): Promise<void> {
+  await act(() => {
+    useTaskFieldStore.getState().pick('edit:task-1', picks);
+  });
+}
+
+function rowLabel(field: 'priority' | 'labels'): unknown {
+  return screen.getByTestId(`edit-task-${field}`).props.accessibilityLabel;
+}
+
 function renderEditTaskScreen(): ReturnType<typeof render> {
   return render(
     <ThemeProvider>
@@ -131,7 +150,7 @@ describe('EditTaskScreen', () => {
     expect(mockUpdateTaskFields).not.toHaveBeenCalled();
   });
 
-  it('keeps the sheet open with the reason when the save fails', async () => {
+  it('keeps the form open with the reason when the save fails', async () => {
     mockUpdateTaskFields.mockRejectedValueOnce(new Error('The desktop rejected the edit'));
     await renderEditTaskScreen();
     await fireEvent.changeText(screen.getByTestId('edit-task-title'), 'Renamed title');
@@ -143,11 +162,90 @@ describe('EditTaskScreen', () => {
     expect(mockBack).not.toHaveBeenCalled();
   });
 
-  /** A task the board has not located yet must not render a form over empty values. */
-  it('renders nothing for an unknown task', async () => {
+  /** A task the board has not located yet must not render a form over empty values, but a full screen still needs a way back. */
+  it('renders no form for an unknown task, only its header and the X that closes it', async () => {
     mockParams = { taskId: 'task-missing', projectId: 'project-1' };
     await renderEditTaskScreen();
     expect(screen.queryByTestId('edit-task-title')).toBeNull();
+
+    await fireEvent.press(screen.getByTestId('edit-task-close'));
+    expect(mockBack).toHaveBeenCalledTimes(1);
+  });
+
+  /** Task #180, item 24: Priority and Labels rows, whose picks come back through the task field store. */
+  describe('the field rows', () => {
+    beforeEach(() => {
+      useTaskFieldStore.getState().reset();
+      changeTask({ priority: 1, labels: ['api', 'bug'] });
+    });
+
+    it("shows the task's own priority and labels, and no Column row, since Move does that", async () => {
+      await renderEditTaskScreen();
+
+      expect(rowLabel('priority')).toBe('Priority: Low');
+      expect(rowLabel('labels')).toBe('Labels: api, bug');
+      expect(screen.queryByTestId('edit-task-column')).toBeNull();
+    });
+
+    it.each(['priority', 'labels'] as const)("opens the %s sheet for this task", async (field) => {
+      await renderEditTaskScreen();
+
+      await fireEvent.press(screen.getByTestId(`edit-task-${field}`));
+      expect(mockPush).toHaveBeenCalledWith({
+        pathname: '/task-field',
+        params: { field, draftKey: 'edit:task-1', projectId: 'project-1', taskId: 'task-1' },
+      });
+    });
+
+    it('saves a picked priority alone', async () => {
+      await renderEditTaskScreen();
+      await pickOnSheet({ priority: 2 });
+      expect(rowLabel('priority')).toBe('Priority: Urgent');
+
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('edit-task-save'));
+      });
+      expect(mockUpdateTaskFields).toHaveBeenCalledWith({ projectId: 'project-1', taskId: 'task-1', priority: 2 });
+    });
+
+    it('saves picked labels alone, an emptied list included', async () => {
+      await renderEditTaskScreen();
+      await pickOnSheet({ labels: [] });
+
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('edit-task-save'));
+      });
+      expect(mockUpdateTaskFields).toHaveBeenCalledWith({ projectId: 'project-1', taskId: 'task-1', labels: [] });
+    });
+
+    it('keeps Save disabled when what was picked is what the task already has, whatever order the labels are in', async () => {
+      await renderEditTaskScreen();
+      await pickOnSheet({ priority: 1, labels: ['bug', 'api'] });
+
+      expect(screen.getByTestId('edit-task-save').props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+    });
+
+    // An untouched field follows the desktop. Holding the values the form
+    // opened with would read that change as an edit made here, and Save would
+    // put the old ones back.
+    it('follows a change the desktop makes while the form is open, and does not offer to undo it', async () => {
+      await renderEditTaskScreen();
+      await act(() => {
+        changeTask({ priority: 2, labels: ['api'] });
+      });
+
+      expect(rowLabel('priority')).toBe('Priority: Urgent');
+      expect(rowLabel('labels')).toBe('Labels: api');
+      expect(screen.getByTestId('edit-task-save').props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+    });
+
+    it('drops its picks when the form closes', async () => {
+      const { unmount } = await renderEditTaskScreen();
+      await pickOnSheet({ priority: 2 });
+
+      await unmount();
+      expect(useTaskFieldStore.getState().picksByDraftKey).toEqual({});
+    });
   });
 
   /**
@@ -283,7 +381,7 @@ describe('EditTaskScreen', () => {
       expect(mockUpdateTaskFields).not.toHaveBeenCalled();
     });
 
-    describe('the sheet closing while Save is in flight', () => {
+    describe('the form closing while Save is in flight', () => {
       async function pressSaveAndLeaveItPending(): Promise<{
         saved: Awaited<ReturnType<typeof render>>;
         settle: { resolve: () => void; reject: (error: Error) => void };
@@ -320,7 +418,7 @@ describe('EditTaskScreen', () => {
         expect(mockBack).not.toHaveBeenCalled();
       });
 
-      it('discards the spared file once the save fails after the sheet closed', async () => {
+      it('discards the spared file once the save fails after the form closed', async () => {
         const { saved, settle } = await pressSaveAndLeaveItPending();
         await saved.unmount();
         mockDiscardDraftAttachments.mockClear();
@@ -335,163 +433,11 @@ describe('EditTaskScreen', () => {
       });
     });
 
-    it('discards what was picked when the sheet closes without Save', async () => {
+    it('discards what was picked when the form closes without Save', async () => {
       setTask({});
       const { unmount } = await renderEditTaskScreen();
       await unmount();
       expect(mockDiscardDraftAttachments).toHaveBeenCalledWith(DRAFT_KEY, []);
-    });
-  });
-});
-
-/**
- * The description box's height cap is derived from the window, not fixed: a
- * fixed maxHeight: 420 shipped first and hid the Save button behind the
- * keyboard on small phones (the 2026-08-15 iOS tester recording). These
- * tests pin the WIRING (windowHeight + insets.bottom + the screen's own
- * budget reach the rendered style), not the derivation math itself, which is
- * pinned separately in tests/unit/sheetContentHeights.test.ts.
- */
-describe('EditTaskScreen description height cap', () => {
-  // A non-zero, non-default gesture-bar-shaped inset: with the safe-area
-  // mock's default of 0, a screen that forgot to add insets.bottom would
-  // pass every assertion below by coincidence.
-  const BOTTOM_INSET = 34;
-  const HISTORICAL_FIXED_CAP = 420; // the bug this module's derivation replaced
-
-  beforeEach(() => {
-    // Deliberately independent of the sibling describe above: do not rely on
-    // whatever mockParams/store state its last test happened to leave behind.
-    mockParams = { taskId: 'task-1', projectId: 'project-1' };
-    useBoardStore.getState().reset();
-    seedBoard();
-  });
-
-  afterEach(() => {
-    jest.restoreAllMocks();
-  });
-
-  function mockWindowHeight(height: number): void {
-    jest.spyOn(Dimensions, 'get').mockImplementation(() => ({ width: 400, height, scale: 2, fontScale: 1 }));
-  }
-
-  function renderWithInsets(): ReturnType<typeof render> {
-    return render(
-      <ThemeProvider>
-        <SafeAreaProvider
-          initialMetrics={{
-            frame: { x: 0, y: 0, width: 400, height: 800 },
-            insets: { top: 0, left: 0, right: 0, bottom: BOTTOM_INSET },
-          }}
-        >
-          <EditTaskScreen />
-        </SafeAreaProvider>
-      </ThemeProvider>,
-    );
-  }
-
-  /** Mirrors exactly what EditTaskScreen derives descriptionMaxHeight from. */
-  function expectedDescriptionMaxHeight(windowHeight: number): number {
-    return alignHeightToTextLineGrid({
-      height: clampSheetContentHeight({
-        windowHeight,
-        reservedHeight: EDIT_SHEET_RESERVED_HEIGHT + BOTTOM_INSET + SHEET_KEYBOARD_ALLOWANCE,
-        floorHeight: DESCRIPTION_FLOOR_HEIGHT,
-      }),
-      lineHeight: darkTerminalTheme.typography.body.lineHeight,
-      verticalPadding: 2 * darkTerminalTheme.spacing.sm,
-    });
-  }
-
-  it('caps the description at the aligned ceiling on a tall window, resting at 160', async () => {
-    mockWindowHeight(1280);
-    await renderWithInsets();
-
-    const style = StyleSheet.flatten(screen.getByTestId('edit-task-description').props.style);
-    const expectedMaxHeight = expectedDescriptionMaxHeight(1280);
-
-    expect(expectedMaxHeight).not.toBe(HISTORICAL_FIXED_CAP); // alignment brings the 420 ceiling down to 416
-    expect(style.maxHeight).toBe(expectedMaxHeight);
-    expect(style.minHeight).toBe(160);
-  });
-
-  /** The exact window size from the tester recording that motivated this module. */
-  it('shrinks the description cap on the 852pt tester-recording window', async () => {
-    mockWindowHeight(852);
-    await renderWithInsets();
-
-    const style = StyleSheet.flatten(screen.getByTestId('edit-task-description').props.style);
-    const expectedMaxHeight = expectedDescriptionMaxHeight(852);
-
-    expect(expectedMaxHeight).not.toBe(HISTORICAL_FIXED_CAP);
-    expect(style.maxHeight).toBe(expectedMaxHeight);
-    expect(style.minHeight).toBe(160);
-  });
-
-  /** Below this window, the cap itself drops under the 160 resting height, and minHeight must follow it down. */
-  it('follows the cap below the 160 resting height on a small window', async () => {
-    mockWindowHeight(820);
-    await renderWithInsets();
-
-    const style = StyleSheet.flatten(screen.getByTestId('edit-task-description').props.style);
-    const expectedMaxHeight = expectedDescriptionMaxHeight(820);
-
-    expect(expectedMaxHeight).toBeLessThan(160); // sanity: this window actually exercises the cap-below-rest branch
-    expect(expectedMaxHeight).not.toBe(HISTORICAL_FIXED_CAP);
-    expect(style.maxHeight).toBe(expectedMaxHeight);
-    expect(style.minHeight).toBe(expectedMaxHeight);
-  });
-
-  // Task #172: the chip row and the existing-files line sit above Save, so both
-  // have to come out of the description's height or Save goes under the keyboard.
-  describe('with files', () => {
-    beforeEach(() => {
-      useAttachmentStore.getState().reset();
-    });
-
-    afterEach(async () => {
-      await act(() => {
-        useAttachmentStore.getState().reset();
-      });
-    });
-
-    function expectedWithExtras(extraHeight: number): number {
-      return alignHeightToTextLineGrid({
-        height: clampSheetContentHeight({
-          windowHeight: 852,
-          reservedHeight: EDIT_SHEET_RESERVED_HEIGHT + extraHeight + BOTTOM_INSET + SHEET_KEYBOARD_ALLOWANCE,
-          floorHeight: DESCRIPTION_FLOOR_HEIGHT,
-        }),
-        lineHeight: darkTerminalTheme.typography.body.lineHeight,
-        verticalPadding: 2 * darkTerminalTheme.spacing.sm,
-      });
-    }
-
-    it.each<[string, number, boolean, number]>([
-      ['the existing-files line', 2, false, ATTACHMENT_COUNT_LINE_EXTRA_HEIGHT],
-      ['the chip row', 0, true, ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT],
-      ['both', 2, true, ATTACHMENT_CHIP_ROW_EXTRA_HEIGHT + ATTACHMENT_COUNT_LINE_EXTRA_HEIGHT],
-    ])('takes %s out of the description height', async (_description, attachmentCount, picked, extraHeight) => {
-      useBoardStore.setState((state) => {
-        const board = state.boardsByProjectId['project-1'];
-        return {
-          boardsByProjectId: {
-            'project-1': { ...board, tasksById: { 'task-1': { ...board.tasksById['task-1'], attachment_count: attachmentCount } } },
-          },
-        };
-      });
-      if (picked) {
-        useAttachmentStore.getState().addPicked('edit:task-1', 'project-1', 'hold', [
-          { uri: 'file:///cache/a.jpg', name: 'a.jpg', mediaType: 'image/jpeg', sizeBytes: 100, origin: 'photo', source: 'photos', thumbUri: null },
-        ]);
-      }
-      mockWindowHeight(852);
-      await renderWithInsets();
-
-      // Sanity: on this window the extra really moves the aligned cap.
-      expect(expectedWithExtras(extraHeight)).toBeLessThan(expectedWithExtras(0));
-      const style = StyleSheet.flatten(screen.getByTestId('edit-task-description').props.style);
-      expect(style.maxHeight).toBe(expectedWithExtras(extraHeight));
     });
   });
 });
@@ -536,6 +482,21 @@ describe('EditTaskScreen on a phone without board-tool-write', () => {
     expect((StyleSheet.flatten(save.props.style) as { opacity?: number }).opacity).toBe(0.4);
     await fireEvent.press(save);
     expect(mockUpdateTaskFields).not.toHaveBeenCalled();
+  });
+
+  it('dims the field rows, which open nothing', async () => {
+    await act(async () => {
+      changeTask({ priority: 1 });
+    });
+    await renderEditTaskScreen();
+
+    for (const field of ['priority', 'labels']) {
+      const row = screen.getByTestId(`edit-task-${field}`);
+      expect(row.props.accessibilityState).toEqual({ disabled: true });
+      expect((StyleSheet.flatten(row.props.style) as { opacity?: number }).opacity).toBe(0.4);
+      await fireEvent.press(row);
+    }
+    expect(mockPush).not.toHaveBeenCalled();
   });
 
   it('dims the paperclip even where the desktop takes files', async () => {

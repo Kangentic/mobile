@@ -5983,7 +5983,14 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
           for (const uploadId of storedUploadIds) mockUploads.delete(uploadId);
         };
         if (payload.tool === 'create_task') {
-          const params = (payload.params ?? {}) as { project?: string; title?: string; description?: string; column?: string };
+          const params = (payload.params ?? {}) as {
+            project?: string;
+            title?: string;
+            description?: string;
+            column?: string;
+            priority?: number;
+            labels?: string[];
+          };
           const isSecondProject = params.project === MOCK_PROJECT_2.id;
           const projectTasks = isSecondProject ? tasks2 : tasks;
           const projectColumns = isSecondProject ? mockColumns2() : mockColumns();
@@ -5994,6 +6001,8 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
             display_id: 100 + entryCounter,
             title: params.title ?? 'Untitled task',
             description: params.description ?? '',
+            priority: params.priority ?? 0,
+            labels: params.labels ?? [],
             swimlane_id: column.id,
             position: projectTasks.filter((candidate) => candidate.swimlane_id === column.id).length,
             attachment_count: storedUploadCount,
@@ -6009,7 +6018,14 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
           return ok(request, { result: { created: created.id } });
         }
         if (payload.tool === 'update_task') {
-          const params = (payload.params ?? {}) as { taskId?: string; title?: string; description?: string; automationsDisabled?: unknown };
+          const params = (payload.params ?? {}) as {
+            taskId?: string;
+            title?: string;
+            description?: string;
+            priority?: number;
+            labels?: string[];
+            automationsDisabled?: unknown;
+          };
           // The automations switch (protocol 0.22.0), checked the way the
           // desktop's handleUpdateTask checks it, in its words, and before
           // anything is written: a truthy string must not pause a task. Then,
@@ -6028,6 +6044,8 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
           }
           if (typeof params.title === 'string') located.task.title = params.title;
           if (typeof params.description === 'string') located.task.description = params.description;
+          if (typeof params.priority === 'number') located.task.priority = params.priority;
+          if (Array.isArray(params.labels)) located.task.labels = params.labels;
           if (typeof automationsDisabled === 'boolean') located.task.automations_disabled = automationsDisabled;
           located.task.attachment_count += storedUploadCount;
           consumeStoredUploads();

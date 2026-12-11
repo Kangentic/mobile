@@ -348,15 +348,13 @@ captures were the first time it had been run at tablet width.
 `android:screenOrientation` on any display at sw600dp or wider - the tablet geometry above
 qualifies, and tablet LANDSCAPE is therefore a shape that ships whether or not it was designed
 for. It was checked at 1280x720dp on 2026-08-06: the home feed, the session terminal, the session
-chat, the board, and the Create Task form sheet all hold up, and the board's column chips actually
-fit on one row there. Not checked: the MoveTask and ProjectPicker sheets, which cap a scrollable
-list rather than a text field, so they exercise a different mechanism from CreateTask's. The
-sheet caps are no longer fixed 420s: `src/lib/sheetContentHeights.ts` derives each cap from the
-window height, which means a short or landscape window now shrinks the capped region instead of
-overflowing the sheet. 420 stays the ceiling, so tall windows render the two list sheets as
-before; the Create/Edit description boxes additionally align the cap to the text line grid, so
-their effective ceiling is 416. See the Play
-Console advisories section of [store-listing.md](store-listing.md) for why the lock stays.
+chat and the board all hold up, and the board's column chips actually fit on one row there. Not
+checked: New task and Edit task, which were form sheets then and have been full screens since task
+#180, and the sheets that cap a scrollable list. The sheet caps are no longer fixed 420s:
+`src/lib/sheetContentHeights.ts` derives each cap from the window height, which means a short or
+landscape window now shrinks the capped region instead of overflowing the sheet. 420 stays the
+ceiling, so tall windows render the list sheets as before. See the Play Console advisories
+section of [store-listing.md](store-listing.md) for why the lock stays.
 
 To reproduce, on an **API 36** emulator (the AVD used for the captures is API 35, where the lock
 is still honoured and the check passes vacuously - and prefer the `default` system image over
@@ -663,11 +661,14 @@ targets/nse/                 # iOS Notification Service Extension source (Swift)
                              #   generated Xcode project at prebuild, never committed under ios/
 app/                          # expo-router route wrappers (thin - render the src/screens/ implementation)
   task/[taskId]/              # the session view (index.tsx); file-diff.tsx hosts the per-file diff
-  create-task.tsx, edit-task.tsx, move-task.tsx, task-actions.tsx, project-picker.tsx,
-  section-filter.tsx, task-artifacts.tsx, task-details.tsx, attach-source.tsx
+  create-task.tsx, edit-task.tsx
+                              #   New task and Edit task, full screens with their own header
+  move-task.tsx, task-actions.tsx, project-picker.tsx, section-filter.tsx, task-artifacts.tsx,
+  task-details.tsx, task-field.tsx, attach-source.tsx
                               #   native form-sheet routes (attach-source is the paperclip's
-                              #   Photos / Camera / Files sheet, opened over New and Edit task too;
-                              #   task-details is an open task's description and labels)
+                              #   Photos / Camera / Files sheet; task-details is an open task's
+                              #   description and labels; task-field is the Column, Priority or
+                              #   Labels sheet New task and Edit task open)
   command-terminal.tsx, command-terminals.tsx, command-terminal-actions.tsx
                               #   an open Command Terminal, and its two form sheets
   workflow.tsx, workflows.tsx # one workflow's view, and the Board header's Workflows sheet

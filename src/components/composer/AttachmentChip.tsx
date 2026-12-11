@@ -1,7 +1,6 @@
 import React from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 import { attachmentCaption, hasPictureThumbnail } from '@/attachments/attachmentRules';
-import { ATTACHMENT_CHIP_HEIGHT } from '@/lib/sheetContentHeights';
 import type { AttachmentItem } from '@/state/attachmentStore';
 import { Icon } from '../Icon';
 import { IconButton } from '../IconButton';
@@ -9,6 +8,8 @@ import { StatusSpinner } from '../StatusSpinner';
 import { Text } from '../Text';
 import { useTheme } from '../theme/ThemeProvider';
 
+/** The thumbnail, 4 dp of padding round it and a hairline. */
+const ATTACHMENT_CHIP_HEIGHT = 52;
 const THUMBNAIL_SIZE = 42;
 const SPINNER_SIZE = 14;
 /** A failed file's thumbnail fades back so the danger line leads (design 4). */

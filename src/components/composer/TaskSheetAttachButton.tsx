@@ -5,7 +5,7 @@ import { IconButton } from '../IconButton';
 import { useTheme } from '../theme/ThemeProvider';
 
 export interface TaskSheetAttachButtonProps {
-  /** The task sheet's draft (`create:<projectId>` or `edit:<taskId>`), or null before the sheet knows its project. */
+  /** The task form's draft (`create:<projectId>` or `edit:<taskId>`), or null before the form knows its project. */
   draftKey: string | null;
   projectId: string | null;
   /**
@@ -21,7 +21,7 @@ export interface TaskSheetAttachButtonProps {
 /**
  * The paperclip on New task and Edit task (task #172, design 6), left of the
  * confirm button in the same 44 dp row. It opens the source sheet, titled
- * "Attach to the task", OVER this sheet: picked files go onto the task, and
+ * "Attach to the task": picked files go onto the task, and
  * reach its agent in its first message, as on the desktop.
  */
 export function TaskSheetAttachButton({ draftKey, projectId, available, testID }: TaskSheetAttachButtonProps): React.JSX.Element {
@@ -51,8 +51,8 @@ export interface TaskSheetConfirmRowProps {
 
 /**
  * New task's and Edit task's confirm row (planning pick on #169): the
- * paperclip beside the confirm button, so picking nothing costs the sheet no
- * height. One component, so the two sheets keep one layout.
+ * paperclip beside the confirm button, so picking nothing costs the form no
+ * height. One component, so the two forms keep one layout.
  */
 export function TaskSheetConfirmRow({ attach, children }: TaskSheetConfirmRowProps): React.JSX.Element {
   const theme = useTheme();

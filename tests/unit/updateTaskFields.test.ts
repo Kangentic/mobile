@@ -49,6 +49,56 @@ afterEach(() => {
   useBoardStore.getState().reset();
 });
 
+describe('updateTaskFields: priority and labels', () => {
+  function row(): { priority: number; labels: string[] } {
+    const { priority, labels } = useBoardStore.getState().boardsByProjectId['project-1'].tasksById['task-1'];
+    return { priority, labels };
+  }
+
+  function seedPicked(): void {
+    useBoardStore.getState().applyBoardSnapshot(
+      boardSnapshotFixture({ projectId: 'project-1', tasks: [boardTaskFixture({ id: 'task-1', priority: 2, labels: ['api'] })] }),
+    );
+  }
+
+  // Both values here are the empty ones, which a truthy check would drop.
+  it('sends the bottom of the scale and an emptied label list, and shows both before the desktop answers', async () => {
+    seedPicked();
+    let acceptWrite: (value: unknown) => void = () => undefined;
+    boardToolWrite.mockReturnValue(
+      new Promise((resolve) => {
+        acceptWrite = resolve;
+      }),
+    );
+
+    const write = updateTaskFields({ projectId: 'project-1', taskId: 'task-1', priority: 0, labels: [] });
+    expect(boardToolWrite).toHaveBeenCalledWith('update_task', { project: 'project-1', taskId: 'task-1', priority: 0, labels: [] });
+    expect(row()).toEqual({ priority: 0, labels: [] });
+
+    acceptWrite({ updated: 'task-1' });
+    await write;
+    expect(row()).toEqual({ priority: 0, labels: [] });
+  });
+
+  it('puts both back when the desktop refuses', async () => {
+    seedPicked();
+    const refusal = new CapabilityError('board-tool-write', 'refused by the desktop');
+    boardToolWrite.mockRejectedValue(refusal);
+
+    await expect(updateTaskFields({ projectId: 'project-1', taskId: 'task-1', priority: 1, labels: ['ui'] })).rejects.toBe(refusal);
+    expect(row()).toEqual({ priority: 2, labels: ['api'] });
+  });
+
+  it('names neither when only the title changed', async () => {
+    seedPicked();
+    boardToolWrite.mockResolvedValue({ updated: 'task-1' });
+
+    await updateTaskFields({ projectId: 'project-1', taskId: 'task-1', title: 'Renamed' });
+    expect(boardToolWrite).toHaveBeenCalledWith('update_task', { project: 'project-1', taskId: 'task-1', title: 'Renamed' });
+    expect(row()).toEqual({ priority: 2, labels: ['api'] });
+  });
+});
+
 describe('updateTaskFields: the automations switch', () => {
   it('sends the camelCase automationsDisabled param through update_task, and nothing it was not given', async () => {
     seedBoard();

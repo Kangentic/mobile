@@ -27,7 +27,7 @@ one-off components, tiny fonts, and slow lists unless these are stated.
   sets `keyboardShouldPersistTaps="handled"`.** The default is `"never"`, which spends the
   first tap dismissing the keyboard, so the control needs two taps and reads as an unresponsive
   app. **It is NOT inherited**: a nested `ScrollView` inside one that sets it still defaults to
-  `"never"`, which is how the create-task column chips shipped needing two taps while the
+  `"never"`, which is how New task's old column chips shipped needing two taps while the
   `Sheet` around them was configured correctly. Applies to `FlashList` as much as `ScrollView`.
   Judge by whether a `TextInput` can be focused on that screen, remembering that the session
   screen keeps all three panes mounted, so the composer's keyboard outlives a lens switch.

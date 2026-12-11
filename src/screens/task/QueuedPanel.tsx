@@ -92,7 +92,7 @@ export function QueuedPanel({
 /**
  * The column's glyph for the reason line, as the desktop's SwimlaneIcon draws
  * it: the column's icon in its color, else a dot in its color. A plain function
- * rather than a component, as ColumnChip's `columnGlyph` is: the icon is a
+ * rather than a component, as board/columnGlyph.tsx's is: the icon is a
  * stable entry of columnIcons' registry, but the React Compiler's
  * static-components rule cannot see that through a function call.
  */

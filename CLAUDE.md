@@ -33,16 +33,19 @@ app/                           # expo-router route wrappers (thin - render the s
   file-diff.tsx                 # per-file unified diff, pushed over the session's changes segment
   completed-task.tsx            # a finished task: Conversation, Summary (the desktop's header
                                 #   strip + report cards) and Description segments
-  create-task.tsx, edit-task.tsx, move-task.tsx, task-actions.tsx, project-picker.tsx,
-  section-filter.tsx, task-artifacts.tsx, task-details.tsx, attach-source.tsx
+  create-task.tsx, edit-task.tsx
+                                #   New task and Edit task: full screens with their own header
+                                #   (task #180), so the description gets all the room there is
+  move-task.tsx, task-actions.tsx, project-picker.tsx, section-filter.tsx, task-artifacts.tsx,
+  task-details.tsx, task-field.tsx, attach-source.tsx
                                 #   native form-sheet routes (they replaced the custom board sheets;
                                 #   section-filter is the Agents feed's Show sections sheet;
                                 #   task-artifacts lists a task's links, protocol 0.28.0;
                                 #   task-details is an open task's description and labels, read
                                 #   only, opened by the session header's title or its usage strip;
-                                #   attach-source is the paperclip's Photos / Camera / Files sheet,
-                                #   protocol 0.32.0, the one sheet opened OVER another: New task
-                                #   and Edit task push it)
+                                #   task-field is the Column, Priority or Labels sheet New task and
+                                #   Edit task open; attach-source is the paperclip's Photos /
+                                #   Camera / Files sheet, protocol 0.32.0)
   command-terminal.tsx          # an open Command Terminal (protocol 0.20.0): its own screen, not a
                                 #   mode of the task session view (no task, swap, Resume or archive)
   command-terminals.tsx, command-terminal-actions.tsx
@@ -207,8 +210,9 @@ targets/nse/                  # iOS Notification Service Extension source (Swift
 src/
   screens/        # TriageHome (+ home/ needs-you cards, feed sections and the section filter's
                   #   header button and empty state), Board, task/ (SessionScreen, mode toggle,
-                  #   input bar, ChatPane, FeedErrorBoundary, ChangesTab, ResumePanel), CompletedTask, the form-sheet
-                  #   screens (CreateTask/EditTask/MoveTask/TaskActions/ProjectPicker/SectionFilter,
+                  #   input bar, ChatPane, FeedErrorBoundary, ChangesTab, ResumePanel), CompletedTask,
+                  #   CreateTask/EditTask (+ taskForm/, the page, field rows and hook they share), the
+                  #   form-sheet screens (TaskField/MoveTask/TaskActions/ProjectPicker/SectionFilter,
                   #   and the Command Terminal pair CommandTerminals/CommandTerminalActions, and the
                   #   Workflows sheet), FileDiff, Pairing (Scan/Confirm), Settings, Devices,
                   #   terminals/ (the Command Terminal screen and the Board header's Terminals
@@ -322,7 +326,8 @@ src/
                   #   Command Terminal starts, resumes and stops in flight and each project's
                   #   Earlier list (protocol 0.24.0); attachment, the picked files per draft
                   #   (a session, New task, Edit task) and where each upload stands, in memory
-                  #   only (protocol 0.32.0); workflow, the workflow reads
+                  #   only (protocol 0.32.0); taskField, the column, priority and labels picked on
+                  #   an open New or Edit task form; workflow, the workflow reads
                   #   and a Pause or Resume in flight) + the non-Zustand
                   #   terminalFeed PTY ring buffers +
                   #   memoryShed (registers the OS-memory-pressure reactions; lives here rather

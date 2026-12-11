@@ -83,6 +83,34 @@ describe('SheetActionRow', () => {
     });
   });
 
+  /** A picker sheet's rows (TaskFieldScreen). A plain action must not announce a state it does not have. */
+  describe('a row that can be picked', () => {
+    const stateOf = (): unknown => screen.getByTestId(ROW_TEST_ID).props.accessibilityState;
+
+    it.each([true, false])('tells a screen reader whether it is picked (%s)', async (selected) => {
+      await renderRow({ accessibilityRole: 'radio', selected });
+      expect(stateOf()).toEqual({ disabled: false, selected });
+
+      await screen.unmount();
+      await renderRow({ accessibilityRole: 'checkbox', selected });
+      expect(stateOf()).toEqual({ disabled: false, checked: selected });
+    });
+
+    it('announces neither on an action row', async () => {
+      await renderRow();
+      expect(stateOf()).toEqual({ disabled: false });
+    });
+
+    it('wears the accent outline while picked', async () => {
+      await renderRow({ accessibilityRole: 'radio', selected: true });
+      expect(rowStyle().borderColor).toBe(colors.accentMuted);
+
+      await screen.unmount();
+      await renderRow({ accessibilityRole: 'radio', selected: false });
+      expect(rowStyle().borderColor).toBe(colors.border);
+    });
+  });
+
   describe('the label\'s ink', () => {
     it('is primary by default', async () => {
       await renderRow();

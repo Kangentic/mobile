@@ -28,6 +28,8 @@ appId: com.kangentic.mobile
     id: "edit-task-title"
 - eraseText
 - inputText: "Renamed by Maestro"
+# The keyboard lies over Save (TaskFormPage), so it goes first.
+- hideKeyboard
 - tapOn:
     id: "edit-task-save"
 - extendedWaitUntil:
