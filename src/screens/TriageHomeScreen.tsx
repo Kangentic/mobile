@@ -65,6 +65,7 @@ import { createBoundedTaskQueue, type BoundedTaskQueue } from '@/lib/boundedTask
 import { subscribeToMemoryPressure } from '@/observability/memoryPressure';
 import { MapperLoad } from '@/devsupport/MapperLoad';
 import { useConcurrencyProbeDepth } from '@/devsupport/concurrencyProbe';
+import { useCardLinks } from './board/useCardLinks';
 import { AllQuietEmptyState } from './home/AllQuietEmptyState';
 import { CommandTerminalRow } from './home/CommandTerminalRow';
 import { ConnectingEmptyState } from './home/ConnectingEmptyState';
@@ -713,6 +714,8 @@ const ActivityRow = React.memo(function ActivityRow({
   // board loads, so a row never draws its labels late.
   const showPriority = useBoardStore((state) => selectShowTaskPriority(state, entry.projectId));
   const showLabels = useBoardStore((state) => selectShowTaskLabels(state, entry.projectId));
+  // The pull request alone, as the desktop's Agent Monitor card.
+  const cardLinks = useCardLinks(task, entry.projectId, { artifacts: false });
 
   /**
    * Which of the desktop card's states this row is in (cardSessionDisplay):
@@ -943,6 +946,7 @@ const ActivityRow = React.memo(function ActivityRow({
         priorityLevel={priorityLevelFor(locatedTask?.priority, priorityScale)}
         showPriority={showPriority}
         showLabels={showLabels}
+        links={cardLinks}
         bodyText={bodyText}
         bodyNumberOfLines={SNIPPET_LINES}
         bodyMinHeight={snippetSlotHeight}
@@ -1019,6 +1023,7 @@ const SessionlessTaskRow = React.memo(function SessionlessTaskRow({
   const priorityScale = useBoardStore((state) => selectPriorityScale(state, projectId));
   const showPriority = useBoardStore((state) => selectShowTaskPriority(state, projectId));
   const showLabels = useBoardStore((state) => selectShowTaskLabels(state, projectId));
+  const cardLinks = useCardLinks(task, projectId, { artifacts: false });
 
   const openTask = useCallback(() => {
     // An open of the task, for the resume on open (protocol 0.28.0): a paused
@@ -1041,6 +1046,7 @@ const SessionlessTaskRow = React.memo(function SessionlessTaskRow({
       priorityLevel={priorityLevelFor(task.priority, priorityScale)}
       showPriority={showPriority}
       showLabels={showLabels}
+      links={cardLinks}
       bodyText={collapseToSnippetText(task.description)}
       bodyNumberOfLines={SNIPPET_LINES}
       bodyMinHeight={theme.typography.caption.lineHeight * SNIPPET_LINES}

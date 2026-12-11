@@ -79,6 +79,8 @@ function seedBoard(attachmentsOffered: boolean): void {
         showTicketNumbers: true,
         showTaskPriority: true,
         showTaskLabels: true,
+        showTaskPullRequests: true,
+        showTaskArtifacts: true,
         view: 'full',
         taskCountsByColumnId: {},
         commandTerminals: [],

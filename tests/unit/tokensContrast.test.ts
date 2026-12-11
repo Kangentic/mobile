@@ -58,6 +58,7 @@ describe('accent and semantic colors on the background', () => {
     danger: colors.danger,
     conflict: colors.conflict,
     info: colors.info,
+    merged: colors.merged,
     statusNeedsYou: colors.statusNeedsYou,
     statusWorking: colors.statusWorking,
     statusIdle: colors.statusIdle,

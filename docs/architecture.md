@@ -1086,7 +1086,9 @@ resumes them. Planning, starting and deleting a workflow stay on the desktop.
   can never unlock a card.
 - **Board and Agents cards.** A workflow task's card draws the desktop's workflow strip: the
   workflow's glyph in its color (the desktop's six dark chart colors, `theme.workflowSlots`),
-  its name, and the task's route as the step track. A paused workflow draws no pause glyph, as
+  its name, and the task's route as the step track. An Agents card names its project first and the
+  workflow after it, as the desktop's Agent Monitor card does, and the workflow's name gives way
+  first when there is no room for both. A paused workflow draws no pause glyph, as
   the desktop's strips draw none since kangentic #877 (at 11 px it read as stray bars); the
   band's spoken label still says "paused". A workflow task waiting in To Do gets the desktop's
   footer ("Blocked by #14...", "Queued...", "Paused"). On a desktop before v0.55.0, a task held
@@ -1120,7 +1122,10 @@ resumes them. Planning, starting and deleting a workflow stay on the desktop.
   `get_workflow` (the workflow view) are board-tool reads asked of the workflow's HOME project,
   held in `useWorkflowStore` and re-read when a member task's row moves or changes state.
   `src/workflow/workflowView.ts` reads both leniently: the protocol types every board-tool result
-  as `JsonValue`, so these narrow JSON rather than redeclare a type. The view groups the
+  as `JsonValue`, so these narrow JSON rather than redeclare a type. Both carry the desktop's
+  `shownState`, which reads `paused` for a running workflow whose agents are all paused: the sheet,
+  the header's word and its Pause or Resume follow it, while what a card may do follows the stored
+  `state` alone, as on the desktop. The view groups the
   workflow's tasks by board column in board order (the desktop canvas's cards, read like the
   board), ordered inside a column by dependency depth, the canvas's own layering.
 
@@ -1593,8 +1598,9 @@ that way (`boardRowPaused`). Only a RUNNING card
 draws a status icon, the agent's message as its body, and a wait time. Every other state draws no
 icon, shows the task's description, and names itself in the footer (`CardStatusFooter`, a port of
 the desktop card's bottom-bar switch, strings verbatim): a still clock and "Queued...", a spinner
-and the desktop's own step ("Switching model...", "Creating worktree..."), a still pause circle and
-"Paused", or, for a running session that has not reported its model yet, a spinner and "Starting
+and the desktop's own step ("Switching model...", "Creating worktree..."), branding's still gray
+`agent-paused` mark and "Paused" (a workflow task waiting in To Do keeps lucide's `CirclePause`,
+as the desktop's does), or, for a running session that has not reported its model yet, a spinner and "Starting
 agent..." ("Resuming agent..." for a session the desktop spawned as a resume, the snapshot's
 `resuming`). A paused card says who paused it from the row's `paused_by` (protocol 0.29.0,
 desktop 4fe1dfbdb, `src/lib/pausedBy.ts`): "Paused while idle" when the idle timeout paused it
@@ -1617,9 +1623,11 @@ ended session; an unknown reason reads as plain "Paused". Against a pre-0.16.0 d
 field is null and no status push says `suspended`, which reduces this to the earlier precedence
 exactly.
 A card's title row reads, left to right, as the desktop's does since kangentic #1160: the status
-icon (a running session only), the title, `#N` (Ticket Numbers on), the priority meter, then the PR
-glyph. Each slot draws only when it applies and nothing keeps room for an absent one, so `#N` sits
-flush right on a card with no priority and moves in by the meter's width on one with a priority.
+icon (a running session only), the title, `#N` (Ticket Numbers on), then the priority meter. Each
+slot draws only when it applies and nothing keeps room for an absent one, so `#N` sits flush right
+on a card with no priority and moves in by the meter's width on one with a priority. The desktop's
+row ends on its Browser globe, which the phone has none of: the wire carries no browser state, and
+the phone could not close a desktop Browser pane anyway.
 The Agents feed card, the workflow view's canvas card and its compact Done card (title, `#N`, meter,
 as the desktop's Done card reads) follow the same order. The meter is the desktop's equal-bar level
 meter (protocol 0.28.0 data, `PriorityMeter`): the snapshot's `priorities` scale names and colors
@@ -1641,15 +1649,24 @@ draws. The desktop's Settings > Task > Cards Priority and Labels switches (proto
 the labels row on every card: the Board with its Done column, the Agents feed, workflow canvas cards
 and the workflow view's compact card. A hidden meter keeps no room, as for a task with no priority.
 They are `TaskCard`'s own `showPriority` and `showLabels`, apart from `showMetaRow`, because the
-switches leave the PR glyph and the attachment count alone. Each card reads its task's own board
+switches leave the link row and the attachment count alone. Each card reads its task's own board
 (`selectShowTaskPriority`, `selectShowTaskLabels`), which reads on until that board loads and when
 an older desktop sends neither key, the desktop default. The desktop raises no board event for its
 settings, so a change arrives with the next snapshot. Surfaces outside the card draw neither today
 (the long-press hub, the completed task), as the desktop's task window keeps both.
-Two deviations from the desktop's row are forced: the PR keeps its glyph in the title row's
-corner, where the desktop draws a PR pill in a link row under the title and keeps the corner for its
-Browser globe; and there is no globe, because the wire carries no browser state and the phone could
-not close a desktop Browser pane anyway.
+Under the title row is the desktop's **link row** (kangentic #1317 and #1342, task #180): a task's
+artifacts and then its pull request, 22 dp pills that share the row equally, drawn by `CardLinkRow`
+and wired by `useCardLinks`. The pull request pill reads `#N | icon Word` in the desktop's
+`prCardPresentation` words and colors, and opens the PR through `Linking.openURL`, https only. The
+artifacts pill names the first artifact, opens a single one directly and several as the Artifacts
+sheet. A pill's touch area is 44 dp tall, holding one opens the card's own menu, and each link is
+also an accessibility action on the card, which VoiceOver reads as one node. The Agents feed draws
+the pull request alone, as the desktop's Agent Monitor card does; a completed card and a workflow
+canvas card draw no row. The desktop's Pull requests and Artifacts card switches (protocol 0.29.0's
+`showTaskPullRequests` and `showTaskArtifacts`) each hide their own pill. The differences from the
+desktop's row are forced: no linked-issue pill (not on the wire), a link icon where the desktop draws
+the site's logo (no platform on the wire), and a state word that cuts short where the desktop
+measures its pill and drops it.
 A task with no session at all and nothing else in its footer shows the desktop's attachment count
 there: a faint 15 dp paperclip and the number (`AttachmentCountBar`, the desktop's
 `attachment_count > 0 && displayState.kind === 'none' && !idleFooter`). The phone keys it on the
@@ -1698,13 +1715,13 @@ nothing (the desktop's opens the column manager or Settings). A swap's quiet vei
 a queued successor never paints.
 
 A task's **artifacts** (protocol 0.28.0's `BoardTaskWire.artifacts`, the links the desktop chips
-show) appear in ONE place on the phone: the long-press hub. One link is its own row; several are one
-"Artifacts" row, as the desktop's menu has one item, which opens a form sheet (`task-artifacts`, the
-desktop's Artifacts menu: each link's name and its host where the desktop names the tool). The
-desktop also carries them on the card, in the task window's header and in the completed strip; the
-phone deliberately does not (design decisions D2 and E2, task #145): the session header has no room
-for a button, and the hub is one long-press away from every card, on the session header's column
-chip too. Archived rows carry them, so a completed task's Done card lists them in its hub. Only https
+show) appear in two places on the phone: the card's link row (above) and the long-press hub. In the
+hub one link is its own row; several are one "Artifacts" row, as the desktop's menu has one item,
+which opens a form sheet (`task-artifacts`, the desktop's Artifacts menu: each link's name and its
+host where the desktop names the tool). The desktop also carries them in the task window's header
+and in the completed strip; the phone deliberately does not (design decisions D2 and E2, task #145):
+the session header has no room for a button, and the hub is one long-press away from every card, on
+the session header's column chip too. Archived rows carry them, so a completed task's Done card lists them in its hub. Only https
 links are shown and opened, through `Linking.openURL` as Chat's links are (`openableArtifacts`), and
 only those whose host the caption can name truthfully: a link whose authority holds a `user@` part, a
 backslash, whitespace or a control character is left out, because the OS openers read those

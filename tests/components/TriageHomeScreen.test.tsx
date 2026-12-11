@@ -118,6 +118,8 @@ function seedStores(): void {
         attachmentsOffered: false,
         showTaskPriority: true,
         showTaskLabels: true,
+        showTaskPullRequests: true,
+        showTaskArtifacts: true,
         priorities: null,
       },
     },
@@ -214,6 +216,8 @@ function seedTwoProjectBoards(): void {
         attachmentsOffered: false,
         showTaskPriority: true,
         showTaskLabels: true,
+        showTaskPullRequests: true,
+        showTaskArtifacts: true,
         priorities: null,
       },
       'project-2': {
@@ -242,6 +246,8 @@ function seedTwoProjectBoards(): void {
         attachmentsOffered: false,
         showTaskPriority: true,
         showTaskLabels: true,
+        showTaskPullRequests: true,
+        showTaskArtifacts: true,
         priorities: null,
       },
     },
@@ -456,6 +462,29 @@ describe('TriageHomeScreen', () => {
     expect(screen.queryByTestId('activity-row-sess-1-priority')).toBeNull();
     expect(screen.queryByTestId('activity-row-sess-1-labels')).toBeNull();
     expect(screen.queryByText('backend')).toBeNull();
+  });
+
+  /**
+   * The desktop's Agent Monitor card links its pull request and nothing else
+   * (task #180 item 13). Mutation seen failing: `artifacts: true` in
+   * ActivityRow's `useCardLinks`.
+   */
+  it('links a session card\'s pull request, and not its artifacts', async () => {
+    useBoardStore.setState((state) => {
+      const board = state.boardsByProjectId['project-1'];
+      const task = {
+        ...board.tasksById['task-1'],
+        pr_number: 42,
+        pr_url: 'https://github.com/example/repo/pull/42',
+        pr_state: 'open',
+        artifacts: [{ url: 'https://www.figma.com/design/one', name: 'Sign-in flow' }],
+      };
+      return { boardsByProjectId: { ...state.boardsByProjectId, 'project-1': { ...board, tasksById: { ...board.tasksById, 'task-1': task } } } };
+    });
+    await renderHome();
+
+    expect(screen.getByTestId('activity-row-sess-1-pr')).toHaveTextContent('#42Open');
+    expect(screen.queryByTestId('activity-row-sess-1-artifacts')).toBeNull();
   });
 
   it('falls back to a minimal card when a session outlives its board task entry', async () => {

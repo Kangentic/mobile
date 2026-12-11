@@ -1,16 +1,13 @@
 import type { TextColorRole } from '../Text';
 
 /**
- * How a task's linked PR renders on the card, and how it reads out loud.
+ * How a task's linked PR renders on the completed task's strip, and how it
+ * reads out loud everywhere. A card's own pill is `prCardPresentation`, the
+ * desktop's, which carries the state as a word.
  *
- * Desktop parity, with one deliberate shape change. The desktop card gives the
- * PR its own row: a labeled link with a state badge (`open` / `draft` /
- * `merged` / `closed`, or the merge verdict). The phone has one title row,
- * shared with the status icon and the ticket number, so the chip there is an
- * ICON ONLY and never spends title width on a word. The design review
- * (2026-10-05) compared that against a pill that grew a word for a verdict,
- * and against a muted icon with a colored dot, and chose the icon. So the
- * icon carries the state by its SHAPE, and the verdict by its COLOR:
+ * The chip here was the card's until task #180 gave the card the desktop's link
+ * row. It is an ICON ONLY: the icon carries the state by its SHAPE, and the
+ * verdict by its COLOR:
  *
  * - Shape: a pull request (open), a merge (merged), a crossed-out pull request
  *   (closed), a dashed one (draft), and a merge conflict.

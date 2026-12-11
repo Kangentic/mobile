@@ -1,17 +1,25 @@
 import React, { useCallback, useMemo } from 'react';
 import { useRouter } from 'expo-router';
 import type { BoardColumnWire, BoardTaskWire } from '@kangentic/protocol';
-import { agentStatusKindFor, type AgentStatusKind } from '@/components';
+import { agentStatusKindFor, useTheme, type AgentStatusKind } from '@/components';
 import { collapseToSnippetText } from '@/conversation/pendingPromptSummary';
 import { TaskCard } from '@/components/board/TaskCard';
 import { cardSessionDisplay, toCardSession } from '@/components/board/cardSessionDisplay';
 import { buildJourneyTrack } from '@/components/board/columnTrack';
 import { noteTaskOpened } from '@/navigation/taskOpenIntent';
 import { priorityLevelFor } from '@/lib/priority';
-import { selectPriorityScale, selectShowTaskLabels, selectShowTaskPriority, sessionlessTaskStatus, useBoardStore } from '@/state/boardStore';
+import {
+  selectPriorityScale,
+  selectShowTaskLabels,
+  selectShowTaskPriority,
+  sessionlessTaskStatus,
+  useBoardStore,
+  useGranted,
+} from '@/state/boardStore';
 import { useActivityStore, selectTaskRespawn, selectWaitingSince } from '@/state/activityStore';
 import { workflowStripLabel } from '@/workflow/workflowState';
 import { workflowWaitingFooter } from '@/workflow/workflowWaiting';
+import { useCardLinks } from './useCardLinks';
 
 const CARD_DESCRIPTION_LINES = 2;
 
@@ -78,8 +86,14 @@ export function useOpenBoardTask(task: BoardTaskWire, projectId: string): () => 
  *   workflow, and its route.
  * - `canvas`: the workflow view's card, the desktop canvas's own: every card
  *   names its project (a workflow can span boards), its route, and how long it
- *   has waited on you. Its body is the agent's last line while a session runs,
- *   as on the Agents feed, and nothing otherwise.
+ *   has waited on you, and no link row, as the desktop's has none.
+ *
+ * Its body is the agent's last message while a session runs, as on the Agents
+ * feed and the desktop's card, in a slot of fixed height so a message arriving
+ * never moves the cards under it. It is the one the desktop already pushed: the
+ * board reads nothing for it, so right after a cold start an idle agent's card
+ * shows its description until it next speaks. Otherwise the board shows the
+ * description, and the canvas nothing.
  *
  * A workflow task waiting in To Do also gets the desktop's waiting footer
  * ("Paused" for a held one with nothing to wait for), and a task whose column
@@ -101,6 +115,7 @@ export const BoardTaskCard = React.memo(function BoardTaskCard({
   variant?: 'board' | 'canvas';
   testID?: string;
 }): React.JSX.Element {
+  const theme = useTheme();
   // Built here rather than per-row in renderItem: the parent hands down one
   // stable callback, so this card's props stay identical between renders.
   const onLongPress = useCallback(() => onLongPressTask(task, projectId), [onLongPressTask, task, projectId]);
@@ -136,8 +151,12 @@ export const BoardTaskCard = React.memo(function BoardTaskCard({
       : null;
   const descriptionPreview = task.description.length > 0 ? collapseToSnippetText(task.description) : '';
   const running = sessionDisplay.kind === 'running';
-  const bodyText =
-    variant === 'canvas' ? (running ? (activityEntry?.messagePreview ?? descriptionPreview) : '') : descriptionPreview;
+  // A phone without read-stream (protocol 0.33.0) shows no last lines, as on
+  // the Agents feed: the card reads by its description.
+  const streamGranted = useGranted('read-stream');
+  const lastMessage = streamGranted ? (activityEntry?.messagePreview ?? null) : null;
+  const bodyText = running ? (lastMessage ?? descriptionPreview) : variant === 'canvas' ? '' : descriptionPreview;
+  const cardLinks = useCardLinks(task, projectId, { artifacts: true });
 
   const column = useMemo(
     () => boardColumns.find((candidate) => candidate.id === task.swimlane_id) ?? null,
@@ -168,6 +187,8 @@ export const BoardTaskCard = React.memo(function BoardTaskCard({
       usage={activityEntry?.usage ?? null}
       bodyText={bodyText}
       bodyNumberOfLines={CARD_DESCRIPTION_LINES}
+      bodyMinHeight={running ? theme.typography.caption.lineHeight * CARD_DESCRIPTION_LINES : undefined}
+      links={variant === 'canvas' ? null : cardLinks}
       columnStrip={columnStrip}
       waiting={waiting}
       automationsDisabled={task.automations_disabled === true}
