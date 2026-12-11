@@ -143,7 +143,7 @@ function WorkflowRow({ workflow, onOpen }: { workflow: WorkflowListEntry; onOpen
             {workflow.title}
           </Text>
           <WorkflowSummary
-            state={workflow.state}
+            state={workflow.shownState}
             doneCount={detail !== null ? workflowDoneCount(detail) : null}
             taskCount={detail !== null ? detail.members.length : null}
             testID={`${testIdKey}-summary`}

@@ -86,7 +86,7 @@ describe('wipeDesktopContent', () => {
    */
   it('clears the workflow reads, the controls in flight and the refused-control lines', () => {
     const workflowStore = useWorkflowStore.getState();
-    workflowStore.setList('project-1', [{ id: 'workflow-1', title: 'Secret rollout', state: 'running' }]);
+    workflowStore.setList('project-1', [{ id: 'workflow-1', title: 'Secret rollout', state: 'running', shownState: 'running' }]);
     workflowStore.setDetail('workflow-1', workflowDetailFixture({ title: 'Secret rollout' }));
     // workflow-1 ends a Pause the desktop refused, so it holds a failure line;
     // workflow-2 is still resuming, so it holds a control in flight.

@@ -21,7 +21,7 @@
  * attributes rather than passing SVG through.
  */
 
-export type ActivityMarkName = 'agent-idle' | 'agent-working' | 'agent-question' | 'agent-approval' | 'agent-stopped' | 'terminal-idle' | 'terminal-new' | 'control-stop-idle' | 'control-stop-working';
+export type ActivityMarkName = 'agent-idle' | 'agent-working' | 'agent-question' | 'agent-approval' | 'agent-stopped' | 'agent-paused' | 'terminal-idle' | 'terminal-new' | 'control-stop-idle' | 'control-stop-working';
 
 /** How a mark renders when the OS asks for reduced motion. */
 export type ActivityRestRendering = 'static' | 'keep-dash' | 'drop-dash';
@@ -127,6 +127,15 @@ export const activityMarks: Record<ActivityMarkName, ActivityMark> = {
   'agent-stopped': {
     shapes: [
       { kind: 'path', d: 'M3 21 V3 H21 L17 8 L21 13 H3' },
+    ],
+    restRendering: 'static',
+    minPx: 12,
+  },
+  'agent-paused': {
+    shapes: [
+      { kind: 'circle', cx: 12, cy: 12, r: 9 },
+      { kind: 'rect', x: 7.5, y: 7.5, width: 3, height: 9, rx: 1.5, filled: true },
+      { kind: 'rect', x: 13.5, y: 7.5, width: 3, height: 9, rx: 1.5, filled: true },
     ],
     restRendering: 'static',
     minPx: 12,

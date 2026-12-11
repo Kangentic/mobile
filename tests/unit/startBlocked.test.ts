@@ -8,6 +8,8 @@ describe('startBlockedCopy', () => {
     ['never-started', "Didn't start", 'The agent never reported that it started.'],
     ['spawn-failed', "Didn't start", 'The terminal could not start. Its window shows why.'],
     ['prompt-too-long', "Didn't start", 'Its prompt is too long for this agent to start with.'],
+    ['shim-unreadable', "Didn't start", 'Its launcher could not be read, so it could not start safely from this shell.'],
+    ['host-terminal-live', "Didn't start", 'A terminal for this task is still running on its host.'],
   ])('gives the desktop words for %s', (reason, label, tip) => {
     expect(startBlockedCopy(reason)).toEqual({ label, tip });
   });

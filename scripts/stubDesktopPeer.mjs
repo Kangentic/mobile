@@ -419,6 +419,7 @@ function stubWorkflowDetail() {
   return {
     workflow: { id: STUB_WORKFLOW.id, title: STUB_WORKFLOW.title, state: 'running', color_slot: STUB_WORKFLOW.colorSlot },
     homeProjectId: STUB_PROJECT.id,
+    shownState: 'running',
     tasks: [
       {
         key: `#${STUB_WORKFLOW_TASK_DISPLAY_ID}`,
@@ -1340,7 +1341,7 @@ function runSession(relayUrl, desktopStatic, phoneStaticPublicKey, scale) {
           return ok({ written: true });
         case 'board-tool-read':
           if (payload.tool === 'list_workflows') {
-            return ok({ result: payload.params?.project === STUB_PROJECT.id ? [{ id: STUB_WORKFLOW.id, title: STUB_WORKFLOW.title, state: 'running' }] : [] });
+            return ok({ result: payload.params?.project === STUB_PROJECT.id ? [{ id: STUB_WORKFLOW.id, title: STUB_WORKFLOW.title, state: 'running', shownState: 'running' }] : [] });
           }
           if (payload.tool === 'get_workflow') {
             return payload.params?.workflow === STUB_WORKFLOW.id ? ok({ result: stubWorkflowDetail() }) : fail(`No workflow "${payload.params?.workflow ?? ''}".`);

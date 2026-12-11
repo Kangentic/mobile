@@ -99,7 +99,7 @@ const MARK_NAMES = Object.keys(activityMarks) as ActivityMarkName[];
 const KNOWN_REST_RENDERINGS = new Set(['static', 'keep-dash', 'drop-dash']);
 
 /**
- * The nine marks the app draws, and no others. The package ships twelve; the
+ * The ten marks the app draws, and no others. The package ships fifteen; the
  * rest are left out on purpose, each for a reason that is a design decision and
  * not an oversight (scripts/syncBranding.mjs, ACTIVITY_MARKS):
  *
@@ -108,13 +108,16 @@ const KNOWN_REST_RENDERINGS = new Set(['static', 'keep-dash', 'drop-dash']);
  *   animation that never stops (motion-conventions.md).
  * - `control-pause-*` is not drawn: the phone's Pause is a sheet row, not the
  *   desktop's ring control.
+ * - `workflow-*` is not drawn: a workflow's strip wears the workflow's own glyph.
  *
  * `agent-stopped` is drawn since protocol 0.28.0's `stopped` idle reason gave it
- * a state to wear (AgentStatusIcon's `stopped` kind).
+ * a state to wear (AgentStatusIcon's `stopped` kind), and `agent-paused` by
+ * `PausedMark`.
  */
 const EXPECTED_MARK_NAMES = [
   'agent-approval',
   'agent-idle',
+  'agent-paused',
   'agent-question',
   'agent-stopped',
   'agent-working',
@@ -202,20 +205,20 @@ describe('activityMarks', () => {
     // Non-vacuity guard: every cross-check below compares against this object,
     // and all of them would pass trivially against an empty or wrong-shaped one.
     expect(manifest.grid.pathLength).toBe(100);
-    expect(Object.keys(manifest.marks).length).toBe(12);
+    expect(Object.keys(manifest.marks).length).toBe(15);
   });
 
-  it('generates exactly the nine marks the app draws, and deliberately not terminal-working or the pause controls', () => {
+  it('generates exactly the ten marks the app draws, and deliberately not terminal-working, the pause controls or the workflow marks', () => {
     expect([...MARK_NAMES].sort()).toEqual(EXPECTED_MARK_NAMES);
     // The omissions are decisions, so they are pinned by name: a package bump
     // or a generator edit that quietly started shipping a blinking terminal
     // would otherwise only show up as extra bytes in the bundle.
-    for (const omittedMarkName of ['terminal-working', 'control-pause-idle', 'control-pause-working']) {
+    for (const omittedMarkName of ['terminal-working', 'control-pause-idle', 'control-pause-working', 'workflow-idle', 'workflow-working']) {
       expect(MARK_NAMES, `${omittedMarkName} must stay unsynced`).not.toContain(omittedMarkName);
       // ...while still existing upstream, so "unsynced" is a choice and not a missing file.
       expect(Object.keys(manifest.marks), `${omittedMarkName} exists in the package`).toContain(omittedMarkName);
     }
-    // And every one of the nine is a real manifest entry, not a name the
+    // And every one of the ten is a real manifest entry, not a name the
     // generator invented.
     for (const markName of EXPECTED_MARK_NAMES) expect(Object.keys(manifest.marks)).toContain(markName);
   });
@@ -336,11 +339,11 @@ describe('activityMarks', () => {
     }
   });
 
-  it('draws a filled shape on the stop controls only', () => {
+  it('draws a filled shape on the stop controls and the paused mark only', () => {
     const marksWithFilledShape = MARK_NAMES.filter((markName) =>
       activityMarks[markName].shapes.some((shape) => shape.kind === 'rect' && shape.filled === true),
     );
-    expect(marksWithFilledShape.sort()).toEqual(['control-stop-idle', 'control-stop-working']);
+    expect(marksWithFilledShape.sort()).toEqual(['agent-paused', 'control-stop-idle', 'control-stop-working']);
   });
 });
 

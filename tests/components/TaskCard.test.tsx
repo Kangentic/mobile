@@ -359,10 +359,12 @@ describe('TaskCard', () => {
       });
     });
 
-    it('shows "Paused" with a still pause circle for a suspended session', async () => {
+    it('shows "Paused" with the branding paused mark for a suspended session', async () => {
       await renderTaskCard({ sessionDisplay: { kind: 'suspended' }, usage: usageFixture() });
       expect(screen.getByTestId(`${STATUS_BAR}-label`)).toHaveTextContent('Paused');
-      expect(getLucideGlyph(screen.getByTestId(`${STATUS_BAR}-paused`), CirclePause)).toBeTruthy();
+      const mark = screen.getByTestId(`${STATUS_BAR}-paused-mark`);
+      expect([mark.props.width, mark.props.color]).toEqual([16, darkTerminalTheme.colors.textMuted]);
+      expect(lucideGlyphs(screen.getByTestId(`${STATUS_BAR}-paused`), CirclePause)).toHaveLength(0);
       expect(screen.queryByTestId(`${STATUS_BAR}-spinner`)).toBeNull();
     });
 
@@ -375,10 +377,10 @@ describe('TaskCard', () => {
      * blocked case).
      */
     describe('who paused it', () => {
-      it('reads "Paused while idle" for the idle timeout\'s pause, under the same pause circle', async () => {
+      it('reads "Paused while idle" for the idle timeout\'s pause, under the same mark', async () => {
         await renderTaskCard({ task: boardTaskFixture({ paused: true, paused_by: 'idle' }), sessionDisplay: { kind: 'suspended' } });
         expect(screen.getByTestId(`${STATUS_BAR}-label`)).toHaveTextContent('Paused while idle', { exact: true });
-        expect(getLucideGlyph(screen.getByTestId(`${STATUS_BAR}-paused`), CirclePause)).toBeTruthy();
+        expect(screen.getByTestId(`${STATUS_BAR}-paused-mark`)).toBeTruthy();
       });
 
       it.each([
@@ -456,11 +458,12 @@ describe('TaskCard', () => {
        * arms (`task-card-status-bar-paused` not found, with the still `-waiting`
        * mark in the dump).
        */
-      it('draws the pause circle, not the still loader, while the workflow is paused', async () => {
+      it('draws the lucide pause circle, as the desktop keeps for a workflow, and not the paused mark or the still loader', async () => {
         await renderTaskCard({ sessionDisplay: { kind: 'none' }, waiting: PAUSED });
 
         expect(screen.getByTestId(`${STATUS_BAR}-label`)).toHaveTextContent('Paused');
         expect(getLucideGlyph(screen.getByTestId(`${STATUS_BAR}-paused`), CirclePause)).toBeTruthy();
+        expect(screen.queryByTestId(`${STATUS_BAR}-paused-mark`)).toBeNull();
         expect(screen.queryByTestId(`${STATUS_BAR}-waiting`)).toBeNull();
         expect(screen.queryByTestId(`${STATUS_BAR}-spinner`)).toBeNull();
       });

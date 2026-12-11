@@ -1,6 +1,7 @@
 import React from 'react';
 import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
+import { CirclePlay } from 'lucide-react-native';
 import type { BoardTaskWire } from '@kangentic/protocol';
 import { ThemeProvider } from '@/components';
 import { WORKFLOW_READ_FAILED_MESSAGE, WorkflowScreen } from '@/screens/workflow/WorkflowScreen';
@@ -10,6 +11,7 @@ import { useChannelStore } from '@/state/channelStore';
 import { useWorkflowStore } from '@/state/workflowStore';
 import { boardColumnFixture, boardTaskFixture, streamSnapshotFixture } from '@/devsupport/desktopFixtures';
 import type { WorkflowDetail, WorkflowMember } from '@/workflow/workflowView';
+import { getLucideGlyph } from '../helpers/lucideGlyphs';
 import { workflowDetailFixture, workflowMemberFixture, workflowWireFixture } from '../helpers/workflows';
 
 /**
@@ -584,6 +586,34 @@ describe('WorkflowScreen', () => {
       expect(within(screen.getByTestId('workflow-header')).queryByText('Paused')).toBeNull();
     });
 
+    /**
+     * The desktop's `shownState` (its WorkflowHeader): a workflow stored as
+     * running whose every working task has a paused agent reads paused, and
+     * offers Resume. Both sides still say running, so only the read's shown
+     * state tells.
+     *
+     * Mutation seen failing: the header reading `storedState`: "Unable to find
+     * an element with testID: workflow-resume".
+     */
+    it('offers Resume, with the circled play, when every agent of a running workflow is paused', async () => {
+      seedBoard('running');
+      useWorkflowStore.getState().setDetail(WORKFLOW_ID, shippingDetail({ shownState: 'paused' }));
+      await renderWorkflow();
+
+      expect(screen.queryByTestId('workflow-pause')).toBeNull();
+      expect(getLucideGlyph(screen.getByTestId('workflow-resume'), CirclePlay)).toBeTruthy();
+    });
+
+    /** The read is older than the rows here, so what it showed no longer counts. */
+    it('drops the shown state once the rows say the workflow changed state', async () => {
+      seedBoard('running');
+      useWorkflowStore.getState().setDetail(WORKFLOW_ID, shippingDetail({ state: 'paused', shownState: 'paused' }));
+      await renderWorkflow();
+
+      expect(screen.getByTestId('workflow-pause')).toBeTruthy();
+      expect(screen.queryByTestId('workflow-resume')).toBeNull();
+    });
+
     it('swaps Pause for Resume as the rows report the pause', async () => {
       seedBoard('running');
       useWorkflowStore.getState().setDetail(WORKFLOW_ID, shippingDetail());
@@ -603,8 +633,8 @@ describe('WorkflowScreen', () => {
      * G1): the list shows it, every task planned in To Do or every task in Done.
      *
      * Mutation seen failing: the state chip drawn beside the title
-     * (`<WorkflowStateChip state={state} />`): the header held "Not started" and
-     * "Complete".
+     * (`<WorkflowStateChip state={state} />`): the header held "Draft" and
+     * "Finished".
      */
     it.each(['draft', 'done'] as const)('offers neither for a workflow that is %s, and names no state', async (state) => {
       useWorkflowStore
@@ -615,7 +645,7 @@ describe('WorkflowScreen', () => {
       expect(screen.getByTestId('workflow-title')).toHaveTextContent('Ship the checkout');
       expect(screen.queryByTestId('workflow-pause')).toBeNull();
       expect(screen.queryByTestId('workflow-resume')).toBeNull();
-      expect(within(screen.getByTestId('workflow-header')).queryByText(/Not started|Complete/)).toBeNull();
+      expect(within(screen.getByTestId('workflow-header')).queryByText(/Draft|Finished/)).toBeNull();
     });
 
     /**
@@ -774,6 +804,36 @@ describe('WorkflowScreen', () => {
 
         expect(mockFetchWorkflowDetail).toHaveBeenCalledTimes(1);
         expect(mockFetchWorkflowDetail).toHaveBeenCalledWith(HOME_PROJECT_ID, WORKFLOW_ID);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    /**
+     * A task pausing can turn the whole workflow's shown state to Paused, and
+     * only the read carries that state. Mutation seen failing: the digest
+     * without `paused` ("Expected number of calls: 1, Received number of
+     * calls: 0").
+     */
+    it('reads the workflow again when one of its tasks pauses', async () => {
+      jest.useFakeTimers();
+      try {
+        seedBoard();
+        useWorkflowStore.getState().setDetail(WORKFLOW_ID, shippingDetail());
+        await renderWorkflow();
+        await act(() => {
+          jest.advanceTimersByTime(PAST_REREAD_DEBOUNCE_MS);
+        });
+        mockFetchWorkflowDetail.mockClear();
+
+        await act(() => {
+          patchHomeRows({ 'task-b': { paused: true, paused_by: 'held' } });
+        });
+        await act(() => {
+          jest.advanceTimersByTime(PAST_REREAD_DEBOUNCE_MS);
+        });
+
+        expect(mockFetchWorkflowDetail).toHaveBeenCalledTimes(1);
       } finally {
         jest.useRealTimers();
       }

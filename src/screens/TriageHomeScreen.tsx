@@ -734,9 +734,8 @@ const ActivityRow = React.memo(function ActivityRow({
   // the touch stand-in for the desktop card's "Idle for 4m" tooltip, so it
   // shows exactly where that tooltip exists: a running session waiting on you.
   const waitingSinceMs = isRunning ? selectWaitingSince(entry) : null;
-  // A workflow task's band names its workflow where the project would be
-  // (design screen 1, decision A1; the project is still spoken), and its track
-  // is the task's own route, so a column the route skips is not drawn.
+  // A workflow task's band names its project and then its workflow, and its
+  // track is the task's own route, so a column the route skips is not drawn.
   const workflow = locatedTask?.workflow ?? null;
   const columnStrip = useMemo(
     () => ({

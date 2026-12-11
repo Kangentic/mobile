@@ -1,8 +1,8 @@
 import React, { useMemo } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Check, CirclePause, Clock } from 'lucide-react-native';
-import { AgentStatusIcon, Button, Stack, Text, sheetRowSurface, useTheme } from '@/components';
+import { Check, Clock } from 'lucide-react-native';
+import { AgentStatusIcon, Button, PausedMark, Stack, Text, sheetRowSurface, useTheme } from '@/components';
 import { useActivityStore } from '@/state/activityStore';
 import { useBoardStore } from '@/state/boardStore';
 import { useSettingsStore } from '@/state/settingsStore';
@@ -181,7 +181,7 @@ function SectionGlyph({ title }: { title: string }): React.JSX.Element | null {
     case 'Queued':
       return <Clock size={GLYPH_SIZE} color={theme.colors.textMuted} />;
     case 'Paused':
-      return <CirclePause size={GLYPH_SIZE} color={theme.colors.textMuted} />;
+      return <PausedMark size={GLYPH_SIZE} />;
     default:
       return null;
   }

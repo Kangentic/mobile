@@ -221,7 +221,7 @@ describe('ConversationTab', () => {
     expect(screen.getByText('Fix the login bug')).toBeTruthy();
     expect(screen.getByTestId('markdown-cell-assist-1-0').props.markdown).toBe('Looking at the auth flow now.');
     expect(screen.getByTestId('tool-call-tool-1')).toBeTruthy();
-    expect(screen.getByText('context compacted')).toBeTruthy();
+    expect(screen.getByText('Conversation compacted')).toBeTruthy();
   });
 
   it('shows the live tail only while the session is thinking', async () => {

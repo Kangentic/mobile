@@ -3104,6 +3104,14 @@ function baseTranscript(): TranscriptEntryWire[] {
       text: 'Conversation compacted (auto, 168420 tokens before compaction)',
     },
     {
+      // ...and one of these each time the task is paused and picked up again.
+      kind: 'system',
+      uuid: 'mock-system-session-boundary',
+      ts: now - 227000,
+      subtype: 'session_boundary',
+      text: 'Resumed session',
+    },
+    {
       kind: 'assistant',
       uuid: 'mock-assistant-subagent',
       ts: now - 226000,
@@ -5087,7 +5095,10 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
   /** `list_workflows`: a project's unfinished workflows. Only checkout-api has any, so storefront-web's Board shows no Workflows button. */
   function mockWorkflowList(projectId: string | undefined): JsonValue {
     if (projectId !== MOCK_PROJECT_2.id) return [];
-    return MOCK_WORKFLOWS.map((workflow) => ({ id: workflow.id, title: workflow.title, state: workflowStates.get(workflow.id) ?? workflow.initialState }));
+    return MOCK_WORKFLOWS.map((workflow) => {
+      const state = workflowStates.get(workflow.id) ?? workflow.initialState;
+      return { id: workflow.id, title: workflow.title, state, shownState: state };
+    });
   }
 
   /** `get_workflow`: the workflow, its home, and its tasks with their columns, routes and links. */
@@ -5150,6 +5161,7 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
     return {
       workflow: { id: definition.id, title: definition.title, state, color_slot: definition.colorSlot },
       homeProjectId: MOCK_PROJECT_2.id,
+      shownState: state,
       tasks: members,
     };
   }

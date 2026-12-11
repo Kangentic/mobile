@@ -1442,7 +1442,7 @@ describe('BoardScreen', () => {
    */
   describe('the header Workflows button', () => {
     it('draws the button in the header when the project has workflows listed', async () => {
-      useWorkflowStore.getState().setList('project-1', [{ id: 'workflow-1', title: 'Ship the checkout', state: 'running' }]);
+      useWorkflowStore.getState().setList('project-1', [{ id: 'workflow-1', title: 'Ship the checkout', state: 'running', shownState: 'running' }]);
       await render(
         <ThemeProvider>
           <BoardScreen />

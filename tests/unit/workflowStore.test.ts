@@ -6,11 +6,12 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { selectProjectWorkflows, selectWorkflowDetailRead, useWorkflowStore } from '@/state/workflowStore';
 import type { WorkflowDetail, WorkflowListEntry } from '@/workflow/workflowView';
 
-const ENTRY: WorkflowListEntry = { id: 'workflow-1', title: 'Checkout hardening', state: 'running' };
+const ENTRY: WorkflowListEntry = { id: 'workflow-1', title: 'Checkout hardening', state: 'running', shownState: 'running' };
 const DETAIL: WorkflowDetail = {
   id: 'workflow-1',
   title: 'Checkout hardening',
   state: 'running',
+  shownState: 'running',
   colorSlot: 5,
   homeProjectId: 'project-1',
   members: [],

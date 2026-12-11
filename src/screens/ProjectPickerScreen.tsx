@@ -3,10 +3,10 @@ import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 're
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Check } from 'lucide-react-native';
-import type { ReadBoardProjectSummary } from '@kangentic/protocol';
-import { AgentStatusIcon, SheetScrollerSlot, Stack, Text, TextField, sheetRowSurface, useTheme } from '@/components';
-import { sectionForEntry, useActivityStore } from '@/state/activityStore';
-import { useBoardStore } from '@/state/boardStore';
+import type { BoardTaskWire, ReadBoardProjectSummary } from '@kangentic/protocol';
+import { AgentStatusIcon, PausedMark, SheetScrollerSlot, Stack, Text, TextField, sheetRowSurface, useTheme } from '@/components';
+import { sectionForEntry, useActivityStore, type SessionActivityEntry } from '@/state/activityStore';
+import { hasSpawnLabel, useBoardStore } from '@/state/boardStore';
 import {
   clampSheetContentHeight,
   LIST_FLOOR_HEIGHT,
@@ -18,9 +18,49 @@ import {
 /** Above this many projects the list gets a filter field; below it, scanning is faster than typing. */
 const SEARCH_THRESHOLD = 8;
 
+/** The desktop sidebar's pair and its paused mark, at the size each is drawn there. */
+const COUNT_GLYPH_SIZE = 15;
+const PAUSED_GLYPH_SIZE = 16;
+
 interface ProjectAgentCounts {
-  needsYou: number;
+  /** Agents at rest: a finished turn, a question or an approval, as the desktop's one idle count. */
+  idle: number;
   working: number;
+  paused: number;
+}
+
+const NO_AGENTS: ProjectAgentCounts = { idle: 0, working: 0, paused: 0 };
+
+/**
+ * Which count a session adds to, or null for none: the desktop's rule
+ * (ProjectListItem.tsx), where every running task agent is either working or
+ * idle. A queued or paused session and one that has ended are neither, and nor
+ * is one whose first snapshot has not landed, whose `idle` is only the store's
+ * starting value. The desktop counts Command Terminals apart from agents; here
+ * an idle one adds nothing and one that wants an answer still counts, since
+ * the sheet has no mark of its own for them.
+ */
+function countFor(entry: SessionActivityEntry): 'idle' | 'working' | null {
+  if (entry.feedStatus === 'ended') return null;
+  if (entry.sessionStatus !== null && entry.sessionStatus !== 'running') return null;
+  const section = sectionForEntry(entry);
+  if (section === 'needs-you' || entry.awaitedPromptId !== null) return 'idle';
+  if (section === 'working') return 'working';
+  return entry.kind === 'command-terminal' || entry.feedStatus !== 'live' ? null : 'idle';
+}
+
+/**
+ * Whether the desktop's paused count takes this card (SidebarPausedCount,
+ * kangentic #1366): paused with a Resume to offer, on the board, and not
+ * waiting on a start that failed or is under way.
+ */
+function isPausedCard(task: BoardTaskWire): boolean {
+  return (
+    task.resumable === true &&
+    task.archived_at === null &&
+    (task.start_blocked_reason ?? null) === null &&
+    !hasSpawnLabel(task)
+  );
 }
 
 /**
@@ -51,28 +91,32 @@ export function ProjectPickerScreen(): React.JSX.Element {
   const currentProjectId = selectedProjectId ?? projects[0]?.id ?? null;
 
   /**
-   * Per-project agent counts, resolved session -> task -> project.
+   * Per-project agent counts, resolved session -> task -> project, with each
+   * board's paused cards beside them.
    *
    * Built once per store change rather than per row: the session map is
    * walked once here instead of once for every project on every render.
    */
   const countsByProjectId = useMemo(() => {
     const taskProjectId = new Map<string, string>();
-    for (const [projectId, board] of Object.entries(boardsByProjectId)) {
-      for (const taskId of Object.keys(board.tasksById)) taskProjectId.set(taskId, projectId);
-    }
     const counts = new Map<string, ProjectAgentCounts>();
+    const addTo = (projectId: string, key: keyof ProjectAgentCounts) => {
+      const current = counts.get(projectId) ?? NO_AGENTS;
+      counts.set(projectId, { ...current, [key]: current[key] + 1 });
+    };
+    for (const [projectId, board] of Object.entries(boardsByProjectId)) {
+      for (const task of Object.values(board.tasksById)) {
+        taskProjectId.set(task.id, projectId);
+        if (isPausedCard(task)) addTo(projectId, 'paused');
+      }
+    }
     for (const entry of Object.values(bySessionId)) {
       // A Command Terminal belongs to its project directly, with no task to
       // resolve through: one asking for permission wants you as much as a
       // task's agent does.
       const projectId = entry.kind === 'command-terminal' ? entry.projectId : taskProjectId.get(entry.taskId);
-      if (projectId === undefined) continue;
-      const current = counts.get(projectId) ?? { needsYou: 0, working: 0 };
-      const section = sectionForEntry(entry);
-      if (section === 'needs-you' || entry.awaitedPromptId !== null) current.needsYou += 1;
-      else if (section === 'working') current.working += 1;
-      counts.set(projectId, current);
+      const count = countFor(entry);
+      if (projectId !== undefined && count !== null) addTo(projectId, count);
     }
     return counts;
   }, [boardsByProjectId, bySessionId]);
@@ -252,16 +296,23 @@ function ProjectRow({
         {project.name}
       </Text>
 
-      {counts !== null && counts.needsYou > 0 ? (
-        <View style={styles.status}>
-          <AgentStatusIcon kind="idle-unread" size={15} />
-          <Text variant="caption" color="accent">{String(counts.needsYou)}</Text>
+      {counts !== null && counts.idle > 0 ? (
+        <View style={styles.status} testID={`board-project-${project.id}-idle`}>
+          <AgentStatusIcon kind="idle-unread" size={COUNT_GLYPH_SIZE} />
+          <Text variant="caption" color="accent">{String(counts.idle)}</Text>
         </View>
       ) : null}
       {counts !== null && counts.working > 0 ? (
-        <View style={styles.status}>
-          <AgentStatusIcon kind="working" size={15} />
+        <View style={styles.status} testID={`board-project-${project.id}-working`}>
+          <AgentStatusIcon kind="working" size={COUNT_GLYPH_SIZE} />
           <Text variant="caption" color="muted">{String(counts.working)}</Text>
+        </View>
+      ) : null}
+      {/* Last and gray, as on the desktop: the one count that waits on nobody. */}
+      {counts !== null && counts.paused > 0 ? (
+        <View style={styles.status} testID={`board-project-${project.id}-paused`}>
+          <PausedMark size={PAUSED_GLYPH_SIZE} />
+          <Text variant="caption" color="muted">{String(counts.paused)}</Text>
         </View>
       ) : null}
     </Pressable>
@@ -272,8 +323,9 @@ function ProjectRow({
 function buildAccessibilityLabel(name: string, counts: ProjectAgentCounts | null, selected: boolean): string {
   const parts = [name];
   if (selected) parts.push('current project');
-  if (counts !== null && counts.needsYou > 0) parts.push(`${counts.needsYou} needing you`);
+  if (counts !== null && counts.idle > 0) parts.push(`${counts.idle} idle`);
   if (counts !== null && counts.working > 0) parts.push(`${counts.working} working`);
+  if (counts !== null && counts.paused > 0) parts.push(`${counts.paused} paused`);
   return parts.join(', ');
 }
 
