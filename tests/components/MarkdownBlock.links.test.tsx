@@ -83,7 +83,7 @@ describe('MarkdownBlock links', () => {
       expect(mockOpenURL).toHaveBeenCalledTimes(1);
       // The catch ran: a dropped `.catch` would leave the rejection unhandled
       // and this dev-only warning unlogged.
-      expect(warnSpy).toHaveBeenCalledWith('[markdown] could not open link:', expect.any(Error));
+      expect(warnSpy).toHaveBeenCalledWith('[markdown] could not open the link:', expect.any(Error));
     } finally {
       warnSpy.mockRestore();
     }
