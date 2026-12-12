@@ -99,11 +99,11 @@ export const PICKER_SHEET_RESERVED_HEIGHT =
 export const WORKFLOWS_SHEET_RESERVED_HEIGHT = PICKER_SHEET_RESERVED_HEIGHT + SHEET_ERROR_ALLOWANCE + SHEET_STACK_GAP;
 
 /**
- * TaskArtifactsScreen, around its list of links: the same title, gap and
- * error-line allowance as the Workflows sheet (a link the OS refuses to open
- * says so there).
+ * TaskArtifactsScreen and TaskIssuesScreen, around their list of links: the
+ * same title, gap and error-line allowance as the Workflows sheet (a link the
+ * OS refuses to open says so there).
  */
-export const ARTIFACTS_SHEET_RESERVED_HEIGHT = PICKER_SHEET_RESERVED_HEIGHT + SHEET_ERROR_ALLOWANCE + SHEET_STACK_GAP;
+export const LINKS_SHEET_RESERVED_HEIGHT = PICKER_SHEET_RESERVED_HEIGHT + SHEET_ERROR_ALLOWANCE + SHEET_STACK_GAP;
 
 /** One Stack gap="md" (12): between the task details sheet's parts. */
 const SHEET_WIDE_STACK_GAP = 12;
