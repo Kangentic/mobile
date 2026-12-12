@@ -317,10 +317,13 @@ export function TaskCard({
   );
 }
 
-/** Each link the card can open, as an accessibility action on the card. */
+/** Each link the card can open, as an accessibility action on the card, in the row's order. */
 function cardLinkActions(links: CardLinks | null): { name: string; label: string; run: () => void }[] {
   if (links === null) return [];
   const actions: { name: string; label: string; run: () => void }[] = [];
+  if (links.issues !== null) {
+    actions.push({ name: 'open-issues', label: links.issues.count === 1 ? 'Open issue' : 'Open issues', run: links.issues.onOpen });
+  }
   if (links.artifacts !== null) {
     actions.push({ name: 'open-artifacts', label: links.artifacts.count === 1 ? 'Open artifact' : 'Open artifacts', run: links.artifacts.onOpen });
   }

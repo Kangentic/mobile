@@ -669,9 +669,10 @@ app/                          # expo-router route wrappers (thin - render the sr
   create-task.tsx, edit-task.tsx
                               #   New task and Edit task, full screens with their own header
   move-task.tsx, task-actions.tsx, project-picker.tsx, section-filter.tsx, task-artifacts.tsx,
-  task-details.tsx, task-field.tsx, attach-source.tsx
+  task-issues.tsx, task-details.tsx, task-field.tsx, attach-source.tsx
                               #   native form-sheet routes (attach-source is the paperclip's
-                              #   Photos / Camera / Files sheet; task-details is an open task's
+                              #   Photos / Camera / Files sheet; task-issues is a task's issue
+                              #   links, protocol 0.35.0; task-details is an open task's
                               #   description and labels; task-field is the Column, Priority or
                               #   Labels sheet New task and Edit task open)
   command-terminal.tsx, command-terminals.tsx, command-terminal-actions.tsx

@@ -44,6 +44,19 @@ describe('ArtifactPlatformLogo', () => {
     expect(screen.queryByTestId(`${LOGO_TEST_ID}-mark`)).toBeNull();
   });
 
+  /**
+   * An id the table does not own, such as a name every object inherits, is no
+   * mark (task #185: an issue's tracker arrives from the desktop). Mutation
+   * seen failing: a bare `ARTIFACT_PLATFORM_MARKS[platformId]` lookup found
+   * `Object.prototype.constructor` and threw on its `paths`.
+   */
+  it.each(['constructor', 'toString', '__proto__', 'hasOwnProperty'])('draws the plain link icon for %s, a name the table only inherits', async (platformId) => {
+    await renderLogo(platformId);
+
+    expect(screen.getByTestId(`${LOGO_TEST_ID}-link`)).toBeTruthy();
+    expect(screen.queryByTestId(`${LOGO_TEST_ID}-mark`)).toBeNull();
+  });
+
   it('draws one path per entry of a multi-path mark', async () => {
     await renderLogo('microsoft365');
 

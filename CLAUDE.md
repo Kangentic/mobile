@@ -37,10 +37,11 @@ app/                           # expo-router route wrappers (thin - render the s
                                 #   New task and Edit task: full screens with their own header
                                 #   (task #180), so the description gets all the room there is
   move-task.tsx, task-actions.tsx, project-picker.tsx, section-filter.tsx, task-artifacts.tsx,
-  task-details.tsx, task-field.tsx, attach-source.tsx
+  task-issues.tsx, task-details.tsx, task-field.tsx, attach-source.tsx
                                 #   native form-sheet routes (they replaced the custom board sheets;
                                 #   section-filter is the Agents feed's Show sections sheet;
                                 #   task-artifacts lists a task's links, protocol 0.28.0;
+                                #   task-issues lists its issue links, protocol 0.35.0;
                                 #   task-details is an open task's description and labels, read
                                 #   only, opened by the session header's title or its usage strip;
                                 #   task-field is the Column, Priority or Labels sheet New task and
@@ -388,7 +389,9 @@ src/
                   #   mobilePermissions, the desktop dialog's names for each permission and
                   #   level, protocol 0.33.0, read by the Devices screen's Permissions row; and
                   #   artifactPlatforms + artifactPlatformMarks, the desktop's link-to-tool
-                  #   table and its one-color logos, ported verbatim for a link's logo, task #184)
+                  #   table and its one-color logos, ported verbatim for a link's logo, task #184;
+                  #   and taskIssues, protocol 0.35.0's issue links as the phone opens them, each
+                  #   tracker mapped to its logo through a closed set, task #185)
 tests/
   unit/           # vitest (pure TS, no RN runtime) - includes the loopback-transport + stub-desktop-peer helpers
   components/     # Jest + React Native Testing Library

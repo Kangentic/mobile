@@ -47,6 +47,7 @@ function seedBoard(columnNames: string[] = ['To Do', 'Doing']): void {
         showTaskLabels: true,
         showTaskPullRequests: true,
         showTaskArtifacts: true,
+        showTaskIssues: true,
         priorities: [
           { label: 'None', color: '#888888' },
           { label: 'Low', color: '#22aa44' },

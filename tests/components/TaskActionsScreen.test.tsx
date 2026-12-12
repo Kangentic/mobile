@@ -109,6 +109,7 @@ function seedBoard({
         showTaskLabels: true,
         showTaskPullRequests: true,
         showTaskArtifacts: true,
+        showTaskIssues: true,
         priorities: null,
       },
     },
@@ -858,6 +859,131 @@ describe('TaskActionsScreen', () => {
 
       expect(screen.queryByTestId('task-action-artifact')).toBeNull();
       expect(screen.queryByTestId('task-action-artifacts')).toBeNull();
+    });
+  });
+
+  /**
+   * A task's issues (protocol 0.35.0, task #185 decision B1), after its
+   * artifacts as on the desktop's menu (`IssueKebabItems`): one opens in
+   * place, several open the Issues sheet by replacing this one. No Link issue
+   * and no Edit issues: the phone cannot change a task's issues.
+   */
+  describe('Task issues', () => {
+    const GITHUB_ISSUE = { url: 'https://github.com/acme/app/issues/212', tracker: 'github', display_id: '#212', title: 'Sign-in drops the return path' };
+    const LINEAR_ISSUE = { url: 'https://linear.app/acme/issue/ENG-48/x', tracker: 'linear', display_id: 'ENG-48', title: 'Keep the return path through SSO' };
+
+    /** Mutation seen failing: the one-issue row labelled by the title rather than "Open issue #212". */
+    it('shows one issue as "Open issue #212", its title the caption and its tracker\'s logo the glyph', async () => {
+      seedBoard({ withDoneColumn: true, task: { issue_links: [GITHUB_ISSUE] } });
+      await renderTaskActions();
+
+      const row = screen.getByTestId('task-action-issue');
+      expect(within(row).getByText('Open issue #212')).toBeTruthy();
+      expect(within(row).getByText('Sign-in drops the return path')).toBeTruthy();
+      expect(within(row).getByTestId('task-action-issue-logo-mark')).toBeTruthy();
+      expect(row.props.accessibilityRole).toBe('link');
+      expect(screen.queryByTestId('task-action-issues')).toBeNull();
+    });
+
+    it('shows an issue with no title by its id alone, with no caption', async () => {
+      seedBoard({ withDoneColumn: true, task: { issue_links: [{ ...GITHUB_ISSUE, title: null }] } });
+      await renderTaskActions();
+
+      expect(screen.getByTestId('task-action-issue')).toHaveTextContent('Open issue #212', { exact: true });
+    });
+
+    /** Mutation seen failing: onOpenOnlyIssue opening nothing (mockOpenURL never called). */
+    it('opens the one issue in the OS handler when pressed, reporting nothing', async () => {
+      seedBoard({ withDoneColumn: true, task: { issue_links: [GITHUB_ISSUE] } });
+      await renderTaskActions();
+
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('task-action-issue'));
+      });
+
+      expect(mockOpenURL).toHaveBeenCalledWith('https://github.com/acme/app/issues/212');
+      expect(screen.queryByTestId('task-action-error')).toBeNull();
+      expect(mockReportHandledError).not.toHaveBeenCalled();
+    });
+
+    /** Mutation seen failing: the site reported as `task-artifact-open`. */
+    it('says "Could not open the link" and reports it as an issue open when the OS refuses it', async () => {
+      seedBoard({ withDoneColumn: true, task: { issue_links: [GITHUB_ISSUE] } });
+      const refusal = new Error('No app can handle this link');
+      mockOpenURL.mockRejectedValueOnce(refusal);
+      await renderTaskActions();
+
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('task-action-issue'));
+      });
+
+      expect(screen.getByTestId('task-action-error')).toHaveTextContent('Could not open the link');
+      expect(mockBack).not.toHaveBeenCalled();
+      expect(mockReportHandledError).toHaveBeenCalledWith('task-issue-open', refusal);
+    });
+
+    it('shows one Issues row captioned with every id for several, which replaces the hub with their sheet', async () => {
+      seedBoard({ withDoneColumn: true, task: { issue_links: [GITHUB_ISSUE, LINEAR_ISSUE] } });
+      await renderTaskActions();
+
+      const row = screen.getByTestId('task-action-issues');
+      expect(within(row).getByText('Issues')).toBeTruthy();
+      expect(within(row).getByText('#212, ENG-48')).toBeTruthy();
+      expect(screen.queryByTestId('task-action-issue')).toBeNull();
+
+      await fireEvent.press(row);
+
+      expect(mockReplace).toHaveBeenCalledWith({ pathname: '/task-issues', params: { taskId: 'task-1' } });
+      expect(mockOpenURL).not.toHaveBeenCalled();
+    });
+
+    /** Mutation seen failing: the issue rows rendered ahead of the artifact rows. */
+    it('sits right after the artifacts, as on the desktop\'s menu', async () => {
+      seedBoard({ withDoneColumn: true, task: { artifacts: [{ url: 'https://www.figma.com/file/abc', name: 'Checkout design' }], issue_links: [GITHUB_ISSUE] } });
+      await renderTaskActions();
+
+      const renderOrder = screen.container.queryAll(() => true);
+      const indexOf = (testID: string): number => renderOrder.indexOf(screen.getByTestId(testID));
+      expect(indexOf('task-action-artifact')).toBeLessThan(indexOf('task-action-issue'));
+    });
+
+    it('keeps the row when the desktop hides issue pills on cards, as it keeps the other links', async () => {
+      seedBoard({ withDoneColumn: true, task: { issue_links: [GITHUB_ISSUE] } });
+      useBoardStore.setState((state) => ({
+        boardsByProjectId: { 'project-1': { ...state.boardsByProjectId['project-1'], showTaskIssues: false } },
+      }));
+      await renderTaskActions();
+
+      expect(screen.getByTestId('task-action-issue')).toBeTruthy();
+    });
+
+    it('leaves out an issue whose link is not https', async () => {
+      seedBoard({ withDoneColumn: true, task: { issue_links: [{ ...GITHUB_ISSUE, url: 'http://github.com/acme/app/issues/212' }] } });
+      await renderTaskActions();
+
+      expect(screen.queryByTestId('task-action-issue')).toBeNull();
+      expect(screen.queryByTestId('task-action-issues')).toBeNull();
+    });
+
+    it.each([
+      ['an empty list', []],
+      ['null', null],
+    ])('shows neither row for %s', async (_description, issueLinks) => {
+      seedBoard({ withDoneColumn: true, task: { issue_links: issueLinks } });
+      await renderTaskActions();
+
+      expect(screen.queryByTestId('task-action-issue')).toBeNull();
+      expect(screen.queryByTestId('task-action-issues')).toBeNull();
+    });
+
+    it('shows neither row for a desktop older than protocol 0.35.0, which sends no field', async () => {
+      const task = boardTaskFixture({ id: 'task-1', title: 'Fix the login bug', swimlane_id: 'lane-todo' });
+      delete task.issue_links;
+      seedBoard({ withDoneColumn: true, taskOverride: task });
+      await renderTaskActions();
+
+      expect(screen.queryByTestId('task-action-issue')).toBeNull();
+      expect(screen.queryByTestId('task-action-issues')).toBeNull();
     });
   });
 
@@ -1794,6 +1920,20 @@ describe('TaskActionsScreen', () => {
         'task-action-delete',
       ]);
       expect(screen.getByText('#41 - merged')).toBeTruthy();
+    });
+
+    it('offers no Issues row, as it offers no Artifacts row', async () => {
+      seedFinished({
+        issue_links: [
+          { url: 'https://github.com/acme/app/issues/212', tracker: 'github', display_id: '#212', title: null },
+          { url: 'https://github.com/acme/app/issues/213', tracker: 'github', display_id: '#213', title: null },
+        ],
+      });
+      await renderTaskActions();
+
+      expect(screen.getByText(FINISHED_TITLE)).toBeTruthy();
+      expect(screen.queryByTestId('task-action-issues')).toBeNull();
+      expect(screen.queryByTestId('task-action-issue')).toBeNull();
     });
 
     it('opens its conversation in place of the sheet', async () => {

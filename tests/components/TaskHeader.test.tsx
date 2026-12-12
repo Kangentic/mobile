@@ -98,6 +98,7 @@ function seedLocatedTask(swimlaneId: string = 'lane-todo', taskOverrides: Partia
         showTaskLabels: true,
         showTaskPullRequests: true,
         showTaskArtifacts: true,
+        showTaskIssues: true,
         priorities: null,
       },
     },

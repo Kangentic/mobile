@@ -143,4 +143,32 @@ describe('SheetActionRow', () => {
       expect(within(screen.getByTestId(ROW_TEST_ID)).queryAllByText(/.*/)).toHaveLength(1);
     });
   });
+
+  /**
+   * The Issues sheet's row (task #185): the tracker's id in gray ahead of the
+   * title, as the desktop's issue row draws it. It is a span inside the label's
+   * one `Text`, because a second `Text` beside it in a flex row measures narrow
+   * on Android and cuts the first. Mutation seen failing: the lead drawn as a
+   * sibling `Text` in the label's column (no host Text above it: "Received:
+   * null").
+   */
+  describe('the label\'s lead', () => {
+    it('reads ahead of the label on its line, in the muted ink', async () => {
+      await renderRow({ label: 'Sign-in drops the return path', labelLead: '#212' });
+
+      expect(inkOf('#212')).toBe(colors.textMuted);
+      const lead = screen.getByText('#212');
+      let line = lead.parent;
+      while (line !== null && line.type !== 'Text') line = line.parent;
+      expect(line).not.toBeNull();
+      expect(line).toHaveTextContent('#212 Sign-in drops the return path');
+    });
+
+    it('is absent when none is given or it is null', async () => {
+      await renderRow({ labelLead: null });
+
+      expect(within(screen.getByTestId(ROW_TEST_ID)).queryAllByText(/.*/)).toHaveLength(1);
+      expect(screen.getByTestId(ROW_TEST_ID)).toHaveTextContent('Open terminal', { exact: true });
+    });
+  });
 });

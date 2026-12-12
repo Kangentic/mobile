@@ -19,6 +19,7 @@ import type { BoardTaskWire } from '@kangentic/protocol';
 import { CapabilityError, ChannelController } from '@/channel';
 import { createMockDesktop, type MockDesktop } from '@/connection/mockDesktop';
 import { openableArtifacts } from '@/lib/taskArtifacts';
+import { issuePillLabel, openableIssues } from '@/lib/taskIssues';
 import { parseWorkflowDetail, parseWorkflowList } from '@/workflow/workflowView';
 import { waitUntil } from '../helpers/async';
 
@@ -216,6 +217,35 @@ describe('mock desktop workflows', () => {
   it("draws a tool logo for each of the first mock task's artifact links", async () => {
     const row = rowById(await boardRows(MOCK_PROJECT_ID), 'mock-task-1');
     expect(openableArtifacts(row.artifacts).map((link) => link.platformId)).toEqual(['claude', 'figma']);
+  });
+
+  /**
+   * Task #185: the demo shows issues (protocol 0.35.0), each one the phone
+   * would open, in the forms the card-links review drew: two with trackers'
+   * logos on the first task (so its card has all three pills), one untitled,
+   * and a cross-repository merge request named the GitLab way.
+   */
+  it("sends issues the phone opens, each in its tracker's logo, and the switch that shows them", async () => {
+    const rows = await boardRows(MOCK_PROJECT_ID);
+    const first = openableIssues(rowById(rows, 'mock-task-1').issue_links);
+    expect(first.map((link) => [link.displayId, link.platformId])).toEqual([
+      ['#212', 'github'],
+      ['ENG-48', 'linear'],
+    ]);
+    expect(first.map(issuePillLabel)).toEqual(['Sign-in drops the return path', 'Keep the return path through SSO']);
+
+    const paused = openableIssues(rowById(rows, 'mock-task-paused').issue_links);
+    expect(paused.map((link) => [issuePillLabel(link), link.platformId])).toEqual([['PAY-311', 'jira']]);
+
+    const crossRepository = openableIssues(rowById(rows, 'mock-task-codex').issue_links);
+    expect(crossRepository.map((link) => [link.displayId, link.platformId])).toEqual([['!12', 'gitlab']]);
+
+    for (const row of rows) {
+      expect(openableIssues(row.issue_links)).toHaveLength(row.issue_links?.length ?? 0);
+    }
+
+    const snapshot = await controller.verbs.readBoardSubscribe(MOCK_PROJECT_ID, { view: 'full' });
+    expect('showTaskIssues' in snapshot ? snapshot.showTaskIssues : undefined).toBe(true);
   });
 
   it('resumes a paused workflow and refuses to resume a running one', async () => {

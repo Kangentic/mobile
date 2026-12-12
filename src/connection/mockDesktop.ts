@@ -2189,6 +2189,23 @@ export function initialTasks(): BoardTaskWire[] {
         // only a link to a file, so a key-less path would draw the plain link icon.
         { url: 'https://www.figma.com/design/Mk7SignInFlow/Sign-in-flow', name: 'Sign-in flow' },
       ],
+      // Two issues (protocol 0.35.0, task #185), the ones the card-links
+      // review drew in its Issues sheet. With the two links and the PR, this
+      // card has all three pills, so the PR takes its own row.
+      issue_links: [
+        {
+          url: 'https://github.com/Kangentic/kangentic-mobile/issues/212',
+          tracker: 'github',
+          display_id: '#212',
+          title: 'Sign-in drops the return path',
+        },
+        {
+          url: 'https://linear.app/mock-workspace/issue/ENG-48/keep-the-return-path-through-sso',
+          tracker: 'linear',
+          display_id: 'ENG-48',
+          title: 'Keep the return path through SSO',
+        },
+      ],
       created_at: nowIso,
       updated_at: nowIso,
     }),
@@ -2240,6 +2257,16 @@ export function initialTasks(): BoardTaskWire[] {
       // green, so this pair is the at-a-glance test that the two verdicts are
       // never mistaken for one another - or for a closed PR.
       pr_merge_readiness: 'conflicting',
+      // A merge request in another repository, which the desktop links as an
+      // issue (kangentic #1369) and names in GitLab's own form, `!12`.
+      issue_links: [
+        {
+          url: 'https://gitlab.com/mock-workspace/http-client/-/merge_requests/12',
+          tracker: 'gitlab',
+          display_id: '!12',
+          title: 'Retry policy hooks for the HTTP client',
+        },
+      ],
       created_at: nowIso,
       updated_at: nowIso,
     }),
@@ -2290,6 +2317,9 @@ export function initialTasks(): BoardTaskWire[] {
       priority: 4,
       // One link: the long-press hub's row is the link itself.
       artifacts: [{ url: 'https://www.notion.so/mock-vault-token-migration-spec', name: 'Vault token migration spec' }],
+      // One issue whose title the desktop has not looked up (protocol 0.35.0):
+      // the pill shows its id, and the hub's row is "Open issue PAY-311".
+      issue_links: [{ url: 'https://mock-workspace.atlassian.net/browse/PAY-311', tracker: 'jira', display_id: 'PAY-311', title: null }],
       created_at: nowIso,
       updated_at: nowIso,
     }),
@@ -5376,6 +5406,7 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
       showTaskLabels: true,
       showTaskPullRequests: true,
       showTaskArtifacts: true,
+      showTaskIssues: true,
       // Protocol 0.33.0: only under a grant (a test's, or a rig's `/grant`),
       // after the flags above so the grant sets them as the desktop does.
       ...grantSnapshotFields(),

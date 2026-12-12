@@ -56,6 +56,7 @@ function board(tasks: BoardTaskWire[]): ProjectBoard {
     showTaskLabels: true,
     showTaskPullRequests: true,
     showTaskArtifacts: true,
+    showTaskIssues: true,
     priorities: null,
   };
 }

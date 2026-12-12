@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import type { TestInstance } from 'test-renderer';
 import type { BoardTaskWire } from '@kangentic/protocol';
@@ -24,6 +24,7 @@ import { hexWithAlpha } from '@/components/theme/color';
 import { darkTerminalTheme } from '@/components/theme/tokens';
 import { TaskCard, type TaskCardProps } from '@/components/board/TaskCard';
 import { AUTOMATIONS_PAUSED_DESCRIPTION, WORKFLOW_AUTOMATIONS_PAUSED_DESCRIPTION } from '@/components/board/CardStrip';
+import type { CardLinks } from '@/components/board/CardLinkRow';
 import { COLUMN_STRIP_HEIGHT } from '@/components/board/ColumnStrip';
 import { PR_READINESS_FRESHNESS_CAVEAT } from '@/components/board/prChipPresentation';
 import { boardColumnFixture, boardTaskFixture, usageFixture } from '@/devsupport/desktopFixtures';
@@ -74,7 +75,7 @@ describe('TaskCard', () => {
   it('every sub-part testID is queryable - regression guard for lucide forwarding testID as the web-only data-testid, which RNTL cannot select unless the glyph is wrapped', async () => {
     await renderTaskCard({
       task: boardTaskFixture({ pr_number: 42 }),
-      links: { pullRequest: { onOpen: null }, artifacts: null },
+      links: { issues: null, pullRequest: { onOpen: null }, artifacts: null },
       statusKind: 'working',
       showTicketNumbers: true,
       sessionDisplay: { kind: 'running', resuming: false },
@@ -122,7 +123,7 @@ describe('TaskCard', () => {
   it('showMetaRow={false} suppresses the labels row and the link row - its only coverage, since no caller passes this yet', async () => {
     await renderTaskCard({
       task: boardTaskFixture({ pr_number: 42, labels: ['backend', 'p0'] }),
-      links: { pullRequest: { onOpen: null }, artifacts: null },
+      links: { issues: null, pullRequest: { onOpen: null }, artifacts: null },
       showMetaRow: false,
     });
 
@@ -793,10 +794,11 @@ describe('TaskCard', () => {
   });
 
   /**
-   * The desktop card's link row (kangentic #1317, #1342; task #180 item 13):
-   * the artifacts and then the pull request, under the title, each an equal
-   * share. What each PR state looks like is `prCardPresentation`'s, pinned in
-   * its own unit test; these pin that the card draws it.
+   * The desktop card's link row (kangentic #1317, #1342; task #180 item 13;
+   * task #185): the issue, the artifacts and then the pull request, under the
+   * title, each an equal share, two to a row. What each PR state looks like is
+   * `prCardPresentation`'s, pinned in its own unit test; these pin that the
+   * card draws it.
    */
   describe('the link row', () => {
     const OPEN_PR = boardTaskFixture({ pr_number: 42, pr_url: 'https://github.com/example/repo/pull/42', pr_state: 'open', pr_merge_readiness: 'ready' });
@@ -811,7 +813,7 @@ describe('TaskCard', () => {
     });
 
     it('draws the number, the state icon and the word, in the state\'s color', async () => {
-      await renderTaskCard({ task: OPEN_PR, links: { pullRequest: { onOpen: jest.fn() }, artifacts: null } });
+      await renderTaskCard({ task: OPEN_PR, links: { issues: null, pullRequest: { onOpen: jest.fn() }, artifacts: null } });
 
       const pill = screen.getByTestId(`${BASE_TEST_ID}-pr`);
       expect(pill).toHaveTextContent('#42Ready');
@@ -828,7 +830,7 @@ describe('TaskCard', () => {
       // really sends, since the field is optional from protocol 0.13.1.
       const task = boardTaskFixture({ pr_number: 42, pr_url: 'https://github.com/example/repo/pull/42', pr_state: 'open' });
       delete task.pr_merge_readiness;
-      await renderTaskCard({ task, links: { pullRequest: { onOpen: jest.fn() }, artifacts: null } });
+      await renderTaskCard({ task, links: { issues: null, pullRequest: { onOpen: jest.fn() }, artifacts: null } });
 
       expect(screen.getByTestId(`${BASE_TEST_ID}-pr`)).toHaveTextContent('#42Open');
     });
@@ -840,7 +842,7 @@ describe('TaskCard', () => {
     ] as const)('draws a %s pull request as its own glyph, and never its stale verdict', async (prState, glyph, color, text) => {
       await renderTaskCard({
         task: boardTaskFixture({ pr_number: 42, pr_url: 'https://github.com/example/repo/pull/42', pr_state: prState, pr_merge_readiness: 'ready' }),
-        links: { pullRequest: { onOpen: jest.fn() }, artifacts: null },
+        links: { issues: null, pullRequest: { onOpen: jest.fn() }, artifacts: null },
       });
 
       const pill = screen.getByTestId(`${BASE_TEST_ID}-pr`);
@@ -850,18 +852,18 @@ describe('TaskCard', () => {
     });
 
     it('says the number, the state and how fresh it is to a screen reader', async () => {
-      await renderTaskCard({ task: OPEN_PR, links: { pullRequest: { onOpen: jest.fn() }, artifacts: null } });
+      await renderTaskCard({ task: OPEN_PR, links: { issues: null, pullRequest: { onOpen: jest.fn() }, artifacts: null } });
       expect(screen.getByTestId(`${BASE_TEST_ID}-pr`).props.accessibilityLabel).toBe(
         `Pull request #42 ready to merge, ${PR_READINESS_FRESHNESS_CAVEAT}`,
       );
     });
 
     it('names one artifact with no chevron, and several by the first with one', async () => {
-      await renderTaskCard({ links: { pullRequest: null, artifacts: { firstName: 'Sign-in flow', firstPlatformId: null, count: 1, onOpen: jest.fn() } } });
+      await renderTaskCard({ links: { issues: null, pullRequest: null, artifacts: { firstName: 'Sign-in flow', firstPlatformId: null, count: 1, onOpen: jest.fn() } } });
       expect(screen.getByTestId(`${BASE_TEST_ID}-artifacts`)).toHaveTextContent('Sign-in flow');
       expect(lucideGlyphs(screen.getByTestId(`${BASE_TEST_ID}-artifacts`), ChevronDown)).toHaveLength(0);
 
-      await renderTaskCard({ links: { pullRequest: null, artifacts: { firstName: 'Redirect review', firstPlatformId: null, count: 2, onOpen: jest.fn() } } });
+      await renderTaskCard({ links: { issues: null, pullRequest: null, artifacts: { firstName: 'Redirect review', firstPlatformId: null, count: 2, onOpen: jest.fn() } } });
       expect(screen.getByTestId(`${BASE_TEST_ID}-artifacts`)).toHaveTextContent('Redirect review');
       expect(lucideGlyphs(screen.getByTestId(`${BASE_TEST_ID}-artifacts`), ChevronDown)).toHaveLength(1);
     });
@@ -876,7 +878,7 @@ describe('TaskCard', () => {
     it('wears the first artifact\'s tool logo, and the pull request keeps its own glyph', async () => {
       await renderTaskCard({
         task: OPEN_PR,
-        links: { pullRequest: { onOpen: jest.fn() }, artifacts: { firstName: 'Checkout', firstPlatformId: 'figma', count: 1, onOpen: jest.fn() } },
+        links: { issues: null, pullRequest: { onOpen: jest.fn() }, artifacts: { firstName: 'Checkout', firstPlatformId: 'figma', count: 1, onOpen: jest.fn() } },
       });
       const pill = screen.getByTestId(`${BASE_TEST_ID}-artifacts`);
       expect(screen.getByTestId(`${BASE_TEST_ID}-artifacts-logo-mark`)).toBeTruthy();
@@ -886,7 +888,7 @@ describe('TaskCard', () => {
     });
 
     it('wears the plain link icon for a site with no logo', async () => {
-      await renderTaskCard({ links: { pullRequest: null, artifacts: { firstName: 'Notes', firstPlatformId: null, count: 1, onOpen: jest.fn() } } });
+      await renderTaskCard({ links: { issues: null, pullRequest: null, artifacts: { firstName: 'Notes', firstPlatformId: null, count: 1, onOpen: jest.fn() } } });
       expect(screen.queryByTestId(`${BASE_TEST_ID}-artifacts-logo-mark`)).toBeNull();
       expect(lucideGlyphs(screen.getByTestId(`${BASE_TEST_ID}-artifacts-logo-link`), Link2)).toHaveLength(1);
     });
@@ -894,7 +896,7 @@ describe('TaskCard', () => {
     it('draws the artifacts before the pull request, as the desktop does, each an equal share', async () => {
       await renderTaskCard({
         task: OPEN_PR,
-        links: { pullRequest: { onOpen: jest.fn() }, artifacts: { firstName: 'Sign-in flow', firstPlatformId: null, count: 1, onOpen: jest.fn() } },
+        links: { issues: null, pullRequest: { onOpen: jest.fn() }, artifacts: { firstName: 'Sign-in flow', firstPlatformId: null, count: 1, onOpen: jest.fn() } },
       });
       const renderOrder = screen.container.queryAll(() => true);
       const indexOf = (testID: string): number => renderOrder.indexOf(screen.getByTestId(testID));
@@ -908,7 +910,7 @@ describe('TaskCard', () => {
       const onPress = jest.fn();
       const onLongPress = jest.fn();
       const onOpen = jest.fn();
-      await renderTaskCard({ task: OPEN_PR, onPress, onLongPress, links: { pullRequest: { onOpen }, artifacts: null } });
+      await renderTaskCard({ task: OPEN_PR, onPress, onLongPress, links: { issues: null, pullRequest: { onOpen }, artifacts: null } });
 
       await fireEvent.press(screen.getByTestId(`${BASE_TEST_ID}-pr`));
       expect(onOpen).toHaveBeenCalledTimes(1);
@@ -919,14 +921,14 @@ describe('TaskCard', () => {
     });
 
     it('gives the 22 pt pill a 44 pt touch area', async () => {
-      await renderTaskCard({ task: OPEN_PR, links: { pullRequest: { onOpen: jest.fn() }, artifacts: null } });
+      await renderTaskCard({ task: OPEN_PR, links: { issues: null, pullRequest: { onOpen: jest.fn() }, artifacts: null } });
       const pill = screen.getByTestId(`${BASE_TEST_ID}-pr`);
       expect((pillStyle(`${BASE_TEST_ID}-pr`).minHeight as number) + pill.props.hitSlop.top + pill.props.hitSlop.bottom).toBe(44);
     });
 
     it('draws a pull request with no https link, and does not press', async () => {
       const onPress = jest.fn();
-      await renderTaskCard({ task: boardTaskFixture({ pr_number: 42, pr_state: 'open' }), onPress, links: { pullRequest: { onOpen: null }, artifacts: null } });
+      await renderTaskCard({ task: boardTaskFixture({ pr_number: 42, pr_state: 'open' }), onPress, links: { issues: null, pullRequest: { onOpen: null }, artifacts: null } });
       expect(screen.getByTestId(`${BASE_TEST_ID}-pr`)).toHaveTextContent('#42Open');
       expect(screen.getByTestId(`${BASE_TEST_ID}-pr`).props.accessibilityRole).toBeUndefined();
       expect(screen.getByTestId(BASE_TEST_ID).props.accessibilityActions).toBeUndefined();
@@ -937,7 +939,7 @@ describe('TaskCard', () => {
       const openArtifacts = jest.fn();
       await renderTaskCard({
         task: OPEN_PR,
-        links: { pullRequest: { onOpen: openPullRequest }, artifacts: { firstName: 'Sign-in flow', firstPlatformId: null, count: 2, onOpen: openArtifacts } },
+        links: { issues: null, pullRequest: { onOpen: openPullRequest }, artifacts: { firstName: 'Sign-in flow', firstPlatformId: null, count: 2, onOpen: openArtifacts } },
       });
       const card = screen.getByTestId(BASE_TEST_ID);
       expect((card.props.accessibilityActions as { label: string }[]).map((action) => action.label)).toEqual(['Open artifacts', 'Open pull request']);
@@ -945,6 +947,125 @@ describe('TaskCard', () => {
       await fireEvent(card, 'accessibilityAction', { nativeEvent: { actionName: 'open-pull-request' } });
       expect(openPullRequest).toHaveBeenCalledTimes(1);
       expect(openArtifacts).not.toHaveBeenCalled();
+    });
+
+    /**
+     * The issue pill (task #185): the desktop's `IssueChip` card variant, ahead
+     * of the artifacts. Mutations seen failing: `prOnOwnRow` held false (the
+     * three-pill case found no PR row), the issue pill drawn after the
+     * artifacts (the order case), and the chevron drawn for one issue.
+     */
+    describe('the issue pill', () => {
+      function issueLinks(overrides: Partial<NonNullable<CardLinks['issues']>> = {}): NonNullable<CardLinks['issues']> {
+        return {
+          firstLabel: 'Sign-in drops the return path',
+          firstDisplayId: '#212',
+          firstTitle: 'Sign-in drops the return path',
+          firstPlatformId: 'github',
+          count: 1,
+          onOpen: jest.fn(),
+          ...overrides,
+        };
+      }
+      const artifactLinks = (): NonNullable<CardLinks['artifacts']> => ({
+        firstName: 'Sign-in flow',
+        firstPlatformId: 'figma',
+        count: 2,
+        onOpen: jest.fn(),
+      });
+
+      it('names one issue with no chevron, and several by the first with one', async () => {
+        await renderTaskCard({ links: { issues: issueLinks(), pullRequest: null, artifacts: null } });
+        expect(screen.getByTestId(`${BASE_TEST_ID}-issues`)).toHaveTextContent('Sign-in drops the return path');
+        expect(lucideGlyphs(screen.getByTestId(`${BASE_TEST_ID}-issues`), ChevronDown)).toHaveLength(0);
+
+        await renderTaskCard({ links: { issues: issueLinks({ count: 2 }), pullRequest: null, artifacts: null } });
+        expect(screen.getByTestId(`${BASE_TEST_ID}-issues`)).toHaveTextContent('Sign-in drops the return path');
+        expect(lucideGlyphs(screen.getByTestId(`${BASE_TEST_ID}-issues`), ChevronDown)).toHaveLength(1);
+      });
+
+      it('shows the id it is given for an issue with no title, a cross-repository merge request\'s `!12` included', async () => {
+        await renderTaskCard({
+          links: { issues: issueLinks({ firstLabel: '!12', firstDisplayId: '!12', firstTitle: null, firstPlatformId: 'gitlab' }), pullRequest: null, artifacts: null },
+        });
+        expect(screen.getByTestId(`${BASE_TEST_ID}-issues`)).toHaveTextContent('!12');
+        expect(screen.getByTestId(`${BASE_TEST_ID}-issues`).props.accessibilityLabel).toBe('Open issue !12');
+      });
+
+      it('wears the tracker\'s logo (decision A1), and the plain link icon for a tracker with none', async () => {
+        await renderTaskCard({ links: { issues: issueLinks(), pullRequest: null, artifacts: null } });
+        expect(screen.getByTestId(`${BASE_TEST_ID}-issues-logo-mark`)).toBeTruthy();
+
+        await renderTaskCard({ links: { issues: issueLinks({ firstPlatformId: null }), pullRequest: null, artifacts: null } });
+        expect(screen.queryByTestId(`${BASE_TEST_ID}-issues-logo-mark`)).toBeNull();
+        expect(lucideGlyphs(screen.getByTestId(`${BASE_TEST_ID}-issues-logo-link`), Link2)).toHaveLength(1);
+      });
+
+      it('tells a screen reader the issue and its title, or how many there are', async () => {
+        await renderTaskCard({ links: { issues: issueLinks(), pullRequest: null, artifacts: null } });
+        expect(screen.getByTestId(`${BASE_TEST_ID}-issues`).props.accessibilityLabel).toBe('Open issue #212, Sign-in drops the return path');
+
+        await renderTaskCard({ links: { issues: issueLinks({ count: 3 }), pullRequest: null, artifacts: null } });
+        expect(screen.getByTestId(`${BASE_TEST_ID}-issues`).props.accessibilityLabel).toBe('3 issues');
+      });
+
+      it('draws the issue, then the artifacts, then the pull request', async () => {
+        await renderTaskCard({ task: OPEN_PR, links: { issues: issueLinks(), pullRequest: { onOpen: jest.fn() }, artifacts: artifactLinks() } });
+        const renderOrder = screen.container.queryAll(() => true);
+        const indexOf = (testID: string): number => renderOrder.indexOf(screen.getByTestId(testID));
+        expect(indexOf(`${BASE_TEST_ID}-issues`)).toBeLessThan(indexOf(`${BASE_TEST_ID}-artifacts`));
+        expect(indexOf(`${BASE_TEST_ID}-artifacts`)).toBeLessThan(indexOf(`${BASE_TEST_ID}-pr`));
+      });
+
+      it('puts the pull request on a row of its own when all three are there, as the desktop does', async () => {
+        await renderTaskCard({ task: OPEN_PR, links: { issues: issueLinks(), pullRequest: { onOpen: jest.fn() }, artifacts: artifactLinks() } });
+        const prRow = screen.getByTestId(`${BASE_TEST_ID}-links-pr-row`);
+        expect(within(prRow).getByTestId(`${BASE_TEST_ID}-pr`)).toBeTruthy();
+        expect(within(prRow).queryByTestId(`${BASE_TEST_ID}-issues`)).toBeNull();
+        expect(within(prRow).queryByTestId(`${BASE_TEST_ID}-artifacts`)).toBeNull();
+      });
+
+      it.each([
+        ['an issue and a pull request', { artifacts: null }],
+        ['an issue and artifacts', { pullRequest: null }],
+      ] as const)('keeps %s on one row', async (_label, absent) => {
+        await renderTaskCard({ task: OPEN_PR, links: { issues: issueLinks(), pullRequest: { onOpen: jest.fn() }, artifacts: artifactLinks(), ...absent } });
+        expect(screen.queryByTestId(`${BASE_TEST_ID}-links-pr-row`)).toBeNull();
+        expect(screen.getByTestId(`${BASE_TEST_ID}-issues`)).toBeTruthy();
+      });
+
+      it('opens the issue on a tap and the card\'s menu on a hold, never the card', async () => {
+        const onPress = jest.fn();
+        const onLongPress = jest.fn();
+        const issues = issueLinks();
+        await renderTaskCard({ onPress, onLongPress, links: { issues, pullRequest: null, artifacts: null } });
+
+        await fireEvent.press(screen.getByTestId(`${BASE_TEST_ID}-issues`));
+        expect(issues.onOpen).toHaveBeenCalledTimes(1);
+        expect(onPress).not.toHaveBeenCalled();
+
+        await fireEvent(screen.getByTestId(`${BASE_TEST_ID}-issues`), 'longPress');
+        expect(onLongPress).toHaveBeenCalledTimes(1);
+      });
+
+      it('offers the issue first among the card\'s actions, in the row\'s order', async () => {
+        const issues = issueLinks({ count: 2 });
+        await renderTaskCard({ task: OPEN_PR, links: { issues, pullRequest: { onOpen: jest.fn() }, artifacts: artifactLinks() } });
+        const card = screen.getByTestId(BASE_TEST_ID);
+        expect((card.props.accessibilityActions as { label: string }[]).map((action) => action.label)).toEqual([
+          'Open issues',
+          'Open artifacts',
+          'Open pull request',
+        ]);
+
+        await fireEvent(card, 'accessibilityAction', { nativeEvent: { actionName: 'open-issues' } });
+        expect(issues.onOpen).toHaveBeenCalledTimes(1);
+      });
+
+      it('names the action for one issue in the singular', async () => {
+        await renderTaskCard({ links: { issues: issueLinks(), pullRequest: null, artifacts: null } });
+        expect((screen.getByTestId(BASE_TEST_ID).props.accessibilityActions as { label: string }[]).map((action) => action.label)).toEqual(['Open issue']);
+      });
     });
   });
 
@@ -1037,7 +1158,7 @@ describe('TaskCard', () => {
     it('keeps the link row and the attachment count with both off', async () => {
       await renderTaskCard({
         task: boardTaskFixture({ labels: ['backend'], pr_number: 42, pr_state: 'open', attachment_count: 2 }),
-        links: { pullRequest: { onOpen: null }, artifacts: null },
+        links: { issues: null, pullRequest: { onOpen: null }, artifacts: null },
         priorityLevel: URGENT,
         showPriority: false,
         showLabels: false,

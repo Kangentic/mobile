@@ -5,7 +5,7 @@ import { Link2 } from 'lucide-react-native';
 import { ARTIFACT_PLATFORM_MARKS } from '@/lib/artifactPlatformMarks';
 
 export interface ArtifactPlatformLogoProps {
-  /** The platform the link lives on (`TaskArtifactLink.platformId`); null for any other site. */
+  /** The platform the link lives on (`TaskArtifactLink.platformId`, `TaskIssueLink.platformId`); null for any other site. */
   platformId: string | null;
   size: number;
   /** One color for the whole mark: the pill's or the row's own, as on the desktop. */
@@ -25,7 +25,12 @@ export interface ArtifactPlatformLogoProps {
  * web-only `data-testid`, which neither RNTL nor Maestro can select.
  */
 export function ArtifactPlatformLogo({ platformId, size, color, testID }: ArtifactPlatformLogoProps): React.JSX.Element {
-  const mark = platformId === null ? undefined : ARTIFACT_PLATFORM_MARKS[platformId];
+  // An own key only, as a second layer: an issue's platform id comes from the
+  // desktop's tracker name, which `taskIssues`' closed set already narrows, but
+  // this draws whatever id it is handed, and `constructor` would otherwise read
+  // an inherited function as a mark.
+  const mark =
+    platformId !== null && Object.prototype.hasOwnProperty.call(ARTIFACT_PLATFORM_MARKS, platformId) ? ARTIFACT_PLATFORM_MARKS[platformId] : undefined;
   if (mark === undefined) {
     return (
       <View testID={testID === undefined ? undefined : `${testID}-link`}>

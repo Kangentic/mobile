@@ -12,11 +12,30 @@ import { prCardAccessibilityLabel, prCardPresentation, type PrCardStateIcon, typ
 import { prGlyph } from './prGlyph';
 
 /**
+ * A card's issue pill: the first issue, which it names and wears the logo of,
+ * and how many there are.
+ */
+export interface CardIssuePill {
+  /** What the pill draws: the title, else the display id (`issuePillLabel`, the one place that rule lives). */
+  firstLabel: string;
+  /** The tracker's id and the title, for the screen reader, as the desktop's tip carries them. */
+  firstDisplayId: string;
+  firstTitle: string | null;
+  /** The tracker's logo; null for a tracker with none. */
+  firstPlatformId: string | null;
+  /** More than one draws a chevron. */
+  count: number;
+  onOpen: () => void;
+}
+
+/**
  * A card's links, as the card draws and opens them. Built by `useCardLinks`,
  * which knows the desktop's switches and where each link goes, so the card
  * itself stays free of the router and the OS opener.
  */
 export interface CardLinks {
+  /** Null draws no issue pill. */
+  issues: CardIssuePill | null;
   /** Null draws no PR pill. `onOpen` is null for a PR with no https link: it is drawn and does not press. */
   pullRequest: { onOpen: (() => void) | null } | null;
   /**
@@ -104,14 +123,22 @@ function LinkPill({ testID, color, tinted, accessibilityLabel, onPress, onLongPr
   );
 }
 
+/** The issue pill's screen reader label: the desktop's `Open issue #212` and, with no tip on a phone, the title its tip would show. */
+function issuesAccessibilityLabel(issues: CardIssuePill): string {
+  if (issues.count > 1) return `${issues.count} issues`;
+  return issues.firstTitle === null ? `Open issue ${issues.firstDisplayId}` : `Open issue ${issues.firstDisplayId}, ${issues.firstTitle}`;
+}
+
 /**
  * A card's links under its title, the desktop board card's link row (kangentic
- * #1317, #1342), on the Board and the Agents feed alike (task #184): the
- * artifacts and then the pull request, each an equal share of the row, and one
- * alone the whole of it. The artifact wears its tool's logo, which the phone
- * works out from the link as the desktop does (`artifactPlatforms.ts`), or the
- * plain link icon for any other site. The desktop's third pill, a task's linked
- * issue, is not on the wire yet.
+ * #1317, #1342), on the Board and the Agents feed alike (tasks #184, #185): the
+ * issue, the artifacts and then the pull request, in one order on every card.
+ * Each pill takes an equal share of its row and one alone takes the whole of
+ * it. At most two share a row, so with all three the pull request takes a second
+ * row of its own, as the desktop's `prOnOwnRow` does. The issue and the artifact
+ * wear their tool's logo: the issue's tracker as the desktop names it, the
+ * artifact's worked out from the link as the desktop does
+ * (`artifactPlatforms.ts`), or the plain link icon for any other.
  *
  * One departure, forced: the state word cuts short where the desktop measures
  * its pill and drops the word.
@@ -125,71 +152,98 @@ export function CardLinkRow({
   task: BoardTaskWire;
   links: CardLinks;
   onLongPress: (() => void) | undefined;
-  /** The card's own testID; the pills are `<testID>-pr` and `<testID>-artifacts`. */
+  /** The card's own testID; the pills are `<testID>-issues`, `<testID>-artifacts` and `<testID>-pr`. */
   testID: string;
 }): React.JSX.Element | null {
   const theme = useTheme();
-  const { pullRequest, artifacts } = links;
-  if (pullRequest === null && artifacts === null) return null;
+  const { issues, pullRequest, artifacts } = links;
+  if (issues === null && pullRequest === null && artifacts === null) return null;
 
   const presentation = prCardPresentation(task.pr_state, task.pr_merge_readiness);
   const prColor = toneColor(presentation.tone, theme.colors);
-  const artifactColor = theme.colors.textSecondary;
+  const linkColor = theme.colors.textSecondary;
+  // Two pills to a row, as on the desktop board card: with all three, the pull
+  // request goes under the other two.
+  const prOnOwnRow = issues !== null && artifacts !== null && pullRequest !== null;
+
+  const prPill =
+    pullRequest !== null ? (
+      <LinkPill
+        testID={`${testID}-pr`}
+        color={prColor}
+        tinted={presentation.tone !== 'neutral'}
+        accessibilityLabel={prCardAccessibilityLabel(task.pr_number, task.pr_state, task.pr_merge_readiness)}
+        onPress={pullRequest.onOpen}
+        onLongPress={onLongPress}
+      >
+        {prGlyph(presentation.glyph, prColor, LEAD_GLYPH_SIZE)}
+        <Text variant="caption" style={{ color: prColor }}>
+          {task.pr_number === null ? 'PR' : `#${task.pr_number}`}
+        </Text>
+        {presentation.word !== '' ? <View style={[styles.divider, { backgroundColor: prColor }]} /> : null}
+        {presentation.stateIcon !== null ? <StateIcon icon={presentation.stateIcon} color={prColor} /> : null}
+        {presentation.word !== '' ? (
+          <Text variant="caption" numberOfLines={1} style={[styles.shrinks, styles.stateWord, { color: prColor }]}>
+            {presentation.word}
+          </Text>
+        ) : null}
+      </LinkPill>
+    ) : null;
 
   return (
-    <View style={styles.row} testID={`${testID}-links`}>
-      {artifacts !== null ? (
-        <LinkPill
-          testID={`${testID}-artifacts`}
-          color={artifactColor}
-          tinted={false}
-          accessibilityLabel={artifacts.count === 1 ? `Open artifact: ${artifacts.firstName}` : `${artifacts.count} artifacts`}
-          onPress={artifacts.onOpen}
-          onLongPress={onLongPress}
-        >
-          <ArtifactPlatformLogo
-            platformId={artifacts.firstPlatformId}
-            size={LEAD_GLYPH_SIZE}
-            color={artifactColor}
-            testID={`${testID}-artifacts-logo`}
-          />
-          <Text variant="caption" color="secondary" numberOfLines={1} style={styles.shrinks}>
-            {artifacts.firstName}
-          </Text>
-          {artifacts.count > 1 ? <ChevronDown size={STATE_ICON_SIZE} color={artifactColor} /> : null}
-        </LinkPill>
-      ) : null}
-      {pullRequest !== null ? (
-        <LinkPill
-          testID={`${testID}-pr`}
-          color={prColor}
-          tinted={presentation.tone !== 'neutral'}
-          accessibilityLabel={prCardAccessibilityLabel(task.pr_number, task.pr_state, task.pr_merge_readiness)}
-          onPress={pullRequest.onOpen}
-          onLongPress={onLongPress}
-        >
-          {prGlyph(presentation.glyph, prColor, LEAD_GLYPH_SIZE)}
-          <Text variant="caption" style={{ color: prColor }}>
-            {task.pr_number === null ? 'PR' : `#${task.pr_number}`}
-          </Text>
-          {presentation.word !== '' ? <View style={[styles.divider, { backgroundColor: prColor }]} /> : null}
-          {presentation.stateIcon !== null ? <StateIcon icon={presentation.stateIcon} color={prColor} /> : null}
-          {presentation.word !== '' ? (
-            <Text variant="caption" numberOfLines={1} style={[styles.shrinks, styles.stateWord, { color: prColor }]}>
-              {presentation.word}
+    <View style={styles.rows} testID={`${testID}-links`}>
+      <View style={styles.row}>
+        {issues !== null ? (
+          <LinkPill
+            testID={`${testID}-issues`}
+            color={linkColor}
+            tinted={false}
+            accessibilityLabel={issuesAccessibilityLabel(issues)}
+            onPress={issues.onOpen}
+            onLongPress={onLongPress}
+          >
+            <ArtifactPlatformLogo platformId={issues.firstPlatformId} size={LEAD_GLYPH_SIZE} color={linkColor} testID={`${testID}-issues-logo`} />
+            <Text variant="caption" color="secondary" numberOfLines={1} style={styles.shrinks}>
+              {issues.firstLabel}
             </Text>
-          ) : null}
-        </LinkPill>
+            {issues.count > 1 ? <ChevronDown size={STATE_ICON_SIZE} color={linkColor} /> : null}
+          </LinkPill>
+        ) : null}
+        {artifacts !== null ? (
+          <LinkPill
+            testID={`${testID}-artifacts`}
+            color={linkColor}
+            tinted={false}
+            accessibilityLabel={artifacts.count === 1 ? `Open artifact: ${artifacts.firstName}` : `${artifacts.count} artifacts`}
+            onPress={artifacts.onOpen}
+            onLongPress={onLongPress}
+          >
+            <ArtifactPlatformLogo platformId={artifacts.firstPlatformId} size={LEAD_GLYPH_SIZE} color={linkColor} testID={`${testID}-artifacts-logo`} />
+            <Text variant="caption" color="secondary" numberOfLines={1} style={styles.shrinks}>
+              {artifacts.firstName}
+            </Text>
+            {artifacts.count > 1 ? <ChevronDown size={STATE_ICON_SIZE} color={linkColor} /> : null}
+          </LinkPill>
+        ) : null}
+        {prOnOwnRow ? null : prPill}
+      </View>
+      {prOnOwnRow ? (
+        <View style={styles.row} testID={`${testID}-links-pr-row`}>
+          {prPill}
+        </View>
       ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  rows: {
+    gap: PILL_GAP,
+    marginVertical: ROW_MARGIN,
+  },
   row: {
     flexDirection: 'row',
     gap: PILL_GAP,
-    marginVertical: ROW_MARGIN,
   },
   pill: {
     alignItems: 'center',

@@ -21,6 +21,13 @@ export interface SheetActionRowProps {
   /** One line for the label, truncating: peer-supplied names (a link's) can run long. */
   singleLineLabel?: boolean;
   /**
+   * Muted text ahead of the label on its line: an issue's tracker id before its
+   * title, as the desktop's issue row draws it. A span inside the label's one
+   * `Text`, never a sibling, because a second `Text` in a flex row measures
+   * narrow on Android and cuts the first.
+   */
+  labelLead?: string | null;
+  /**
    * The role a screen reader announces: `link` for a row that opens a web page
    * rather than acting on the task, `radio` or `checkbox` for a row that is picked.
    */
@@ -45,6 +52,7 @@ export function SheetActionRow({
   caption = null,
   trailing = null,
   singleLineLabel = false,
+  labelLead = null,
   accessibilityRole = 'button',
   selected = false,
 }: SheetActionRowProps): React.JSX.Element {
@@ -74,6 +82,13 @@ export function SheetActionRow({
         {glyph}
         <Stack gap="xs" style={styles.flex}>
           <Text variant="body" color={color} numberOfLines={singleLineLabel ? 1 : undefined}>
+            {labelLead ? (
+              <>
+                <Text variant="body" color="muted">
+                  {labelLead}
+                </Text>{' '}
+              </>
+            ) : null}
             {label}
           </Text>
           {caption ? (

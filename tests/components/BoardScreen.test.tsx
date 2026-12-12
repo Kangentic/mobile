@@ -155,6 +155,7 @@ function seedBoard(): void {
         showTaskLabels: true,
         showTaskPullRequests: true,
         showTaskArtifacts: true,
+        showTaskIssues: true,
         priorities: null,
       },
     },
@@ -750,15 +751,19 @@ describe('BoardScreen', () => {
   });
 
   /**
-   * A card's links (task #180 items 11 and 13), from its row and the desktop's
-   * card switches to where each pill goes. Mutations seen failing, all in
-   * `useCardLinks`: either switch left out of its gate, the archived check
-   * dropped, and several artifacts opening the first one's link.
+   * A card's links (task #180 items 11 and 13, task #185), from its row and
+   * the desktop's card switches to where each pill goes. Mutations seen
+   * failing, all in `useCardLinks`: either switch left out of its gate, the
+   * archived check dropped, and several artifacts opening the first one's
+   * link. For issues: the Issues switch left out of its gate, several issues
+   * opening the first one's link, and a refusal reported as an artifact's.
    */
   describe('the card\'s links', () => {
     const PR_FIELDS = { pr_number: 42, pr_url: 'https://github.com/example/repo/pull/42', pr_state: 'open', pr_merge_readiness: 'ready' };
     const ONE_ARTIFACT = [{ url: 'https://www.figma.com/design/one', name: 'Sign-in flow' }];
     const TWO_ARTIFACTS = [...ONE_ARTIFACT, { url: 'https://claude.ai/artifact/two', name: 'Redirect review' }];
+    const ONE_ISSUE = [{ url: 'https://github.com/example/repo/issues/212', tracker: 'github', display_id: '#212', title: 'Sign-in drops the return path' }];
+    const TWO_ISSUES = [...ONE_ISSUE, { url: 'https://linear.app/example/issue/ENG-48/x', tracker: 'linear', display_id: 'ENG-48', title: null }];
 
     function seedLinks(taskFields: Record<string, unknown>, boardFields: Partial<ProjectBoard> = {}): void {
       useBoardStore.setState((state) => {
@@ -819,11 +824,90 @@ describe('BoardScreen', () => {
       expect(mockPush).toHaveBeenCalledWith({ pathname: '/task-actions', params: { taskId: 'task-1', projectId: 'project-1' } });
     });
 
+    it('opens the one issue in the OS, and the card not at all', async () => {
+      seedLinks({ issue_links: ONE_ISSUE });
+      await renderScreen();
+
+      await fireEvent.press(screen.getByTestId('board-card-task-1-issues'));
+      expect(mockOpenUrl).toHaveBeenLastCalledWith('https://github.com/example/repo/issues/212');
+      expect(mockPush).not.toHaveBeenCalled();
+      expect(mockReportHandledError).not.toHaveBeenCalled();
+    });
+
+    it('opens several issues as the Issues sheet', async () => {
+      seedLinks({ issue_links: TWO_ISSUES });
+      await renderScreen();
+
+      await fireEvent.press(screen.getByTestId('board-card-task-1-issues'));
+      expect(mockPush).toHaveBeenCalledWith({ pathname: '/task-issues', params: { taskId: 'task-1' } });
+      expect(mockOpenUrl).not.toHaveBeenCalled();
+    });
+
+    it('reports an issue the OS refuses as an issue open', async () => {
+      const refusal = new Error('no handler');
+      mockOpenUrl.mockRejectedValue(refusal);
+      seedLinks({ issue_links: ONE_ISSUE });
+      await renderScreen();
+
+      await fireEvent.press(screen.getByTestId('board-card-task-1-issues'));
+      await waitFor(() => expect(mockReportHandledError).toHaveBeenCalledWith('task-issue-open', refusal));
+    });
+
+    it('opens the card\'s own menu on a held issue pill', async () => {
+      seedLinks({ issue_links: ONE_ISSUE });
+      await renderScreen();
+
+      await fireEvent(screen.getByTestId('board-card-task-1-issues'), 'longPress');
+      expect(mockPush).toHaveBeenCalledWith({ pathname: '/task-actions', params: { taskId: 'task-1', projectId: 'project-1' } });
+    });
+
+    it('draws an issue that a later snapshot links to a card already on screen', async () => {
+      seedLinks({ artifacts: ONE_ARTIFACT, issue_links: [] });
+      await renderScreen();
+      expect(screen.queryByTestId('board-card-task-1-issues')).toBeNull();
+
+      await act(() => {
+        seedLinks({ issue_links: ONE_ISSUE });
+      });
+
+      expect(screen.getByTestId('board-card-task-1-issues')).toHaveTextContent('Sign-in drops the return path');
+    });
+
+    it('draws all three pills, the pull request on its own row, from a desktop that sends issues', async () => {
+      seedLinks({ ...PR_FIELDS, artifacts: ONE_ARTIFACT, issue_links: TWO_ISSUES });
+      await renderScreen();
+
+      expect(screen.getByTestId('board-card-task-1-issues')).toHaveTextContent('Sign-in drops the return path');
+      expect(screen.getByTestId('board-card-task-1-issues-logo-mark')).toBeTruthy();
+      expect(within(screen.getByTestId('board-card-task-1-links-pr-row')).getByTestId('board-card-task-1-pr')).toBeTruthy();
+    });
+
+    /**
+     * A desktop older than protocol 0.35.0 sends no `issue_links`: no issue
+     * pill, and the artifacts and the pull request share one row as before.
+     */
+    it.each([
+      ['absent', {}, false],
+      ['null', { issue_links: null }, true],
+    ])('draws no issue pill and no second row when the issues are %s', async (_label, issueFields, keyPresent) => {
+      seedLinks({ ...PR_FIELDS, artifacts: ONE_ARTIFACT, ...issueFields });
+      // The seed is the shape claimed: this file's rows carry no `issue_links` of their own.
+      const seeded = useBoardStore.getState().boardsByProjectId['project-1'].tasksById['task-1'];
+      expect(Object.prototype.hasOwnProperty.call(seeded, 'issue_links')).toBe(keyPresent);
+      await renderScreen();
+
+      expect(screen.queryByTestId('board-card-task-1-issues')).toBeNull();
+      expect(screen.queryByTestId('board-card-task-1-links-pr-row')).toBeNull();
+      expect(screen.getByTestId('board-card-task-1-artifacts')).toBeTruthy();
+      expect(screen.getByTestId('board-card-task-1-pr')).toBeTruthy();
+    });
+
     it.each([
       ['Pull requests', { showTaskPullRequests: false }, 'board-card-task-1-pr', 'board-card-task-1-artifacts'],
       ['Artifacts', { showTaskArtifacts: false }, 'board-card-task-1-artifacts', 'board-card-task-1-pr'],
+      ['Issues', { showTaskIssues: false }, 'board-card-task-1-issues', 'board-card-task-1-artifacts'],
     ])('hides only that pill with the desktop\'s %s switch off', async (_label, boardFields, hidden, kept) => {
-      seedLinks({ ...PR_FIELDS, artifacts: ONE_ARTIFACT }, boardFields);
+      seedLinks({ ...PR_FIELDS, artifacts: ONE_ARTIFACT, issue_links: ONE_ISSUE }, boardFields);
       await renderScreen();
 
       expect(screen.queryByTestId(hidden)).toBeNull();
@@ -855,6 +939,7 @@ describe('BoardScreen', () => {
               ...baseTask('task-archived', 'Cache the product grid', 'lane-done', 0, null),
               ...PR_FIELDS,
               artifacts: ONE_ARTIFACT,
+              issue_links: ONE_ISSUE,
               archived_at: '2026-10-07T12:00:00.000Z',
             },
           ],
@@ -1333,6 +1418,7 @@ describe('BoardScreen', () => {
           showTaskLabels: true,
           showTaskPullRequests: true,
           showTaskArtifacts: true,
+          showTaskIssues: true,
           priorities: null,
         },
         'project-2': {
@@ -1354,6 +1440,7 @@ describe('BoardScreen', () => {
           showTaskLabels: true,
           showTaskPullRequests: true,
           showTaskArtifacts: true,
+          showTaskIssues: true,
           priorities: null,
         },
       },
@@ -1411,6 +1498,7 @@ describe('BoardScreen', () => {
         showTaskLabels: true,
         showTaskPullRequests: true,
         showTaskArtifacts: true,
+        showTaskIssues: true,
         priorities: null,
       };
     }
@@ -1553,6 +1641,7 @@ describe('BoardScreen', () => {
             showTaskLabels: true,
             showTaskPullRequests: true,
             showTaskArtifacts: true,
+            showTaskIssues: true,
             priorities: null,
           },
         },
