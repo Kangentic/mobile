@@ -93,8 +93,17 @@ env:
     visible:
       text: "Approve:.*"
     timeout: 90000
+# TAP THE TITLE LINE, NOT THE CARD'S CENTRE. A plain id tap lands on the
+# middle of the card, and since protocol 0.35.0 (task #185) this mock card
+# carries three link pills there: an issue, the artifacts and the pull request,
+# each its own pressable. The centre fell on the pull request pill, which opened
+# the browser instead of the session (Android phone shelf, 2026-12-12; the
+# failure screenshot showed Chrome's first-run page). `point` is relative to
+# the matched element, and 18% down is the title on every shelf: the project
+# strip and the title come first, and the pills always sit below them.
 - tapOn:
     id: "activity-row-mock-session-1"
+    point: "50%,18%"
 # 45s: this screen mounts all three panes at once, terminal WebView included.
 - extendedWaitUntil:
     visible:

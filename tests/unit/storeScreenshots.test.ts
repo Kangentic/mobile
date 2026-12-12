@@ -245,6 +245,19 @@ describe('the shot list matches the capture flow', () => {
   });
 
   /**
+   * Since protocol 0.35.0 (task #185) the mock's first card carries three link
+   * pills across its middle, each its own pressable, so a plain id tap (the
+   * element's centre) opened the pull request in the browser instead of the
+   * session, and the capture failed on the next assertion. The tap aims at the
+   * title line, which sits above every pill on every shelf.
+   */
+  it('aims the session row tap at the title line, above the link pills', () => {
+    const rowTap = /^- tapOn:\n\s+id: "activity-row-mock-session-1"\n\s+point: "(\d+)%,(\d+)%"$/m.exec(flowSource);
+    expect(rowTap, 'the session row tap names a point inside the card').not.toBeNull();
+    expect(Number(rowTap?.[2])).toBeLessThanOrEqual(25);
+  });
+
+  /**
    * Regression cover for the companion fix: SessionScreen resolves its lens
    * as route param -> the task's remembered lens -> a `terminal` default
    * (src/screens/task/SessionScreen.tsx). Until 2026-10-08 this flow tapped the
