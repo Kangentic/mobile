@@ -1,5 +1,4 @@
-- Cards show their project, pull request, links and the agent's last message.
-- New task and Edit task are full screens, with priority and labels.
-- In a task: usage and details, search and copy in Chat, and comments on diffs.
-- Long-press a finished card to move or delete it.
-- With the next Kangentic desktop version: pull request checks, and a warning before a move deletes unsaved work.
+- Agents cards show a task's artifacts. Tap one to open it.
+- Links show their site's logo.
+- On Agents, a workflow task's card gives its workflow a line of its own.
+- With the next Kangentic desktop version: a task's issues on its cards and in the card menu.
