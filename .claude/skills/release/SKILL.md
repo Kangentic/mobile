@@ -171,7 +171,7 @@ All of these, and stop on any failure:
 
 ## Step 2a - Ask for the semver bump
 
-`version` in `app.config.ts` is the user-facing version name (`1.10.0` as of 2026-12-11) and is
+`version` in `app.config.ts` is the user-facing version name (`1.11.0` as of 2026-12-12) and is
 hand-managed. Ask with `AskUserQuestion`: **major / minor / patch / none**.
 
 Guidance to give when asking, since the right answer depends on what landed since the last release:
