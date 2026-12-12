@@ -32,6 +32,3 @@ export function useTaskArtifactLinks(taskId: string | null): TaskArtifactLink[] 
 export function openArtifactLink(link: TaskArtifactLink): Promise<void> {
   return Linking.openURL(link.url).then(() => undefined);
 }
-
-/** The line a surface shows when the OS refuses a link. */
-export const ARTIFACT_OPEN_FAILED_MESSAGE = 'Could not open the link';

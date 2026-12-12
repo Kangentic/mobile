@@ -4,10 +4,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ExternalLink } from 'lucide-react-native';
 import { ArtifactPlatformLogo, SheetActionRow, SheetScrollerSlot, Stack, Text, useTheme } from '@/components';
-import { ARTIFACTS_SHEET_RESERVED_HEIGHT, LIST_FLOOR_HEIGHT, clampSheetContentHeight } from '@/lib/sheetContentHeights';
+import { LINK_OPEN_FAILED_MESSAGE } from '@/lib/openLink';
+import { LINKS_SHEET_RESERVED_HEIGHT, LIST_FLOOR_HEIGHT, clampSheetContentHeight } from '@/lib/sheetContentHeights';
 import type { TaskArtifactLink } from '@/lib/taskArtifacts';
 import { reportHandledError } from '@/observability/crashReporting';
-import { ARTIFACT_OPEN_FAILED_MESSAGE, openArtifactLink, useTaskArtifactLinks } from './artifacts/taskArtifactLinks';
+import { openArtifactLink, useTaskArtifactLinks } from './artifacts/taskArtifactLinks';
 
 /** The hub's glyph size (SheetActionRow's icons). */
 const ROW_GLYPH_SIZE = 20;
@@ -39,7 +40,7 @@ export function TaskArtifactsScreen(): React.JSX.Element {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const listMaxHeight = clampSheetContentHeight({
     windowHeight,
-    reservedHeight: ARTIFACTS_SHEET_RESERVED_HEIGHT + insets.bottom,
+    reservedHeight: LINKS_SHEET_RESERVED_HEIGHT + insets.bottom,
     floorHeight: LIST_FLOOR_HEIGHT,
   });
 
@@ -62,7 +63,7 @@ export function TaskArtifactsScreen(): React.JSX.Element {
         },
         (error: unknown) => {
           reportHandledError('task-artifact-open', error);
-          if (mountedRef.current) setErrorMessage(ARTIFACT_OPEN_FAILED_MESSAGE);
+          if (mountedRef.current) setErrorMessage(LINK_OPEN_FAILED_MESSAGE);
         },
       );
     },
