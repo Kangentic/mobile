@@ -33,13 +33,14 @@ export interface ProjectBoard {
   showTaskPriority: boolean;
   showTaskLabels: boolean;
   /**
-   * The same page's "Pull requests" and "Artifacts" switches (protocol 0.29.0):
-   * whether cards draw each pill in their link row (`useCardLinks`). Absent
-   * means true, as above. The long-press hub keeps both rows either way, as the
-   * desktop's task window does.
+   * The same page's "Pull requests", "Artifacts" and "Issues" switches
+   * (protocol 0.33.0): whether cards draw each pill in their link row
+   * (`useCardLinks`). Absent means true, as above. The long-press hub keeps
+   * every row either way, as the desktop's task window does.
    */
   showTaskPullRequests: boolean;
   showTaskArtifacts: boolean;
+  showTaskIssues: boolean;
   /**
    * Which projection `tasksById` holds. 'sessions' carries only the tasks
    * with an agent on them, which is all the Agents feed draws; the Board tab
@@ -497,6 +498,7 @@ export const useBoardStore = create<BoardStoreState>((set, get) => ({
         showTaskLabels: snapshot.showTaskLabels ?? true,
         showTaskPullRequests: snapshot.showTaskPullRequests ?? true,
         showTaskArtifacts: snapshot.showTaskArtifacts ?? true,
+        showTaskIssues: snapshot.showTaskIssues ?? true,
         // A desktop that echoes no view predates the projection and always
         // sends the whole board - absent means full, never "filtered, unknown".
         view: snapshot.view ?? 'full',
@@ -1008,7 +1010,7 @@ export function selectShowTaskLabels(
   return state.boardsByProjectId[projectId]?.showTaskLabels ?? true;
 }
 
-/** Whether the project's cards draw their pull request pill (protocol 0.29.0, the desktop's Pull requests switch). True until a snapshot says otherwise, as `selectShowTaskPriority`. */
+/** Whether the project's cards draw their pull request pill (protocol 0.33.0, the desktop's Pull requests switch). True until a snapshot says otherwise, as `selectShowTaskPriority`. */
 export function selectShowTaskPullRequests(
   state: { boardsByProjectId: Record<string, ProjectBoard> },
   projectId: string | null,
@@ -1017,13 +1019,22 @@ export function selectShowTaskPullRequests(
   return state.boardsByProjectId[projectId]?.showTaskPullRequests ?? true;
 }
 
-/** Whether the project's cards draw their artifacts pill (protocol 0.29.0, the desktop's Artifacts switch). True until a snapshot says otherwise, as `selectShowTaskPriority`. */
+/** Whether the project's cards draw their artifacts pill (protocol 0.33.0, the desktop's Artifacts switch). True until a snapshot says otherwise, as `selectShowTaskPriority`. */
 export function selectShowTaskArtifacts(
   state: { boardsByProjectId: Record<string, ProjectBoard> },
   projectId: string | null,
 ): boolean {
   if (projectId === null) return true;
   return state.boardsByProjectId[projectId]?.showTaskArtifacts ?? true;
+}
+
+/** Whether the project's cards draw their issue pill (protocol 0.33.0, the desktop's Issues switch; the issues themselves arrive with 0.35.0). True until a snapshot says otherwise, as `selectShowTaskPriority`. */
+export function selectShowTaskIssues(
+  state: { boardsByProjectId: Record<string, ProjectBoard> },
+  projectId: string | null,
+): boolean {
+  if (projectId === null) return true;
+  return state.boardsByProjectId[projectId]?.showTaskIssues ?? true;
 }
 
 /**

@@ -195,6 +195,7 @@ describe('ProjectPickerScreen per-project agent counts', () => {
           showTaskLabels: true,
           showTaskPullRequests: true,
           showTaskArtifacts: true,
+          showTaskIssues: true,
           priorities: null,
         },
       },

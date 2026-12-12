@@ -51,6 +51,7 @@ function seedTask(overrides: Partial<BoardTaskWire> = {}): void {
         showTaskLabels: true,
         showTaskPullRequests: true,
         showTaskArtifacts: true,
+        showTaskIssues: true,
         priorities: SCALE,
       },
     },

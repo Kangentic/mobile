@@ -168,6 +168,10 @@ function RootStack(): React.JSX.Element {
             than one: from a card's artifacts pill, or the long-press hub's
             Artifacts row. */}
         <Stack.Screen name="task-artifacts" options={formSheetOptions} />
+        {/* A task's issue links (protocol 0.35.0, task #185), for a task with
+            more than one: from a card's issue pill, or the long-press hub's
+            Issues row. */}
+        <Stack.Screen name="task-issues" options={formSheetOptions} />
         {/* An open task's details (task #180), from the session's title or the
             strip under it. Its cost row can arrive while it is open, so it
             grows, as the sheets above do. */}

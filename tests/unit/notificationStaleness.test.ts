@@ -51,6 +51,7 @@ function board(overrides: Partial<ProjectBoard> = {}): ProjectBoard {
     showTaskLabels: true,
     showTaskPullRequests: true,
     showTaskArtifacts: true,
+    showTaskIssues: true,
     priorities: null,
     ...overrides,
   };

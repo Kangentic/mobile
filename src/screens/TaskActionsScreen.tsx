@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Linking from 'expo-linking';
-import { Shapes } from 'lucide-react-native';
+import { ListTodo, Shapes } from 'lucide-react-native';
 import type { UnsavedWorkRefusalPayload } from '@kangentic/protocol';
 import { ArtifactPlatformLogo, Icon, SheetActionRow, Stack, Text, useTheme, type TextColorRole } from '@/components';
 import { prStateSummary } from '@/components/board/prChipPresentation';
@@ -25,9 +25,12 @@ import { unsavedWorkQuestion } from '@/lib/unsavedWork';
 import { WorkflowGlyph } from '@/components/board/WorkflowGlyph';
 import { workflowBlocksArchive, workflowMoveTargetIds } from '@/workflow/workflowMove';
 import { artifactNamesCaption } from '@/lib/taskArtifacts';
+import { issueIdsCaption } from '@/lib/taskIssues';
 import { useLiveOrArchivedTask } from './board/useLiveOrArchivedTask';
 import { RESUME_FAILED_MESSAGE, useResumeOffer } from './task/useResumeOffer';
-import { ARTIFACT_OPEN_FAILED_MESSAGE, openArtifactLink, useTaskArtifactLinks } from './artifacts/taskArtifactLinks';
+import { LINK_OPEN_FAILED_MESSAGE } from '@/lib/openLink';
+import { openArtifactLink, useTaskArtifactLinks } from './artifacts/taskArtifactLinks';
+import { openIssueLink, useTaskIssueLinks } from './issues/taskIssueLinks';
 
 /** The hub's glyph size (SheetActionRow's icons): the workflow's own mark and the links rows' lucide glyphs. */
 const ROW_GLYPH_SIZE = 20;
@@ -224,7 +227,7 @@ export function TaskActionsScreen(): React.JSX.Element {
     setErrorMessage(null);
     openArtifactLink(link).catch((error: unknown) => {
       reportHandledError('task-artifact-open', error);
-      setErrorMessage(ARTIFACT_OPEN_FAILED_MESSAGE);
+      setErrorMessage(LINK_OPEN_FAILED_MESSAGE);
     });
   }, [artifactLinks]);
   const onOpenArtifacts = useCallback(() => {
@@ -233,6 +236,27 @@ export function TaskActionsScreen(): React.JSX.Element {
       return;
     }
     router.replace({ pathname: '/task-artifacts', params: { taskId } });
+  }, [router, taskId]);
+
+  // The task's issue links (protocol 0.35.0, task #185 decision B1), after the
+  // artifacts as on the desktop's menu (`IssueKebabItems`): one opens in place,
+  // several open the Issues sheet by replacing this one, as Artifacts does.
+  const issueLinks = useTaskIssueLinks(taskId ?? null);
+  const onOpenOnlyIssue = useCallback(() => {
+    const link = issueLinks[0];
+    if (link === undefined) return;
+    setErrorMessage(null);
+    openIssueLink(link).catch((error: unknown) => {
+      reportHandledError('task-issue-open', error);
+      setErrorMessage(LINK_OPEN_FAILED_MESSAGE);
+    });
+  }, [issueLinks]);
+  const onOpenIssues = useCallback(() => {
+    if (!taskId) {
+      setErrorMessage(MISSING_TASK_CONTEXT);
+      return;
+    }
+    router.replace({ pathname: '/task-issues', params: { taskId } });
   }, [router, taskId]);
 
   /**
@@ -595,6 +619,39 @@ export function TaskActionsScreen(): React.JSX.Element {
               onPress={onOpenArtifacts}
               disabled={busy}
               testID="task-action-artifacts"
+            />
+          ) : null}
+          {/* The task's issues (decision B1), right after its artifacts as on
+              the desktop's menu. One is "Open issue #212" under its tracker's
+              logo, with its title as the caption; several are one Issues row
+              that opens their sheet. No "Link issue": a phone cannot link one. */}
+          {issueLinks.length === 1 ? (
+            <SheetActionRow
+              label={`Open issue ${issueLinks[0].displayId}`}
+              caption={issueLinks[0].title}
+              glyph={
+                <ArtifactPlatformLogo
+                  platformId={issueLinks[0].platformId}
+                  size={ROW_GLYPH_SIZE}
+                  color={theme.colors.textSecondary}
+                  testID="task-action-issue-logo"
+                />
+              }
+              singleLineLabel
+              accessibilityRole="link"
+              onPress={onOpenOnlyIssue}
+              disabled={busy}
+              testID="task-action-issue"
+            />
+          ) : issueLinks.length > 1 ? (
+            <SheetActionRow
+              label="Issues"
+              caption={issueIdsCaption(issueLinks)}
+              glyph={<ListTodo size={ROW_GLYPH_SIZE} color={theme.colors.textSecondary} />}
+              singleLineLabel
+              onPress={onOpenIssues}
+              disabled={busy}
+              testID="task-action-issues"
             />
           ) : null}
           {/* Directly above View workflow: the desktop's menu puts the switch

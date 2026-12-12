@@ -177,6 +177,7 @@ function seedTaskWithSession(sessionId: string | null): void {
         showTaskLabels: true,
         showTaskPullRequests: true,
         showTaskArtifacts: true,
+        showTaskIssues: true,
         priorities: null,
       },
     },

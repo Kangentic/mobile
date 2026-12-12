@@ -91,6 +91,9 @@ export function boardTaskFixture(overrides: Partial<BoardTaskWire> = {}): BoardT
     queue_place: null,
     artifacts: [],
     start_blocked_reason: null,
+    // Protocol 0.35.0: no issue links. An older desktop's row parses it as
+    // null; a test of that case overrides it.
+    issue_links: [],
     ...overrides,
   };
 }

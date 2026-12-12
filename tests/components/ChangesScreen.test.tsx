@@ -53,6 +53,7 @@ function seedLocatedTask(): void {
         showTaskLabels: true,
         showTaskPullRequests: true,
         showTaskArtifacts: true,
+        showTaskIssues: true,
         priorities: null,
       },
     },

@@ -121,6 +121,7 @@ function seedStores(): void {
         showTaskLabels: true,
         showTaskPullRequests: true,
         showTaskArtifacts: true,
+        showTaskIssues: true,
         priorities: null,
       },
     },
@@ -220,6 +221,7 @@ function seedTwoProjectBoards(): void {
         showTaskLabels: true,
         showTaskPullRequests: true,
         showTaskArtifacts: true,
+        showTaskIssues: true,
         priorities: null,
       },
       'project-2': {
@@ -251,6 +253,7 @@ function seedTwoProjectBoards(): void {
         showTaskLabels: true,
         showTaskPullRequests: true,
         showTaskArtifacts: true,
+        showTaskIssues: true,
         priorities: null,
       },
     },
@@ -507,6 +510,48 @@ describe('TriageHomeScreen', () => {
 
       expect(screen.getByTestId('task-row-task-1-artifacts')).toHaveTextContent('Sign-in flow');
       expect(screen.getByTestId('task-row-task-1-pr')).toHaveTextContent('#42Open');
+    });
+
+    /**
+     * Task #185: the issue pill leads the row on an Agents card as on the
+     * Board, in its tracker's logo, and the pull request takes a second row.
+     * Mutation seen failing: `useCardLinks` building no issues ("Unable to
+     * find an element with testID: activity-row-sess-1-issues").
+     */
+    const ISSUE_LINKS: BoardTaskWire['issue_links'] = [
+      { url: 'https://github.com/example/repo/issues/212', tracker: 'github', display_id: '#212', title: 'Sign-in drops the return path' },
+      { url: 'https://linear.app/example/issue/ENG-48/x', tracker: 'linear', display_id: 'ENG-48', title: null },
+    ];
+
+    it('leads a session card\'s links with its issues, the pull request on a row of its own', async () => {
+      linkTaskOne({ ...LINKED_TASK_FIELDS, issue_links: ISSUE_LINKS });
+      await renderHome();
+
+      expect(screen.getByTestId('activity-row-sess-1-issues')).toHaveTextContent('Sign-in drops the return path');
+      expect(screen.getByTestId('activity-row-sess-1-issues-logo-mark')).toBeTruthy();
+      expect(screen.getByTestId('activity-row-sess-1-links-pr-row')).toBeTruthy();
+    });
+
+    it('links a sessionless card\'s issues too', async () => {
+      useActivityStore.getState().reset();
+      linkTaskOne({ ...LINKED_TASK_FIELDS, issue_links: ISSUE_LINKS, session_id: null, resumable: true });
+      await renderHome();
+
+      expect(screen.getByTestId('task-row-task-1-issues')).toHaveTextContent('Sign-in drops the return path');
+    });
+
+    /** Mutation seen failing: the Issues switch left out of `useCardLinks`' gate. */
+    it('hides the issue pill when the task\'s board turns the Issues switch off', async () => {
+      linkTaskOne({ ...LINKED_TASK_FIELDS, issue_links: ISSUE_LINKS });
+      useBoardStore.setState((state) => ({
+        boardsByProjectId: { ...state.boardsByProjectId, 'project-1': { ...state.boardsByProjectId['project-1'], showTaskIssues: false } },
+      }));
+      await renderHome();
+
+      expect(screen.queryByTestId('activity-row-sess-1-issues')).toBeNull();
+      expect(screen.queryByTestId('activity-row-sess-1-links-pr-row')).toBeNull();
+      expect(screen.getByTestId('activity-row-sess-1-artifacts')).toBeTruthy();
+      expect(screen.getByTestId('activity-row-sess-1-pr')).toBeTruthy();
     });
   });
 

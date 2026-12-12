@@ -1725,9 +1725,16 @@ switches leave the link row and the attachment count alone. Each card reads its 
 an older desktop sends neither key, the desktop default. The desktop raises no board event for its
 settings, so a change arrives with the next snapshot. The switches are the card's alone: an open
 task's details sheet draws both, as the desktop's task window does.
-Under the title row is the desktop's **link row** (kangentic #1317 and #1342, task #180): a task's
-artifacts and then its pull request, 22 dp pills that share the row equally, drawn by `CardLinkRow`
-and wired by `useCardLinks`. The pull request pill reads `#N | icon Word` in the desktop's
+Under the title row is the desktop's **link row** (kangentic #1317 and #1342, tasks #180, #184 and
+#185): a task's issue, its artifacts and then its pull request, 22 dp pills that share a row
+equally, drawn by `CardLinkRow` and wired by `useCardLinks`. At most two share a row, so with all
+three the pull request takes a second row of its own, as the desktop's `prOnOwnRow` does, and the
+card grows by one pill and the gap above it. The issue pill (protocol 0.35.0's `issue_links`, the desktop's `IssueChip`
+card variant) names the first issue by its title, or by its tracker's id when the desktop has no
+title for it, wears the tracker's logo, and carries a chevron when there are several. It opens one
+issue straight away and several as the Issues sheet. The id is drawn exactly as the desktop sends it,
+so a pull request in another repository, which the desktop links as an issue, reads `#12` on GitHub
+and Bitbucket and `!12` on GitLab and Azure DevOps. The pull request pill reads `#N | icon Word` in the desktop's
 `prCardPresentation` words and colors, and opens the PR through `Linking.openURL`, https only. The
 artifacts pill names the first artifact, opens a single one directly and several as the Artifacts
 sheet, and wears that artifact's tool logo (task #184, decision A1). The phone works the tool out
@@ -1740,10 +1747,11 @@ desktop does; the pull request pill keeps its own icon. A pill's touch area is 4
 one opens the card's own menu, and each link is also an accessibility action on the card, which
 VoiceOver reads as one node. The Agents feed and the Board draw the same row, as the desktop's board
 card does (task #184 reversed #180's pull-request-only Agents card); a completed card and a workflow
-canvas card draw no row. The desktop's Pull requests and Artifacts card switches (protocol 0.29.0's
-`showTaskPullRequests` and `showTaskArtifacts`) each hide their own pill. The differences from the
-desktop's row are forced: no linked-issue pill (not on the wire yet), and a state word that cuts
-short where the desktop measures its pill and drops it.
+canvas card draw no row. The desktop's Pull requests, Artifacts and Issues card switches (protocol
+0.33.0's `showTaskPullRequests`, `showTaskArtifacts` and `showTaskIssues`) each hide their own pill.
+A desktop older than 0.35.0 sends no issues, so its cards draw the row they drew before. The one
+difference from the desktop's row is forced: a state word that cuts short where the desktop measures
+its pill and drops it.
 A task with no session at all and nothing else in its footer shows the desktop's attachment count
 there: a faint 15 dp paperclip and the number (`AttachmentCountBar`, the desktop's
 `attachment_count > 0 && displayState.kind === 'none' && !idleFooter`). The phone keys it on the
@@ -1817,7 +1825,24 @@ backslash, whitespace or a control character is left out, because the OS openers
 differently from a string split (Chrome opens `evil.example` for `https://evil.example\@trusted.example`).
 At most the protocol's `BOARD_TASK_ARTIFACTS_WIRE_MAX` (20) are kept, which the parser does not
 enforce itself. A link the OS refuses reports through the handled-error door as
-`task-artifact-open`. The wire carries no platform, so there are no vendor logos.
+`task-artifact-open`. The wire carries no platform, so the logo is worked out from the link, as on
+the card.
+
+A task's **issues** (protocol 0.35.0's `BoardTaskWire.issue_links`, task #185) follow the same
+pattern, right after the artifacts as on the desktop's menu (`IssueKebabItems`, design decision
+B1). One issue is an "Open issue #212" row under its tracker's logo, with its title as the
+caption; several are one "Issues" row, captioned with their ids, which opens the `task-issues`
+form sheet: each issue's tracker logo, its id in gray, then its title on one line (a span inside
+one `Text`, since a second `Text` in a flex row measures narrow on Android). The hub keeps the row
+when the Issues switch hides the card's pill, as it does for the other links, and a completed
+task's hub has none. There is no Link issue or Edit issues row: the phone cannot change a task's
+issues. Issue links get the artifacts' checks (`openableIssues`): https only, an authority the
+openers read the same way, at most `BOARD_TASK_ISSUE_LINKS_WIRE_MAX` (20). Unlike an artifact, an
+issue names its tracker on the wire, and the phone maps that name to a logo only through a closed
+set of the seven trackers the protocol names. Any other string, `constructor` included, draws the
+plain link icon, because a wire string that indexed the marks table directly would find an
+inherited property and throw while rendering a card. A link the OS refuses reports as
+`task-issue-open`, apart from the artifacts' site.
 
 **A finished task's hub** (task #180) is its own list, the desktop's Done card menu: View
 conversation, View pull request, Move to column and Delete task. The hub and the Move sheet find the

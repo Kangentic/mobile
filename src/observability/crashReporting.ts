@@ -216,6 +216,7 @@ export type HandledErrorSite =
   | 'task-artifact-open'
   | 'task-automations'
   | 'task-delete'
+  | 'task-issue-open'
   | 'task-move';
 
 /**

@@ -56,6 +56,7 @@ export function seedCommandTerminalBoard({
         showTaskLabels: true,
         showTaskPullRequests: true,
         showTaskArtifacts: true,
+        showTaskIssues: true,
         priorities: null,
       },
     },

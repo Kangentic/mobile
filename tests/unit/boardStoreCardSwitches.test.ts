@@ -1,14 +1,17 @@
 /**
- * boardStore's protocol 0.29.0 share: the desktop's Settings > Task > Cards
- * switches, from the board snapshot.
+ * boardStore's share of the desktop's Settings > Task > Cards switches, from
+ * the board snapshot: Priority and Labels (protocol 0.29.0), then Pull
+ * requests, Artifacts and Issues (0.33.0).
  *
  * Mutations seen failing: the ingest's `?? true` turned into `=== true` (the
  * absent case stored false), and either selector's fallback turned to false
- * (the no-board cases).
+ * (the no-board cases). For Issues (task #185): the ingest storing a constant
+ * true, and `selectShowTaskIssues` reading `showTaskArtifacts`.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   selectShowTaskArtifacts,
+  selectShowTaskIssues,
   selectShowTaskLabels,
   selectShowTaskPriority,
   selectShowTaskPullRequests,
@@ -21,13 +24,14 @@ interface CardSwitches {
   showTaskLabels?: boolean;
   showTaskPullRequests?: boolean;
   showTaskArtifacts?: boolean;
+  showTaskIssues?: boolean;
 }
 
 function applySwitches(projectId: string, fields: CardSwitches): void {
   useBoardStore.getState().applyBoardSnapshot(boardSnapshotFixture({ projectId, tasks: [], ...fields }));
 }
 
-describe('boardStore and the 0.29.0 card switches', () => {
+describe('boardStore and the card switches', () => {
   beforeEach(() => {
     useBoardStore.getState().reset();
   });
@@ -37,6 +41,7 @@ describe('boardStore and the 0.29.0 card switches', () => {
     ['showTaskLabels', selectShowTaskLabels],
     ['showTaskPullRequests', selectShowTaskPullRequests],
     ['showTaskArtifacts', selectShowTaskArtifacts],
+    ['showTaskIssues', selectShowTaskIssues],
   ] as const)('%s', (field, select) => {
     it.each([
       ['true as true', true, true],

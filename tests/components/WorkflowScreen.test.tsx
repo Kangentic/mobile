@@ -133,6 +133,7 @@ function seedBoard(workflowState = 'running', swimlaneOf: Record<string, string>
         showTaskLabels: true,
         showTaskPullRequests: true,
         showTaskArtifacts: true,
+        showTaskIssues: true,
         priorities: null,
       },
     },
