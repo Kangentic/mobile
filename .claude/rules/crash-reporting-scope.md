@@ -259,7 +259,10 @@ adopted:
   it, and the correction is kept in `crashReporting.ts` beside the option.)
 - **Screenshots, view hierarchy and Session Replay.** Screen content, which is session content.
 - **`enableJsHangTracking`.** Experimental, and it would not have helped: MOBILE-H's JS thread
-  was idle in its run loop while the main thread laid out text.
+  was idle in its run loop while the main thread laid out text. Since @sentry/react-native 8.38.0
+  the option exists on Android too (a Hermes sampler thread and a JS-queue ping, still
+  experimental and opt-in, read from the release notes in task #190), so its arrival there is not
+  a new reason to reopen this.
 - **The SDK's own navigation integration** (`reactNavigationIntegration` /
   `expoRouterIntegration`). It would have recorded route names with no code of ours, and read
   from 8.34.0 it does emit templates. But its `navigation` breadcrumb's contents belong to the
@@ -309,7 +312,24 @@ different strengths of evidence, kept apart on purpose (see
   same result; the developer guide has both sets. At 8.37.0 (task #168) the delivered events were
   repeated on Android only (sentry-android 8.66.0): the same tags and trail, and one new key, a
   random `parent_span_id` in the native trace context. The native source reads were not repeated
-  at 8.37.0, and iOS was not run.
+  at 8.37.0, and iOS was not run. At 8.39.0 (task #190; sentry-cocoa 9.37.0, sentry-android
+  8.67.0) the React Native package's half was re-read in the installed 8.39.0 and held:
+  `dist/js/sdk.js` still calls `enableSyncToNative` on the global and isolation scopes only, and
+  `RNSentryStart.java` still passes `maxBreadcrumbs` and `enableNdkScopeSync` to the Android SDK
+  (that file is not in the 8.37.0 to 8.39.0 compare; `sdk.tsx` and `options.ts` are). The default
+  integration list is unchanged (`integrations/default.ts` is not in the compare, and
+  `crashReporting.test.ts` still passes). **The sentry-cocoa lines cited above were NOT re-read
+  at 9.37.0** (`Options+Dictionary.swift`, `SentryHangTrackingIntegration` and the
+  watchdog-termination restore), and the sentry-cocoa 9.36.0 to 9.37.0 and sentry-java 8.66.0 to
+  8.67.0 compares were not opened. That matters more than usual, because sentry-cocoa 9.36.1
+  changed breadcrumb handling in exactly this area (a scope applied with more crumbs than
+  `maxBreadcrumbs` now keeps the newest; read from its release notes only). No delivered event
+  has been read at 8.39.0 on either platform yet. When the Android readback is repeated, know that
+  getsentry/sentry-react-native#7209 reports a native crash on the Expo host handler's path (the
+  path this app's native crash row takes) can be lost because the handler rethrows without a
+  flush: relaunch once and record a missing or one-launch-late event before calling it a
+  failure. Its fix, #7212, is in no release yet (8.39.0 is the latest), and the handler is
+  unchanged since 8.37.0, so the move neither adds nor worsens that gap.
 - **Observed on a delivered event** (2026-11-18; the crash reporting section of
   `docs/developer-guide.md` has the runs, the event times and the trails): a native crash on
   Android (the Java uncaught path) and on the iOS simulator each carried `screen`, `lens` and
