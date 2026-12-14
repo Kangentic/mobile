@@ -753,6 +753,24 @@ describe('ComposerBar', () => {
       expect(sendIsDisabled()).toBe(false);
     });
 
+    // Mutation seen failing: settleShownSend reading the draft's ready uploads at settle in place of the ones captured at Send.
+    it('clears and counts only the chips that rode the send, not one picked during the wait', async () => {
+      seedChat();
+      const [sentLocalId] = useAttachmentStore.getState().addPicked('sess-1', 'project-1', 'hold', [PICKED]);
+      useAttachmentStore.getState().update(sentLocalId ?? '', { status: 'ready', uploadId: 'upload-1', finished: true });
+      await renderAndSend('now check the tests', { projectId: 'project-1', available: true });
+
+      await act(() => {
+        const [laterLocalId] = useAttachmentStore.getState().addPicked('sess-1', 'project-1', 'hold', [PICKED]);
+        useAttachmentStore.getState().update(laterLocalId ?? '', { status: 'ready', uploadId: 'upload-2', finished: true });
+      });
+      await showInChat('now check the tests');
+
+      expect(mockClearSentAttachments).toHaveBeenCalledTimes(1);
+      expect(mockClearSentAttachments).toHaveBeenCalledWith('sess-1', ['upload-1'], 'hold');
+      expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('message_sent', { dictated: false, attachments: 1 });
+    });
+
     /** Mutation seen failing: the watch's first check dropped, leaving only the subscription. */
     it('settles at once when the chat showed the message before the timeout landed', async () => {
       seedChat();
