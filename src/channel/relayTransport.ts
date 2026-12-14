@@ -248,22 +248,19 @@ export class RelayTransport implements RedialableTransport, DialObservableTransp
   private abandonSocket(): void {
     if (!this.socket) return;
     this.detachSocket();
-    if (this.pendingDialReject) {
-      const rejectPending = this.pendingDialReject;
-      this.pendingDialReject = null;
-      rejectPending(new Error('Relay connection abandoned by a forced redial'));
-    }
+    this.rejectPendingDial('Relay connection abandoned by a forced redial');
   }
 
   /**
    * Takes the current socket's handlers off FIRST and only then closes it.
    * A WebSocket's close handshake is asynchronous, so a socket closed with its
    * handlers still attached can go on firing after this returns: a late
-   * onmessage hands its frames to whoever listens to this transport NOW, and
-   * a late onclose nulls the socket the next dial installs and arms a
+   * onmessage hands its frames to whoever listens to this transport NOW, a
+   * late onopen moves a transport its caller closed to 'connected', and a
+   * late onclose nulls the socket the next dial installs and arms a
    * reconnect on top of it (the two-live-sockets case redialNow describes).
-   * Both close() and the forced redial come through here; each keeps its own
-   * pending-dial rejection.
+   * Both close() and the forced redial come through here, and each then
+   * rejects its pending dial with its own message (rejectPendingDial).
    */
   private detachSocket(): void {
     const detached = this.socket;
@@ -278,6 +275,17 @@ export class RelayTransport implements RedialableTransport, DialObservableTransp
       // best-effort
     }
     this.socket = null;
+  }
+
+  /**
+   * Rejects the promise of a dial that has not opened yet. A no-op when no
+   * dial is pending (it opened, or it has already settled).
+   */
+  private rejectPendingDial(message: string): void {
+    const rejectPending = this.pendingDialReject;
+    if (!rejectPending) return;
+    this.pendingDialReject = null;
+    rejectPending(new Error(message));
   }
 
   private dial(): Promise<void> {
@@ -410,11 +418,12 @@ export class RelayTransport implements RedialableTransport, DialObservableTransp
   }
 
   /**
-   * Closes the transport and stops its reconnects until a later connect(). The socket's
-   * handlers come off before it is closed (detachSocket), so nothing it fires
-   * during its asynchronous close handshake reaches this instance: not a late
-   * frame, and not a late onclose that would null the socket a following
-   * connect() installs and arm a reconnect beside it.
+   * Closes the transport and stops its reconnects until a later connect().
+   * The socket's handlers come off before it is closed (detachSocket), so
+   * nothing it fires during its asynchronous close handshake reaches this
+   * instance: not a late frame, not a late open, and not a late onclose that
+   * would null the socket a following connect() installs and arm a
+   * reconnect beside it.
    */
   close(): void {
     this.explicitlyClosed = true;
@@ -424,11 +433,7 @@ export class RelayTransport implements RedialableTransport, DialObservableTransp
     }
     this.detachSocket();
     this.setState('closed');
-    if (this.pendingDialReject) {
-      const rejectPending = this.pendingDialReject;
-      this.pendingDialReject = null;
-      rejectPending(new Error('Relay connection closed before it opened'));
-    }
+    this.rejectPendingDial('Relay connection closed before it opened');
   }
 
   onFrame(listener: (frame: Uint8Array) => void): Unsubscribe {

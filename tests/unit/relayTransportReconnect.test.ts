@@ -304,12 +304,12 @@ describe('RelayTransport reconnect ladder', () => {
    * opened) must reject the promise `connect()` handed the caller, not leave
    * it hanging forever. The force test above starts from an already OPEN
    * socket (`connectAndOpen()`), so `pendingDialReject` is already null by
-   * the time it kicks and the rejection branch inside `abandonSocket()` is
-   * never reached. This test starts the kick before `onopen` ever fires, so
-   * that branch is the one actually exercised.
+   * the time it kicks and the rejection inside `abandonSocket()` is a no-op.
+   * This test starts the kick before `onopen` ever fires, so that rejection
+   * is the one actually exercised.
    *
-   * Mutation seen failing: deleting the `if (this.pendingDialReject) { ... }`
-   * block from `abandonSocket()` left `connecting` permanently unsettled -
+   * Mutation seen failing: deleting the `rejectPendingDial(...)` call from
+   * `abandonSocket()` left `connecting` permanently unsettled -
    * the awaited rejection below never resolved and the test failed on
    * vitest's own "Test timed out in 5000ms" rather than an assertion.
    */
@@ -757,5 +757,41 @@ describe('RelayTransport close() detaches its socket', () => {
     secondSocket.message(new Uint8Array([0xbe, 0xef]));
     expect(received).toEqual([[0xbe, 0xef]]);
     transport.close();
+  });
+
+  /**
+   * A socket closed while still CONNECTING can still report an open that was
+   * already on its way when close() ran, because the close is asynchronous
+   * (on React Native it crosses to native code). onopen does not check
+   * the explicit-close flag, so a late one would reset the backoff and move a
+   * transport the caller closed to 'connected', with `socket` already null, so
+   * send() would throw on a transport that reads as live. The handler has to
+   * be off the socket, not merely unreachable in practice. The dial's own
+   * promise settles with the close, and no reconnect is armed.
+   *
+   * Mutation seen failing: deleting `detached.onopen = null;` from
+   * detachSocket() fails the first assertion after the late open (expected
+   * 'connected' to be 'closed').
+   */
+  it('ignores the closed socket\'s late onopen when it was closed while still connecting', async () => {
+    const transport = createTransport();
+    const connecting = transport.connect();
+    const rejected = expect(connecting).rejects.toThrow('Relay connection closed before it opened');
+    const firstSocket = latestSocket();
+
+    transport.close();
+    expect(firstSocket.closeCalls).toBe(1);
+    expect(transport.state).toBe('closed');
+
+    // The handshake finishes only now, as a real socket's can after close().
+    firstSocket.open();
+
+    expect(transport.state).toBe('closed');
+    expect(() => transport.send(new Uint8Array([1]))).toThrow();
+    await rejected;
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(socketCount()).toBe(1);
+    expect(transport.state).toBe('closed');
   });
 });
