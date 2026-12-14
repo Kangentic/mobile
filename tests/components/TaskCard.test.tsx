@@ -15,7 +15,7 @@ import {
   GitPullRequest,
   GitPullRequestClosed,
   GitPullRequestDraft,
-  Link2,
+  LinkHorizontal,
   LoaderCircle,
 } from 'lucide-react-native';
 import { ThemeProvider } from '@/components';
@@ -883,14 +883,14 @@ describe('TaskCard', () => {
       const pill = screen.getByTestId(`${BASE_TEST_ID}-artifacts`);
       expect(screen.getByTestId(`${BASE_TEST_ID}-artifacts-logo-mark`)).toBeTruthy();
       expect(screen.queryByTestId(`${BASE_TEST_ID}-artifacts-logo-link`)).toBeNull();
-      expect(lucideGlyphs(pill, Link2)).toHaveLength(0);
+      expect(lucideGlyphs(pill, LinkHorizontal)).toHaveLength(0);
       expect(getLucideGlyph(screen.getByTestId(`${BASE_TEST_ID}-pr`), GitPullRequest)).toBeTruthy();
     });
 
     it('wears the plain link icon for a site with no logo', async () => {
       await renderTaskCard({ links: { issues: null, pullRequest: null, artifacts: { firstName: 'Notes', firstPlatformId: null, count: 1, onOpen: jest.fn() } } });
       expect(screen.queryByTestId(`${BASE_TEST_ID}-artifacts-logo-mark`)).toBeNull();
-      expect(lucideGlyphs(screen.getByTestId(`${BASE_TEST_ID}-artifacts-logo-link`), Link2)).toHaveLength(1);
+      expect(lucideGlyphs(screen.getByTestId(`${BASE_TEST_ID}-artifacts-logo-link`), LinkHorizontal)).toHaveLength(1);
     });
 
     it('draws the artifacts before the pull request, as the desktop does, each an equal share', async () => {
@@ -998,7 +998,7 @@ describe('TaskCard', () => {
 
         await renderTaskCard({ links: { issues: issueLinks({ firstPlatformId: null }), pullRequest: null, artifacts: null } });
         expect(screen.queryByTestId(`${BASE_TEST_ID}-issues-logo-mark`)).toBeNull();
-        expect(lucideGlyphs(screen.getByTestId(`${BASE_TEST_ID}-issues-logo-link`), Link2)).toHaveLength(1);
+        expect(lucideGlyphs(screen.getByTestId(`${BASE_TEST_ID}-issues-logo-link`), LinkHorizontal)).toHaveLength(1);
       });
 
       it('tells a screen reader the issue and its title, or how many there are', async () => {

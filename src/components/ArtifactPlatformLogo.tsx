@@ -1,7 +1,7 @@
 import React from 'react';
 import { View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
-import { Link2 } from 'lucide-react-native';
+import { LinkHorizontal } from 'lucide-react-native';
 import { ARTIFACT_PLATFORM_MARKS } from '@/lib/artifactPlatformMarks';
 
 export interface ArtifactPlatformLogoProps {
@@ -34,7 +34,7 @@ export function ArtifactPlatformLogo({ platformId, size, color, testID }: Artifa
   if (mark === undefined) {
     return (
       <View testID={testID === undefined ? undefined : `${testID}-link`}>
-        <Link2 size={size} color={color} />
+        <LinkHorizontal size={size} color={color} />
       </View>
     );
   }
