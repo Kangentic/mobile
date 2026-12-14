@@ -493,6 +493,67 @@ describe('FileDiffScreen', () => {
         expect(sendIsDisabled()).toBe(true);
       });
 
+      // Mutation seen failing: DiffCommentBar calls useUnansweredSend(title === null ? null : sessionId, landComment), so the wait is lost while the bar is away.
+      it('settles a comment the chat shows while the bar is away', async () => {
+        const sentMessage = await sendUnanswered();
+        await fireEvent.press(screen.getByTestId('diff-comment-close'));
+        expect(screen.queryByTestId('diff-comment-bar')).toBeNull();
+
+        await showInChat(sentMessage);
+
+        expect(mockTrackAnalyticsEvent).toHaveBeenCalledTimes(1);
+        expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('message_sent', { dictated: false, attachments: 0 });
+        await tapRow(2);
+        expect(screen.getByTestId('diff-comment-input').props.value).toBe('');
+        expect(screen.queryByTestId('diff-comment-note')).toBeNull();
+      });
+
+      // Mutation seen failing: `unansweredWait.clear();` removed from DiffCommentBar's send.
+      it('counts a comment once when a later one lands and the earlier unanswered one then shows in the chat', async () => {
+        jest.useFakeTimers();
+        const firstMessage = await sendUnanswered();
+        await act(() => {
+          jest.advanceTimersByTime(SEND_CHAT_WAIT_MS);
+        });
+        jest.mocked(sendUserMessage).mockResolvedValueOnce(undefined);
+
+        await act(async () => {
+          await fireEvent.press(screen.getByTestId('diff-comment-send'));
+        });
+        expect(mockTrackAnalyticsEvent).toHaveBeenCalledTimes(1);
+        expect(screen.queryByTestId('diff-comment-bar')).toBeNull();
+
+        await showInChat(firstMessage);
+
+        expect(mockTrackAnalyticsEvent).toHaveBeenCalledTimes(1);
+      });
+
+      // Mutation seen failing: `const baselineIndex = unansweredWait.baselineFor(sessionId);` moved into the timeout branch, just before hold.
+      it('settles at once when the chat showed the comment before the timeout landed', async () => {
+        useTranscriptStore.getState().retainSession('sess-1');
+        useTranscriptStore
+          .getState()
+          .applyWindow('sess-1', { revision: 1, totalEntries: EARLIER_ENTRIES.length, startIndex: 0, entries: EARLIER_ENTRIES });
+        let rejectSend: (error: Error) => void = () => undefined;
+        jest.mocked(sendUserMessage).mockReturnValueOnce(
+          new Promise<void>((_resolve, reject) => {
+            rejectSend = reject;
+          }),
+        );
+        await renderDiff();
+        await tapRow(2);
+        await writeAndSend('Why two?');
+        const sentMessage = jest.mocked(sendUserMessage).mock.calls[0][1];
+        await showInChat(sentMessage);
+
+        await act(async () => {
+          rejectSend(timeout);
+        });
+
+        expect(screen.queryByTestId('diff-comment-bar')).toBeNull();
+        expect(mockTrackAnalyticsEvent).toHaveBeenCalledTimes(1);
+      });
+
       it('says the comment failed and lets Send work again once the wait is over', async () => {
         jest.useFakeTimers();
         await sendUnanswered();

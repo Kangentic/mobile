@@ -360,9 +360,11 @@ function collapseWhitespace(text: string): string {
 /**
  * Whether the chat shows a message the desktop never answered for (Sentry
  * MOBILE-T, task #188): a `user` entry at or past `baselineIndex`, the
- * session's `totalEntries` when Send was pressed, whose text ends with what
- * was sent. "Ends with", because the desktop pastes a sent file's path ahead
- * of the text. A send of files alone matches any new `user` entry.
+ * session's `totalEntries` when Send was pressed, whose text is what was sent
+ * or ends with it after a space. "Ends with", because the desktop pastes a
+ * sent file's path and one space ahead of the text; after a space, so a short
+ * reply ("ok") never settles on an entry that only ends in its letters
+ * ("book"). A send of files alone matches any new `user` entry.
  *
  * Only the loaded window can be seen, so an entry above it never matches and
  * the composer falls back to its failure line. Never the activity feed's
@@ -380,7 +382,9 @@ export function selectSentMessageShown(
   for (let position = Math.max(0, sent.baselineIndex - session.startIndex); position < session.entries.length; position += 1) {
     const entry = session.entries[position];
     if (entry?.kind !== 'user') continue;
-    if (sentText.length === 0 || collapseWhitespace(entry.text).endsWith(sentText)) return true;
+    if (sentText.length === 0) return true;
+    const entryText = collapseWhitespace(entry.text);
+    if (entryText === sentText || entryText.endsWith(` ${sentText}`)) return true;
   }
   return false;
 }

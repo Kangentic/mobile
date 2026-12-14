@@ -890,7 +890,7 @@ describe('ComposerBar', () => {
       expect(mockTrackAnalyticsEvent).toHaveBeenCalledTimes(1);
     });
 
-    // Mutation seen failing: setChatWaitOver(false) removed from the start of sendText.
+    // Mutation seen failing: setWaitOver(false) removed from both useUnansweredSend's clear and its hold (either alone still passes).
     it('holds Send and waits again when a send is pressed after the wait is over and is not answered either', async () => {
       jest.useFakeTimers();
       seedChat();
@@ -914,7 +914,7 @@ describe('ComposerBar', () => {
       expect(sendIsDisabled()).toBe(false);
     });
 
-    // Mutation seen failing: setUnansweredSend(null) removed from the start of sendText.
+    // Mutation seen failing: clearUnansweredWait() removed from the start of sendText.
     it('counts a message once when a later send lands and the earlier unanswered one then shows in the chat', async () => {
       jest.useFakeTimers();
       seedChat();
@@ -932,13 +932,72 @@ describe('ComposerBar', () => {
       expect(mockTrackAnalyticsEvent).toHaveBeenCalledTimes(1);
     });
 
+    // Mutation seen failing: `heldSessionIdRef.current = null;` removed from useUnansweredSend's clear (the press drops silently).
+    it('sends the next message once the chat has shown the unanswered one', async () => {
+      seedChat();
+      await renderAndSend('hello agent');
+      await showInChat('hello agent');
+      mockSendUserMessage.mockResolvedValueOnce(undefined);
+
+      await fireEvent.changeText(screen.getByTestId('composer-input'), 'and the docs');
+      await pressSend();
+
+      expect(mockSendUserMessage).toHaveBeenCalledTimes(2);
+      expect(mockSendUserMessage).toHaveBeenLastCalledWith('sess-1', 'and the docs', []);
+    });
+
+    // Mutation seen failing: `heldSessionIdRef.current = null;` removed from useUnansweredSend's clear (the auto-send drops silently).
+    it("lets dictation's auto-send send once the chat has shown the unanswered message", async () => {
+      seedChat();
+      await renderAndSend('hello agent');
+      await showInChat('hello agent');
+      mockSendUserMessage.mockResolvedValueOnce(undefined);
+      await fireEvent.press(screen.getByTestId('composer-mic'));
+      const latestCall = mockUseDictation.mock.calls.at(-1);
+      if (latestCall === undefined) throw new Error('useDictation was never called');
+
+      await act(() => {
+        latestCall[0].onFinalResult('and the tests');
+      });
+
+      expect(mockSendUserMessage).toHaveBeenCalledTimes(2);
+      expect(mockSendUserMessage).toHaveBeenLastCalledWith('sess-1', 'and the tests', []);
+    });
+
+    // Mutation seen failing: settleShownSend's recordLandedSend(shownSend) replaced by recordLandedSend({ ...shownSend, dictated: dictatedRef.current }).
+    it('counts a message as dictated from what Send captured, though the field was emptied before the chat showed it', async () => {
+      useSettingsStore.setState({ dictationMode: 'manual-send' });
+      seedChat();
+      await render(
+        <ThemeProvider>
+          <ComposerBar sessionId="sess-1" />
+        </ThemeProvider>,
+      );
+      await fireEvent.press(screen.getByTestId('composer-mic'));
+      const latestCall = mockUseDictation.mock.calls.at(-1);
+      if (latestCall === undefined) throw new Error('useDictation was never called');
+      await act(() => {
+        latestCall[0].onFinalResult('hello agent');
+      });
+      expect(mockSendUserMessage).not.toHaveBeenCalled();
+      await pressSend();
+      expect(mockSendUserMessage).toHaveBeenCalledTimes(1);
+
+      // Emptying the field resets the live dictated flag; the capture at Send must win.
+      await fireEvent.changeText(screen.getByTestId('composer-input'), '');
+      await showInChat('hello agent');
+
+      expect(mockTrackAnalyticsEvent).toHaveBeenCalledTimes(1);
+      expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('message_sent', { dictated: true, attachments: 0 });
+    });
+
     /**
      * The guard holds only the session that sent. A send from the session the
      * composer moved to goes out, and it ends the old session's wait (one wait
      * at a time), so going back shows no note and holds nothing.
      *
-     * Mutation seen failing: the guard changed to
-     * `if (heldSessionIdRef.current !== null) return;`.
+     * Mutation seen failing: useUnansweredSend's isHeld changed to
+     * `heldSessionIdRef.current !== null`, holding every session.
      */
     it("sends from another session while one session's send is unanswered, and ends the old wait", async () => {
       seedChat();

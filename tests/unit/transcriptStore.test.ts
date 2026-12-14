@@ -316,6 +316,32 @@ describe('selectSentMessageShown', () => {
     expect(shown('now check the tests')).toBe(true);
   });
 
+  /**
+   * A short reply ends many unrelated messages' letters: one typed on the
+   * desktop after Send ("book") must not settle the phone's "ok", or its draft
+   * is emptied and counted as sent when it may never have arrived.
+   *
+   * Mutation seen failing: the match back to a bare endsWith(sentText).
+   */
+  it('matches what was sent only as whole words at the end of the entry', () => {
+    useTranscriptStore
+      .getState()
+      .applyWindow('sess-1', windowPayload(2, 3, 0, [...EARLIER_ENTRIES, userEntryFixture({ uuid: 'entry-user-2', text: 'book' })]));
+    expect(shown('ok')).toBe(false);
+
+    useTranscriptStore
+      .getState()
+      .applyWindow('sess-1', windowPayload(3, 4, 0, [...EARLIER_ENTRIES, userEntryFixture({ uuid: 'entry-user-2', text: 'book' }), userEntryFixture({ uuid: 'entry-user-3', text: '[Image #1] ok' })]));
+    expect(shown('ok')).toBe(true);
+  });
+
+  it('matches an entry that is exactly what was sent', () => {
+    useTranscriptStore
+      .getState()
+      .applyWindow('sess-1', windowPayload(2, 3, 0, [...EARLIER_ENTRIES, userEntryFixture({ uuid: 'entry-user-2', text: 'ok' })]));
+    expect(shown('ok')).toBe(true);
+  });
+
   // Mutation seen failing: collapseWhitespace(sent.text) replaced with sent.text in selectSentMessageShown.
   it('collapses the spacing of what was sent, not only the entry, before comparing', () => {
     useTranscriptStore
