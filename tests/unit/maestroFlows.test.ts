@@ -122,6 +122,33 @@ describe('maestro flows', () => {
     expect(total).toBeGreaterThanOrEqual(6);
   });
 
+  /**
+   * The mock session's row sits in a card whose link pills are at its centre,
+   * and a tap there opens the browser instead of the session. The store capture
+   * taps a point on the title line, and the crash probes were missed once when
+   * that point moved. The store capture stays the source: every other tap on the
+   * row must carry the same `point:`.
+   */
+  const ROW_TAP = /id:\s*"activity-row-mock-session-1"[ \t]*\n(?:[ \t]*#[^\n]*\n)*(?:[ \t]*point:\s*"([^"]*)")?/g;
+
+  function rowTapPoints(file: string): (string | null)[] {
+    return [...readFileSync(file, 'utf8').matchAll(ROW_TAP)].map((match) => match[1] ?? null);
+  }
+
+  it('taps the mock session row at the store capture\'s point in every flow', () => {
+    const storeCapture = files.find((file) => file.replace(/\\/g, '/').endsWith('.maestro/screenshots/store-capture.yaml'));
+    expect(storeCapture, 'store-capture.yaml is the source of the row tap point').toBeDefined();
+    const [sourcePoint] = rowTapPoints(storeCapture ?? '');
+    expect(sourcePoint, 'store-capture.yaml taps the row at a point').not.toBeNull();
+
+    const taps = files.flatMap((file) => rowTapPoints(file).map((point) => ({ file, point })));
+    // Without this, a renamed id turns the check into one that finds nothing.
+    expect(taps.length).toBeGreaterThanOrEqual(3);
+    for (const tap of taps) {
+      expect(tap.point, `${tap.file} taps the mock session row off the store capture's point`).toBe(sourcePoint);
+    }
+  });
+
   it.each(files)('%s waits at least 45s for the session screen', (file) => {
     // That screen mounts all three panes at once, terminal WebView included.
     // 20s held only on a warm emulator: it passed every warm run and failed
