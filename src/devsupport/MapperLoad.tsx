@@ -29,7 +29,8 @@ const MOUNT_REPORT_DEBOUNCE_MS = 500;
  * walked the registered set, and no measurable cost on 4.7.1 (task #102;
  * motion-conventions.md). That used to say 4.7.1 removed the loop; it did not,
  * the native re-arm ran through 4.7.2 and 4.8.0 is the first version without
- * it (task #168). 4.8.0 is not yet measured. Re-run it on a Reanimated bump.
+ * it (task #168). Neither 4.8.0 nor 4.8.1 (task #190) is measured yet. Re-run
+ * it on a Reanimated bump.
  *
  * It SUBSCRIBES to the variant. It used to read it at render time, so a switch
  * reached only rows that happened to re-render (the feed's rows are memoized):

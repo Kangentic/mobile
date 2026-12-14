@@ -72,9 +72,9 @@ Tab switches never slide: peers are not a hierarchy.
   `shouldRemoveView` / `EXITING` branch, which 4.7.0 left in place when it made the new
   layout-animations engine the default; 4.8.0 changed the file, but read at 4.8.0 the exiting view
   is still removed only in that finished callback, and 4.8.1 does not touch the file: it is not
-  in the 4.8.0...4.8.1 compare), so a lost frame leaves the banner or veil on screen. If one of those is ever reported stuck
-  after a resume, start here, and ask whether the spinners still turned: a dead frame loop
-  freezes all of them at once.
+  in the 4.8.0...4.8.1 compare), so a lost frame leaves the banner or veil on screen. If one of
+  those is ever reported stuck after a resume, start here, and ask whether the spinners still
+  turned: a dead frame loop freezes all of them at once.
 - **The ENTERING mirror has been observed, and it is why a covering surface arrives opaque.**
   A fade-in's first write is opacity 0. On paired E2E run 37559159800 (Reanimated 4.7.1,
   2026-10-07) the session swap veil sat mounted at its full pane box while Android reported it

@@ -1204,16 +1204,18 @@ SDK 58 (task #140) mapped `react-native-webview` 14.0.1, `react-native-screens` 
 with the mapping. It mapped `react-native-reanimated` 4.7.1 as well, and that hold came out with
 them, then came back one patch later: task #151 took 4.7.2 for an Android entering-animation fix.
 Task #168 moved it one minor past the mapping to 4.8.0 for an Android launch crash fix that 4.7.2
-lacks, together with `react-native-worklets` 0.14.0, because 4.8.x accepts only 0.14.x, and task
-#190 took the 4.8.1 and 0.14.1 patches (their rows below). The next SDK maps the 4.8 and 0.14 lines: SDK 59's
-beta (59.0.1 on npm's `next` tag, its `bundledNativeModules.json` read 2026-12-14) maps
-`react-native-reanimated` 4.8.1, `react-native-worklets` 0.14.1 and `react-native-gesture-handler`
-`~3.5.1` exactly, so that SDK should end those three holds. It still maps `@sentry/react-native`
-`~8.28.1`, so that hold outlives it. `react-native-get-random-values`, now `~2.1.0`, came out too: SDK 58 does not map it at all, so its entry silenced nothing. `@shopify/flash-list`'s
-hold ended in task #168: SDK 58's `~2.3.2` accepts the 2.3.3 it held, so it is an ordinary mapped
-`~2.3.2` dependency again. Its row had said the app sets no `drawDistance`, which was wrong
-(`ConversationTab.tsx` sets one), so 2.3.3's fix for blank rows at a small `drawDistance` (#2510)
-does reach the conversation feed: read from the release notes, not measured. The rows below are
+lacks, together with `react-native-worklets` 0.14.0, because 4.8.x accepts only 0.14.x, and
+task #190 took the 4.8.1 and 0.14.1 patches (their rows below). The next SDK maps the 4.8 and
+0.14 lines: SDK 59's beta (59.0.1 on npm's `next` tag, its `bundledNativeModules.json` read
+2026-12-14) maps `react-native-reanimated` 4.8.1, `react-native-worklets` 0.14.1 and
+`react-native-gesture-handler` `~3.5.1` exactly, so that SDK should end those three holds. It
+still maps `@sentry/react-native` `~8.28.1`, so that hold outlives it.
+`react-native-get-random-values`, now `~2.1.0`, came out too: SDK 58 does not map it at all, so
+its entry silenced nothing. `@shopify/flash-list`'s hold ended in task #168: SDK 58's `~2.3.2`
+accepts the 2.3.3 it held, so it is an ordinary mapped `~2.3.2` dependency again. Its row had
+said the app sets no `drawDistance`, which was wrong (`ConversationTab.tsx` sets one), so 2.3.3's
+fix for blank rows at a small `drawDistance` (#2510) does reach the conversation feed: read from
+the release notes, not measured. The rows below are
 ahead of SDK 58's mapping on purpose: check each at the next SDK, and remove the entry in the same
 change that vets the version it maps. "Measured" in the last column refers to the release-build
 A/B under "Dependency refresh, 2026-10 (task #102)" below; everything else is read from the release
