@@ -5398,6 +5398,12 @@ CMake invocations. Every ABI's `metadata_generation_command.txt` for reanimated 
 `[ENABLE_SHARED_ELEMENT_TRANSITIONS:false]`, so the static flag still reaches 4.8.1's build.
 `expo-modules-core`'s `expo-modules-worklets` target compiled its adapter sources (`Worklet.cpp`,
 `WorkletRuntimeInstaller.cpp` and the rest) for every ABI against the worklets 0.14.1 headers.
+The bundle still carries Sentry's debug ID after the refresh moved `@sentry/react-native`'s Metro
+from 0.87.3 to 0.88.2, the one the Expo bundler runs: the Hermes bundle holds `_sentryDebugIds`
+and one `sentry-dbid-` ID, and `index.android.bundle.packager.map` has the same ID as its
+`debugId`. The composed map has none here, by design: `copy-debugid.js` runs inside Sentry's
+Gradle upload task, which `app.config.ts` registers only when `SENTRY_AUTH_TOKEN` is set, so the
+uploaded map is proven by the CI crash-test run, not here.
 
 **Sentry's reflected members survive R8 (read from the build's output).** 8.38.0 registers
 `RNSentryBeforeDestroyListener`, which reaches React Native by reflection, and ships a consumer keep
