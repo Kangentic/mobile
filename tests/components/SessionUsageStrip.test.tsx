@@ -326,14 +326,56 @@ describe('SessionUsageStrip fold', () => {
     expect(screen.getByTestId('session-usage-percent')).toBeTruthy();
   });
 
-  it('folds nothing while the effort pill is the one piece not yet measured', async () => {
+  /** Layout events land one at a time, so each piece is missing for a moment with the strip already measured. */
+  it.each([
+    ['model pill', 'session-usage-model-pill'],
+    ['effort pill', 'session-usage-effort-pill'],
+    ['copy of the tokens', 'session-usage-tokens-measure'],
+    ['copy of the percent', 'session-usage-percent-measure'],
+  ])('folds nothing while the %s is the one piece not yet measured', async (_name, unmeasured) => {
     await renderStrip({ onPress: jest.fn() });
-    await layout('session-usage-model-pill', 80);
-    await layout('session-usage-tokens-measure', 64);
-    await layout('session-usage-percent-measure', 22);
+    const pieces: [string, number][] = [
+      ['session-usage-model-pill', 80],
+      ['session-usage-effort-pill', 60],
+      ['session-usage-tokens-measure', 64],
+      ['session-usage-percent-measure', 22],
+    ];
+    for (const [testID, width] of pieces) {
+      if (testID !== unmeasured) await layout(testID, width);
+    }
     await layout('session-usage-strip', 250);
 
     expect(screen.getByTestId('session-usage-tokens')).toBeTruthy();
+    expect(screen.getByTestId('session-usage-percent')).toBeTruthy();
+  });
+
+  /** No model pill means no gap before the effort: fixed 60, context 96, fraction 72, comfort 40 is 268. */
+  it('counts no gap before an effort that has no model name ahead of it', async () => {
+    report('sess-1', { ...OPUS_USAGE, model: { id: 'claude-opus-5-5', displayName: '', effort: 'high' } });
+    await renderStrip({ onPress: jest.fn() });
+    await layout('session-usage-effort-pill', 60);
+    await layout('session-usage-tokens-measure', 64);
+    await layout('session-usage-percent-measure', 22);
+    await layout('session-usage-strip', 284);
+    expect(screen.getByTestId('session-usage-tokens')).toBeTruthy();
+
+    await layout('session-usage-strip', 283);
+    expect(screen.queryByTestId('session-usage-tokens')).toBeNull();
+    expect(screen.getByTestId('session-usage-percent')).toBeTruthy();
+  });
+
+  /** With neither pill the context pill is first in the row, so no gap leads it: 88, fraction 72, comfort 40 is 200. */
+  it('counts no leading gap when the context pill stands alone', async () => {
+    report('sess-1', { ...OPUS_USAGE, model: { id: 'claude-opus-5-5', displayName: '' } });
+    await renderStrip({ onPress: jest.fn() });
+    await layout('session-usage-tokens-measure', 64);
+    await layout('session-usage-percent-measure', 22);
+    await layout('session-usage-strip', 216);
+    expect(screen.queryByTestId('session-usage-model-pill')).toBeNull();
+    expect(screen.getByTestId('session-usage-tokens')).toBeTruthy();
+
+    await layout('session-usage-strip', 215);
+    expect(screen.queryByTestId('session-usage-tokens')).toBeNull();
     expect(screen.getByTestId('session-usage-percent')).toBeTruthy();
   });
 
