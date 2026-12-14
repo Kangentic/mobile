@@ -35,6 +35,17 @@ env:
 # generous budgets exist because that prompt genuinely takes ~20s to appear and
 # the app never reports UI-idle (see .claude/rules/e2e-maestro-runs.md), so
 # Maestro pays 6-8s per tap on settled-hierarchy aiming.
+#
+# THE APP NEVER ASKS FOR NOTIFICATION PERMISSION HERE, and no launch option
+# can stand in for that. A capture bundle carries EXPO_PUBLIC_KANGENTIC_SHOTS,
+# which keeps the prompt from firing (maybeRequestNotificationPermission in
+# src/connection/connectionManager.ts). Without it, iOS put its "Would Like to
+# Send You Notifications" alert over 02-board (build-ios.yml run 49366646649).
+# Granting the permission from this flow does not help on iOS. Maestro 2.12.1
+# leaves notifications out of its applesimutils call even when
+# `permissions: { notifications: allow }` names them explicitly (run 49386841293,
+# maestro.log), and it answers a permission alert only at its next interaction,
+# never before a takeScreenshot.
 - launchApp
 - extendedWaitUntil:
     visible:

@@ -572,7 +572,9 @@ jobs:
           EXPO_PUBLIC_KANGENTIC_MOCK: '1'
           # Silences LogBox for this bundle only. An unsigned simulator build
           # has no keychain entitlement, so expo-secure-store throws on boot and
-          # LogBox puts a red banner across the bottom of every frame.
+          # LogBox puts a red banner across the bottom of every frame. It also
+          # stops the app asking for notification permission, whose system
+          # alert covered 02-board in run 49366646649.
           EXPO_PUBLIC_KANGENTIC_SHOTS: '1'
         run: |
           set -euo pipefail

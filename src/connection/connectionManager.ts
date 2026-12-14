@@ -751,6 +751,16 @@ function closeConnection(intent: ConnectionTeardownIntent = 'stay-silent'): void
 let notificationPermissionPromptInFlight = false;
 
 function maybeRequestNotificationPermission(): void {
+  // A store-capture bundle never asks: the system alert would be photographed
+  // into a listing frame. That bundle is `npm run dev:shots` (Android) or
+  // build-ios.yml's capture job, the same flag that silences LogBox in
+  // app/_layout.tsx. Maestro cannot pre-grant notifications on iOS (2.12.1
+  // drops them from its applesimutils call, run 49386841293). The request
+  // follows connection timing, so the alert came up a second after launch in
+  // one run and four minutes in another, over 02-board (run 49366646649).
+  // Not asking is the only thing that keeps it out of every frame.
+  // `__DEV__` keeps the check out of production.
+  if (__DEV__ && process.env.EXPO_PUBLIC_KANGENTIC_SHOTS === '1') return;
   // An open system dialog pauses the activity, which Android reports as a
   // background transition. In the modes where that transition closes the
   // channel ('push-only', or settings not yet hydrated) answering the prompt
