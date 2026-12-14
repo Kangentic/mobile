@@ -16,7 +16,9 @@
  * vitest isolates globals per file, so tests/unit/relayTransport.test.ts (the
  * real `ws` server) is untouched. The fake covers exactly the surface the
  * transport uses: a one-argument constructor, `binaryType`, the four `on*`
- * handlers, `send`, `close`. onclose reads only `event.code`.
+ * handlers, `send`, `close`. onclose reads only `event.code`, and onmessage
+ * only `event.data`, which the transport accepts only as an ArrayBuffer (or a
+ * view of one), so `message()` below always hands it one.
  *
  * Every close here is 1006 (abnormal), never 4408 or 4409: those carry a
  * SLOW_RETRY floor that would make the "re-arms at 500" assertions fail for
@@ -56,6 +58,7 @@ class FakeWebSocket {
   onerror: (() => void) | null = null;
   onclose: ((event: { code?: number }) => void) | null = null;
   closeCalls = 0;
+  sendCalls = 0;
   readonly url: string;
 
   constructor(url: string) {
@@ -63,7 +66,9 @@ class FakeWebSocket {
     FakeWebSocket.instances.push(this);
   }
 
-  send(): void {}
+  send(): void {
+    this.sendCalls += 1;
+  }
 
   close(): void {
     this.closeCalls += 1;
@@ -72,6 +77,11 @@ class FakeWebSocket {
   /** The relay accepted the upgrade. */
   open(): void {
     this.onopen?.();
+  }
+
+  /** The relay delivered a frame. A copied ArrayBuffer, as a real socket with binaryType 'arraybuffer' delivers. */
+  message(bytes: Uint8Array): void {
+    this.onmessage?.({ data: bytes.slice().buffer });
   }
 
   /** The socket died (or the dial never completed) with this close code. */
@@ -532,9 +542,15 @@ describe('RelayTransport dial id', () => {
    * which is what lets a logcat timeline be joined to the relay's record. The
    * close line is the one that can lie: a socket's late onclose can land after
    * a newer dial replaced `currentDialId`, and it must still carry its own id
-   * (the one captured in dial()'s closure). A forced redial cannot make that
-   * case, because abandonSocket() nulls the old onclose first, so this one
-   * closes the transport, dials again and then lets the OLD socket report.
+   * (the one captured in dial()'s closure).
+   *
+   * Neither close() nor a forced redial can make that case any more: both take
+   * the old socket's handlers off before a newer dial starts (detachSocket, and
+   * the describe below pins close()'s half). The one way left is connect()
+   * called over a live socket, which leaves the first socket attached. That is
+   * the two-live-sockets hazard redialNow's comment names, and nothing in the
+   * app calls connect() that way, so this test asserts only the trace labels
+   * and nothing about the state that path leaves.
    *
    * Mutation seen failing: tracing `dial: this.currentDialId` instead of
    * `dial: dialId` in the onclose handler fails the close assertion
@@ -545,7 +561,7 @@ describe('RelayTransport dial id', () => {
     const firstSocket = latestSocket();
     const firstDialId = dialIdOf(firstSocket.url);
 
-    transport.close();
+    // No close() in between: the first socket keeps its handlers.
     void transport.connect().catch(() => {});
     expect(socketCount()).toBe(2);
     const secondDialId = dialIdOf(latestSocket().url);
@@ -647,6 +663,99 @@ describe('RelayTransport dial id', () => {
 
     expect(socketCount()).toBe(2);
     expect(announced).toEqual([]);
+    transport.close();
+  });
+});
+
+/**
+ * close() takes the socket's handlers off before it closes it, as the forced
+ * redial's abandonSocket() always has. A WebSocket's close handshake is
+ * asynchronous, so a real socket can still deliver a frame, and will fire
+ * onclose, after close() has returned. Today both callers unsubscribe before
+ * they close and nothing reconnects a closed transport, so this was latent;
+ * but connect() is public and resets the explicit-close flag, so the API
+ * allows close-then-connect on ONE instance, and that is the case pinned here.
+ * The fake fires a handler only while it is attached, which is what a real
+ * socket does once its `on*` attribute is null.
+ */
+describe('RelayTransport close() detaches its socket', () => {
+  beforeEach(() => {
+    FakeWebSocket.instances = [];
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  /**
+   * The closed socket's late onclose used to take the not-explicitly-closed
+   * branch (connect() had reset the flag), null the SECOND socket and arm a
+   * reconnect beside it: a transport that reads 'reconnecting' over a live
+   * socket, cannot send, and dials a third socket on top of the second.
+   *
+   * Mutation seen failing: restoring close()'s old body (socket.close() and
+   * `this.socket = null`, handlers left attached) fails the first assertion
+   * after the late close (expected 'reconnecting' to be 'connected').
+   */
+  it('ignores the closed socket\'s late onclose after a reconnect on the same transport', async () => {
+    const transport = await connectAndOpen();
+    const firstSocket = latestSocket();
+
+    transport.close();
+    expect(firstSocket.closeCalls).toBe(1);
+    const reconnecting = transport.connect();
+    expect(socketCount()).toBe(2);
+    const secondSocket = latestSocket();
+    secondSocket.open();
+    await reconnecting;
+    expect(transport.state).toBe('connected');
+
+    // The first socket's close handshake finishes only now, as a real one's can.
+    firstSocket.fail(1006);
+
+    expect(transport.state).toBe('connected');
+    expect(vi.getTimerCount()).toBe(0);
+    transport.send(new Uint8Array([1, 2, 3]));
+    expect(secondSocket.sendCalls).toBe(1);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(socketCount()).toBe(2);
+    transport.close();
+  });
+
+  /**
+   * A frame the closed socket still had in flight reaches no listener: not
+   * the one still subscribed straight after close(), and not the listeners of
+   * a reconnect on the same instance, which would otherwise read the old
+   * connection's bytes as the new one's. The second socket's frame is the
+   * control: the listener is live and the fake does deliver, so the empty
+   * array is the detach working and not a frame the transport could not read.
+   *
+   * Mutation seen failing: restoring close()'s old body fails the first
+   * assertion (expected [ [ 222, 173 ] ] to deeply equal []).
+   */
+  it('delivers no late frame from the closed socket, before or after a reconnect on the same transport', async () => {
+    const transport = await connectAndOpen();
+    const firstSocket = latestSocket();
+    const received: number[][] = [];
+    transport.onFrame((frame) => received.push([...frame]));
+
+    transport.close();
+    firstSocket.message(new Uint8Array([0xde, 0xad]));
+    expect(received).toEqual([]);
+
+    const reconnecting = transport.connect();
+    const secondSocket = latestSocket();
+    secondSocket.open();
+    await reconnecting;
+
+    firstSocket.message(new Uint8Array([0xde, 0xad]));
+    expect(received).toEqual([]);
+
+    secondSocket.message(new Uint8Array([0xbe, 0xef]));
+    expect(received).toEqual([[0xbe, 0xef]]);
     transport.close();
   });
 });

@@ -204,7 +204,8 @@ export class RelayTransport implements RedialableTransport, DialObservableTransp
    * This abandons that wait: clear the armed timer, reset the ladder, dial.
    *
    * No-op when a socket exists, open or mid-dial. `this.socket` is assigned
-   * right after construction and nulled only by `onclose` and `close()`, so
+   * right after construction and nulled only by `onclose` and `detachSocket()`
+   * (which `close()` and the forced redial both go through), so
    * non-null means exactly "a dial is in flight or the socket is open", and a
    * second dial on top of it is the two-live-sockets hazard `connect()` has
    * (the loser's onclose nulls the winner). A dial hung in CONNECTING is
@@ -245,23 +246,38 @@ export class RelayTransport implements RedialableTransport, DialObservableTransp
    * the way close() rejects one.
    */
   private abandonSocket(): void {
-    const abandoned = this.socket;
-    if (!abandoned) return;
-    abandoned.onopen = null;
-    abandoned.onmessage = null;
-    abandoned.onerror = null;
-    abandoned.onclose = null;
-    try {
-      abandoned.close();
-    } catch {
-      // best-effort
-    }
-    this.socket = null;
+    if (!this.socket) return;
+    this.detachSocket();
     if (this.pendingDialReject) {
       const rejectPending = this.pendingDialReject;
       this.pendingDialReject = null;
       rejectPending(new Error('Relay connection abandoned by a forced redial'));
     }
+  }
+
+  /**
+   * Takes the current socket's handlers off FIRST and only then closes it.
+   * A WebSocket's close handshake is asynchronous, so a socket closed with its
+   * handlers still attached can go on firing after this returns: a late
+   * onmessage hands its frames to whoever listens to this transport NOW, and
+   * a late onclose nulls the socket the next dial installs and arms a
+   * reconnect on top of it (the two-live-sockets case redialNow describes).
+   * Both close() and the forced redial come through here; each keeps its own
+   * pending-dial rejection.
+   */
+  private detachSocket(): void {
+    const detached = this.socket;
+    if (!detached) return;
+    detached.onopen = null;
+    detached.onmessage = null;
+    detached.onerror = null;
+    detached.onclose = null;
+    try {
+      detached.close();
+    } catch {
+      // best-effort
+    }
+    this.socket = null;
   }
 
   private dial(): Promise<void> {
@@ -270,7 +286,9 @@ export class RelayTransport implements RedialableTransport, DialObservableTransp
     // the socket is constructed, so a dial whose constructor throws is still a
     // named attempt. Kept in this closure as well as on the instance, so the
     // open and close lines below name THEIR socket even after a later dial has
-    // replaced `currentDialId`.
+    // replaced `currentDialId`. close() and the forced redial detach a socket
+    // before a newer dial can start, so the one way left for a socket to report
+    // after one is connect() called over a live socket.
     //
     // Each listener is isolated: dial() is not async, so a throw here would
     // escape synchronously before any `.catch` is attached, and on the
@@ -346,6 +364,10 @@ export class RelayTransport implements RedialableTransport, DialObservableTransp
         traceConnection('close', { code: event.code ?? null, stateBefore: this.currentState, dial: dialId });
         this.socket = null;
         this.lastRelayCloseCode = event.code ?? null;
+        // Never runs for a socket close() closed: close() takes its handlers
+        // off first. It is still reachable for a socket close() never saw (one
+        // left attached by connect() called over a live socket), and it costs
+        // nothing there: setState dedupes, so it never sent a second 'closed'.
         if (this.explicitlyClosed) {
           this.setState('closed');
           rejectOnce(new Error('Relay connection closed before it opened'));
@@ -387,20 +409,20 @@ export class RelayTransport implements RedialableTransport, DialObservableTransp
     this.socket.send(frame.slice().buffer);
   }
 
+  /**
+   * Closes the transport and stops its reconnects until a later connect(). The socket's
+   * handlers come off before it is closed (detachSocket), so nothing it fires
+   * during its asynchronous close handshake reaches this instance: not a late
+   * frame, and not a late onclose that would null the socket a following
+   * connect() installs and arm a reconnect beside it.
+   */
   close(): void {
     this.explicitlyClosed = true;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
-    if (this.socket) {
-      try {
-        this.socket.close();
-      } catch {
-        // best-effort
-      }
-      this.socket = null;
-    }
+    this.detachSocket();
     this.setState('closed');
     if (this.pendingDialReject) {
       const rejectPending = this.pendingDialReject;
