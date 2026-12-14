@@ -1792,8 +1792,14 @@ offers Resume for (with or without a session the phone holds), nothing once the 
 No surface draws an agent icon for a session that is not running.
 
 Under it an open task has the **usage strip** (`SessionUsageStrip`, the desktop's `ContextBar`, task
-#180): the model, its effort, the tokens in its context window, the bar and the percent, in the
-card's colors. The strip is 32 dp from the screen's first frame and blank until the agent reports
+#180, rebalanced in task #189): the desktop's pills, unoutlined, for the model, its effort, and one
+context pill holding the tokens in its context window, the bar and the percent, the model one tone
+above the rest. It starts at the back button's edge and ends at the column chip's, and the title row
+gives up its own bottom line so one line runs under both. The model and effort always show whole.
+Short of room, whole pieces fold in the desktop's order (`src/lib/usageStripFold.ts`, after its
+`context-bar-fold.ts`): the tokens once the bar would drop under 80, then the context pill whole
+below the bar's 40 floor, decided from widths the fold cannot change (an unseen copy of the figures
+is always laid out). The strip is 32 dp from the screen's first frame and blank until the agent reports
 usage, because the terminal's cell is fitted to the room under the header and a strip that arrived
 later would refit it under the reader. Through a session swap it keeps the last figures. The strip
 and the title each open the **task details sheet** (`task-details`): the title in full, the

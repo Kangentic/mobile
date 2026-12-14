@@ -69,8 +69,11 @@ appId: com.kangentic.mobile
     visible:
       text: "Approve:.*"
     timeout: 90000
+# On the title line, not the centre: the centre falls on the card's link
+# pills and opens the browser (store-capture.yaml's tap, for its reasons).
 - tapOn:
     id: "activity-row-mock-session-1"
+    point: "50%,18%"
 - extendedWaitUntil:
     visible:
       id: "session-screen"

@@ -391,7 +391,10 @@ src/
                   #   artifactPlatforms + artifactPlatformMarks, the desktop's link-to-tool
                   #   table and its one-color logos, ported verbatim for a link's logo, task #184;
                   #   and taskIssues, protocol 0.35.0's issue links as the phone opens them, each
-                  #   tracker mapped to its logo through a closed set, task #185)
+                  #   tracker mapped to its logo through a closed set, task #185; and
+                  #   usageStripFold, the desktop context bar's fold rule (context-bar-fold.ts)
+                  #   for the session usage strip: the tokens, then the context pill, never the
+                  #   model or effort, task #189)
 tests/
   unit/           # vitest (pure TS, no RN runtime) - includes the loopback-transport + stub-desktop-peer helpers
   components/     # Jest + React Native Testing Library
