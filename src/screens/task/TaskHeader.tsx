@@ -103,6 +103,7 @@ export function TaskHeader({
     <>
       <Row
         gap="sm"
+        testID="task-header-row"
         style={[
           styles.header,
           {
@@ -110,6 +111,8 @@ export function TaskHeader({
             paddingHorizontal: theme.spacing.xs,
             backgroundColor: theme.colors.surface,
             borderBottomColor: theme.colors.border,
+            // The usage strip under it draws the one line under both (task #189).
+            borderBottomWidth: taskDetails ? 0 : StyleSheet.hairlineWidth,
           },
         ]}
       >
@@ -328,7 +331,6 @@ function ColumnChip({
 const styles = StyleSheet.create({
   header: {
     alignItems: 'center',
-    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   title: {
     flex: 1,

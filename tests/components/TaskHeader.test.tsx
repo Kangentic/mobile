@@ -66,6 +66,24 @@ describe('TaskHeader task details', () => {
     expect(screen.queryByTestId('session-usage-strip')).toBeNull();
     expect(screen.getByText('Fix the login bug')).toBeTruthy();
   });
+
+  /** One line under the title row and the strip together (task #189): the strip draws it. */
+  it('leaves the line under the title row to the strip, and keeps it on every other screen', async () => {
+    const rowBorder = (): unknown => StyleSheet.flatten(screen.getByTestId('task-header-row').props.style).borderBottomWidth;
+    seedLocatedTask();
+
+    const { unmount } = await render(
+      <ThemeProvider>
+        <TaskHeader taskTitle="Fix the login bug" sessionId={null} taskId="task-1" taskDetails />
+      </ThemeProvider>,
+    );
+    expect(rowBorder()).toBe(0);
+    expect(StyleSheet.flatten(screen.getByTestId('session-usage-strip').props.style).borderBottomWidth).toBe(StyleSheet.hairlineWidth);
+    await unmount();
+
+    await renderTaskHeader();
+    expect(rowBorder()).toBe(StyleSheet.hairlineWidth);
+  });
 });
 
 /**
