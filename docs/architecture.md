@@ -2250,7 +2250,9 @@ updating). `settings.hasRequestedNotificationPermission` makes it once-ever, sin
 `onEstablished` re-fires on every reconnect (a rekey does not - an already-established
 re-handshake routes to `onRekey` instead). Two further guards: a user whose mode is `'off'` is
 never prompted at all, and an in-flight guard covers the window where an open system dialog
-backgrounds the app and the reconnect re-establishes before the flag is persisted.
+backgrounds the app and the reconnect re-establishes before the flag is persisted. A
+store-capture bundle (`EXPO_PUBLIC_KANGENTIC_SHOTS`, dev builds only) is never prompted either,
+because the system alert would land in a listing frame and Maestro cannot pre-grant it on iOS.
 
 **iOS was never asked at all until this landed**, and the failure was silent rather than loud:
 `getDevicePushTokenAsync` only calls `registerForRemoteNotifications()`, which yields an APNs

@@ -41,7 +41,9 @@ SplashScreen.setOptions({ fade: true, duration: 220 });
 // capture job (`build-ios.yml`) and `npm run dev:shots` (the Android capture
 // rig). Android went without it at first, so the same warning banner the iOS
 // job was careful to suppress could still land in a Play frame. `__DEV__` keeps
-// the call out of production either way.
+// the call out of production either way. The same flag also stops the app
+// asking for notification permission (connectionManager.ts), for the same
+// reason.
 if (__DEV__ && process.env.EXPO_PUBLIC_KANGENTIC_SHOTS === '1') {
   LogBox.ignoreAllLogs(true);
 }

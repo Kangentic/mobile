@@ -71,8 +71,9 @@ npm run dev:shots
 ```
 
 `dev:shots` is `dev:mock` plus `EXPO_PUBLIC_KANGENTIC_SHOTS=1`, which silences
-LogBox in the served bundle so a warning banner cannot land in a listing image.
-The iOS job has always set that flag; Android went without it until it was
+LogBox in the served bundle so a warning banner cannot land in a listing image,
+and stops the app from asking for notification permission so the system alert
+cannot either. The iOS job has always set that flag; Android went without it until it was
 added here, which left the Play captures one warning away from shipping a
 yellow banner nothing downstream would have caught.
 
@@ -157,6 +158,16 @@ right PICTURE, and this is where every real defect has been found:
   the flow now waits out the fade before `06-file-diff` and `02-board`; if a
   strip ever comes back, raise that wait rather than hiding the app's indicator
 - status badges floating 12pt above the row they label
+- the iOS "Would Like to Send You Notifications" alert over `02-board`
+  (run 49366646649, v1.12.0). A capture bundle (`EXPO_PUBLIC_KANGENTIC_SHOTS`)
+  now never asks for the permission. Do not try to grant it from the flow
+  instead: Maestro 2.12.1 leaves notifications out of its iOS applesimutils call
+  even when `launchApp` names them (run 49386841293). It also answers a
+  permission alert only at its next interaction, never before a
+  `takeScreenshot`, and the app asks whenever the connection establishes, so
+  when the alert shows up is luck. To check a run, count "Would Like to Send
+  You Notifications" in the Maestro artifact's `device-simulator.log`. It
+  should be zero. A clean-looking frame proves nothing
 - **a completely BLANK terminal**, on one run out of two
 
 None of those failed anything. **These are product claims, not test output.**

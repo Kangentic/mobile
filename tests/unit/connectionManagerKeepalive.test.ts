@@ -1573,6 +1573,32 @@ describe('connectionManager notification permission prompt', () => {
   });
 
   /**
+   * A store-capture bundle (EXPO_PUBLIC_KANGENTIC_SHOTS) must never raise the
+   * system prompt. On iOS its alert was photographed over 02-board
+   * (build-ios.yml run 49366646649), and Maestro 2.12.1 cannot pre-grant
+   * notifications there (run 49386841293), so not asking is the whole fix.
+   * Everything else here is the first test's setup, where the prompt DOES fire.
+   */
+  it('never asks in a store-capture bundle', async () => {
+    process.env.EXPO_PUBLIC_KANGENTIC_SHOTS = '1';
+    try {
+      const { startConnectionLifecycle } = await import('@/connection/connectionManager');
+
+      startConnectionLifecycle();
+      await waitUntil(() => useChannelStore.getState().established, { label: 'session established' });
+      await waitUntil(() => mockRunBootstrap.mock.calls.length === 1, { label: 'bootstrap ran' });
+      // The prompt sits behind a dynamic import, so a negative assertion needs
+      // real time for that chain to run. Removing the guard turns this red.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      expect(notifeeMocks.requestPermission).not.toHaveBeenCalled();
+      expect(useSettingsStore.getState().hasRequestedNotificationPermission).toBe(false);
+    } finally {
+      delete process.env.EXPO_PUBLIC_KANGENTIC_SHOTS;
+    }
+  });
+
+  /**
    * The race this guard exists for: the open system dialog pauses the
    * activity, Android reports a background transition, the channel closes
    * and reconnects on answering the dialog, and that second onEstablished
