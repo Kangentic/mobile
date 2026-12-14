@@ -1,15 +1,17 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-native';
 import { UNKNOWN_SESSION_ERROR_CODE, NOT_GRANTED_ERROR_CODE, type BoardTaskWire, type CapabilityVerb } from '@kangentic/protocol';
-import { CapabilityError } from '@/channel';
+import { CapabilityError, CapabilityTimeoutError } from '@/channel';
 import { ThemeProvider } from '@/components';
+import { SEND_CHAT_WAIT_MS, SEND_FAILED_NOTE, SEND_UNANSWERED_NOTE } from '@/components/composer/useUnansweredSend';
 import { darkTerminalTheme } from '@/components/theme/tokens';
 import { sendUserMessage } from '@/connection/actions';
-import { boardSnapshotFixture, boardTaskFixture } from '@/devsupport/desktopFixtures';
+import { assistantEntryFixture, boardSnapshotFixture, boardTaskFixture, userEntryFixture } from '@/devsupport/desktopFixtures';
 import { FileDiffScreen } from '@/screens/FileDiffScreen';
 import { useBoardStore } from '@/state/boardStore';
 import { useChannelStore } from '@/state/channelStore';
 import { useDiffStore } from '@/state/diffStore';
+import { useTranscriptStore } from '@/state/transcriptStore';
 
 /** Every options object handed to Stack.Screen this render, newest last. */
 const mockStackScreenOptions: Record<string, unknown>[] = [];
@@ -379,6 +381,134 @@ describe('FileDiffScreen', () => {
 
       expect(screen.queryByTestId('diff-comment-note')).toBeNull();
       expect(mockReportHandledError).not.toHaveBeenCalled();
+    });
+
+    /**
+     * Task #188, the composer's signed-off shape on the diff's comment: the
+     * desktop answers once its paste is submitted, so a comment with no answer
+     * most likely arrived, and a second Send would type it again. It waits for
+     * the chat, which shows the whole message (the picked lines included).
+     */
+    describe('a comment the desktop does not answer', () => {
+      const EARLIER_ENTRIES = [
+        userEntryFixture({ uuid: 'entry-user-0', text: 'fix the login bug' }),
+        assistantEntryFixture({ uuid: 'entry-assistant-0' }),
+      ];
+      const timeout = new CapabilityTimeoutError('send-user-message');
+
+      function sendIsDisabled(): boolean {
+        return screen.getByTestId('diff-comment-send').props.accessibilityState.disabled === true;
+      }
+
+      /** Picks a line, writes, and sends into a timeout, with the chat seeded as Send sees it. */
+      async function sendUnanswered(): Promise<string> {
+        useTranscriptStore.getState().retainSession('sess-1');
+        useTranscriptStore
+          .getState()
+          .applyWindow('sess-1', { revision: 1, totalEntries: EARLIER_ENTRIES.length, startIndex: 0, entries: EARLIER_ENTRIES });
+        await renderDiff();
+        await tapRow(2);
+        await writeAndSend('Why two?');
+        return jest.mocked(sendUserMessage).mock.calls[0][1];
+      }
+
+      /** The chat's next window, with one more user entry: what the agent was typed. */
+      async function showInChat(text: string): Promise<void> {
+        await act(() => {
+          useTranscriptStore.getState().applyWindow('sess-1', {
+            revision: 2,
+            totalEntries: EARLIER_ENTRIES.length + 1,
+            startIndex: 0,
+            entries: [...EARLIER_ENTRIES, userEntryFixture({ uuid: 'entry-user-2', text })],
+          });
+        });
+      }
+
+      beforeEach(() => {
+        useTranscriptStore.getState().reset();
+        jest.mocked(sendUserMessage).mockRejectedValue(timeout);
+      });
+
+      afterEach(async () => {
+        jest.useRealTimers();
+        await cleanup();
+        useTranscriptStore.getState().reset();
+      });
+
+      /** Mutation seen failing: the timeout branch removed from the bar's catch. */
+      it('keeps the comment, holds Send and says it waits for the chat', async () => {
+        await sendUnanswered();
+
+        expect(screen.getByTestId('diff-comment-note')).toHaveTextContent(SEND_UNANSWERED_NOTE);
+        expect(screen.getByTestId('diff-comment-input').props.value).toBe('Why two?');
+        expect(sendIsDisabled()).toBe(true);
+        expect(mockReportHandledError).toHaveBeenCalledTimes(1);
+        expect(mockReportHandledError).toHaveBeenCalledWith('diff-comment-send', timeout);
+
+        await fireEvent.press(screen.getByTestId('diff-comment-send'));
+        expect(sendUserMessage).toHaveBeenCalledTimes(1);
+      });
+
+      /** Mutation seen failing: the comment alone matched in place of the whole message. */
+      it('puts the bar away once the chat shows the comment with its lines, and counts it', async () => {
+        const sentMessage = await sendUnanswered();
+        expect(mockTrackAnalyticsEvent).not.toHaveBeenCalled();
+
+        await showInChat(sentMessage);
+
+        expect(screen.queryByTestId('diff-comment-bar')).toBeNull();
+        expect(mockTrackAnalyticsEvent).toHaveBeenCalledTimes(1);
+        expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('message_sent', { dictated: false, attachments: 0 });
+        await tapRow(3);
+        expect(screen.getByTestId('diff-comment-input').props.value).toBe('');
+        expect(screen.queryByTestId('diff-comment-note')).toBeNull();
+      });
+
+      it('leaves the bar and the comment for one written on during the wait', async () => {
+        const sentMessage = await sendUnanswered();
+        await fireEvent.changeText(screen.getByTestId('diff-comment-input'), 'Why two? And three?');
+
+        await showInChat(sentMessage);
+
+        expect(screen.getByTestId('diff-comment-input').props.value).toBe('Why two? And three?');
+        expect(screen.getByTestId('diff-comment-lines')).toHaveTextContent('Line 1');
+        expect(screen.queryByTestId('diff-comment-note')).toBeNull();
+        expect(sendIsDisabled()).toBe(false);
+      });
+
+      /**
+       * Closing lets the lines go and keeps the comment, so the wait has to
+       * survive it, or the next pick offers the second Send.
+       *
+       * Mutation seen failing: the close button ending the wait as it clears
+       * the bar's own note.
+       */
+      it('keeps waiting when the lines are let go and picked again', async () => {
+        await sendUnanswered();
+        await fireEvent.press(screen.getByTestId('diff-comment-close'));
+        await tapRow(2);
+
+        expect(screen.getByTestId('diff-comment-note')).toHaveTextContent(SEND_UNANSWERED_NOTE);
+        expect(screen.getByTestId('diff-comment-input').props.value).toBe('Why two?');
+        expect(sendIsDisabled()).toBe(true);
+      });
+
+      it('says the comment failed and lets Send work again once the wait is over', async () => {
+        jest.useFakeTimers();
+        await sendUnanswered();
+
+        await act(() => {
+          jest.advanceTimersByTime(SEND_CHAT_WAIT_MS);
+        });
+        expect(screen.getByTestId('diff-comment-note')).toHaveTextContent(SEND_FAILED_NOTE);
+        expect(screen.getByTestId('diff-comment-input').props.value).toBe('Why two?');
+        expect(sendIsDisabled()).toBe(false);
+
+        await act(async () => {
+          await fireEvent.press(screen.getByTestId('diff-comment-send'));
+        });
+        expect(sendUserMessage).toHaveBeenCalledTimes(2);
+      });
     });
 
     it('dims Send on a phone not granted messages', async () => {

@@ -5,7 +5,7 @@ import type { BoardTaskWire, BoardTaskWorkflowWire, CapabilityVerb } from '@kang
 import { ThemeProvider } from '@/components';
 import { darkTerminalTheme } from '@/components/theme/tokens';
 import { Ban, Columns3Cog } from 'lucide-react-native';
-import { CapabilityError } from '@/channel';
+import { CapabilityError, CapabilityTimeoutError } from '@/channel';
 import {
   AUTOMATIONS_PAUSE_FAILED_MESSAGE,
   AUTOMATIONS_RESUME_FAILED_MESSAGE,
@@ -62,6 +62,14 @@ jest.mock('@/connection/actions', () => ({
 const mockReportHandledError = jest.fn();
 jest.mock('@/observability/crashReporting', () => ({
   reportHandledError: (site: string, error: unknown) => mockReportHandledError(site, error),
+}));
+
+// The cue a delete fires, recorded: a delete with no answer must read exactly
+// as one with its answer, haptic included (task #188).
+const mockTriggerHaptic = jest.fn();
+jest.mock('@/lib/haptics', () => ({
+  triggerHaptic: (cue: string) => mockTriggerHaptic(cue),
+  useHaptics: () => (cue: string) => mockTriggerHaptic(cue),
 }));
 
 /** `withDoneColumn` decides whether Archive is even possible - it is a move into a done-role column. */
@@ -1812,6 +1820,58 @@ describe('TaskActionsScreen', () => {
     expect(mockReportHandledError).toHaveBeenCalledWith('task-delete', failure);
     expect(within(screen.getByTestId('task-action-delete-ask')).getByText('The desktop refused')).toBeTruthy();
     expect(screen.getByTestId('task-action-delete-confirm').props.accessibilityState.disabled).toBe(false);
+    expect(mockBack).not.toHaveBeenCalled();
+    expect(mockTriggerHaptic).not.toHaveBeenCalledWith('destructiveConfirmed');
+  });
+
+  /**
+   * Task #188 (Sentry MOBILE-S, then MOBILE-R): a delete with no answer is
+   * taken as done. The sheet closes as a delete with its answer does, and the
+   * next board brings the card back if the desktop kept it. Showing the raw
+   * timeout with the sheet still open invited the second Delete the desktop
+   * refused as not found.
+   *
+   * Mutation seen failing: the timeout branch removed from onDelete's catch
+   * (mockBack never called, and the raw timeout shown as the ask's error).
+   */
+  it('closes the sheet when the delete gets no answer, as a delete with its answer does, and still reports it', async () => {
+    const timeout = new CapabilityTimeoutError('board-tool-write');
+    mockDeleteTaskFromBoard.mockRejectedValueOnce(timeout);
+    await renderTaskActions();
+
+    await fireEvent.press(screen.getByTestId('task-action-delete'));
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('task-action-delete-confirm'));
+    });
+
+    expect(mockBack).toHaveBeenCalledTimes(1);
+    expect(mockTriggerHaptic).toHaveBeenCalledWith('destructiveConfirmed');
+    expect(screen.queryByTestId('task-action-delete-ask-error')).toBeNull();
+    expect(screen.queryByText(/timed out/)).toBeNull();
+    expect(mockReportHandledError).toHaveBeenCalledTimes(1);
+    expect(mockReportHandledError).toHaveBeenCalledWith('task-delete', timeout);
+  });
+
+  /** The timeout's close goes through closeIfStillOpen too, never a bare back(). */
+  it('does not pop a screen underneath when the sheet is dismissed before an unanswered delete times out', async () => {
+    let rejectDelete: (error: Error) => void = () => undefined;
+    mockDeleteTaskFromBoard.mockReturnValueOnce(
+      new Promise<void>((_resolve, reject) => {
+        rejectDelete = reject;
+      }),
+    );
+    const { unmount } = await renderTaskActions();
+
+    await fireEvent.press(screen.getByTestId('task-action-delete'));
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('task-action-delete-confirm'));
+    });
+
+    await unmount();
+    await act(async () => {
+      rejectDelete(new CapabilityTimeoutError('board-tool-write'));
+    });
+
     expect(mockBack).not.toHaveBeenCalled();
   });
 

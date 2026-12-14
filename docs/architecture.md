@@ -297,7 +297,8 @@ to fifty payloads wait until then. A page is the route template from `useSegment
 lens, so a task ID never reaches a URL, and a lens screen's view waits for its lens so one view
 carries both. Views stop in the background and the current one is re-sent on every return to the
 foreground, because Umami counts a day's users from that day's views. Each event is counted where
-the action succeeded: `message_sent` and `prompt_answered` once the desktop accepted them,
+the action succeeded: `message_sent` and `prompt_answered` once the desktop accepted them (a
+message the desktop never answered for counts once the chat shows it, task #188),
 `attachment_sent` once the file was delivered (pasted into a session, or carried by the task it
 rode), `task_created` and `task_moved` in their sheets' success paths, `paired` on the confirm
 screen, `notification_opened` in the pending-navigation runner, and `app_launch` queued by

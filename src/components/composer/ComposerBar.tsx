@@ -3,7 +3,7 @@ import { StyleSheet, View, type TextInputInstance } from 'react-native';
 import { useRouter } from 'expo-router';
 import { UNKNOWN_SESSION_ERROR_CODE } from '@kangentic/protocol';
 import { trackAnalyticsEvent } from '@/analytics/analytics';
-import { CapabilityError, isNotGrantedRefusal } from '@/channel';
+import { CapabilityError, CapabilityTimeoutError, isNotGrantedRefusal } from '@/channel';
 import { IconButton, Row, Text, TextField, useTheme } from '@/components';
 import { uploadRefusalCopy } from '@/attachments/attachmentRules';
 import { NO_SESSION_ATTACH, sessionDraftKey, type SessionAttach } from '@/attachments/attachmentTargets';
@@ -16,6 +16,7 @@ import { useChannelStore } from '@/state/channelStore';
 import { useSettingsStore } from '@/state/settingsStore';
 import { useDictation } from '@/voice/useDictation';
 import { AttachmentChipRow } from './AttachmentChipRow';
+import { SEND_FAILED_NOTE, useUnansweredSend, type SendNote, type UnansweredSendRecord } from './useUnansweredSend';
 
 export interface ComposerBarProps {
   sessionId: string;
@@ -31,10 +32,27 @@ const COMPOSER_MAX_HEIGHT = 120;
 /** The field's least height inside the box (design G2): one line and its padding. */
 const COMPOSER_FIELD_MIN_HEIGHT = 40;
 
-/** The line above the input after a send that did not land: a failure in danger, a session that ended muted. */
-interface ComposerNote {
-  text: string;
-  color: 'danger' | 'muted';
+/**
+ * A send the desktop never answered, with what the success path would have
+ * used, captured at Send: the draft included, so a settle never clears
+ * another draft's chips.
+ */
+interface UnansweredSend extends UnansweredSendRecord {
+  draftKey: string;
+  uploadIds: readonly string[];
+  dictated: boolean;
+}
+
+/**
+ * What a send leaves once it is known to have landed, whether the desktop
+ * answered for it or the chat showed it: its count (whether it was spoken and
+ * how many files rode it, never what it said) and its chips, which the desktop
+ * pasted into the agent's input and keeps. Only the chips that rode it: a file
+ * picked while the send was out waits for the next one.
+ */
+function recordLandedSend(landed: { draftKey: string; uploadIds: readonly string[]; dictated: boolean }): void {
+  trackAnalyticsEvent('message_sent', { dictated: landed.dictated, attachments: landed.uploadIds.length });
+  clearSentAttachments(landed.draftKey, landed.uploadIds, 'hold');
 }
 
 /** Appends dictated text to whatever was typed before dictation began, inserting one space if needed. */
@@ -73,7 +91,7 @@ export function ComposerBar({ sessionId, attach = NO_SESSION_ATTACH }: ComposerB
   const readyAttachmentCount = useAttachmentStore((state) => (attachLive ? selectReadyUploadIds(state, draftKey, 'hold').length : 0));
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
-  const [note, setNote] = useState<ComposerNote | null>(null);
+  const [note, setNote] = useState<SendNote | null>(null);
   const inputRef = useRef<TextInputInstance>(null);
   // Mirror of `text` for callbacks that must read the latest value without re-binding.
   const textRef = useRef('');
@@ -97,8 +115,36 @@ export function ComposerBar({ sessionId, attach = NO_SESSION_ATTACH }: ComposerB
     [updateText],
   );
 
+  /** Empties the field and forgets its dictation, as a send that landed does. */
+  const emptyField = useCallback(() => {
+    dictationBaseRef.current = '';
+    dictatedRef.current = false;
+    updateText('');
+  }, [updateText]);
+
+  /**
+   * The chat shows a send the desktop never answered: settle it as the success
+   * path would have. The field empties only if it still holds what was sent,
+   * so words typed or dictated during the wait stay.
+   */
+  const settleShownSend = useCallback(
+    (shownSend: UnansweredSend) => {
+      if (textRef.current.trim() === shownSend.text) emptyField();
+      // Counted once the chat showed it, the same event and data as a send the
+      // desktop answered for.
+      recordLandedSend(shownSend);
+    },
+    [emptyField],
+  );
+  const unansweredWait = useUnansweredSend<UnansweredSend>(sessionId, settleShownSend);
+  const { isHeld: isSendHeld, baselineFor, clear: clearUnansweredWait, hold: holdUnansweredSend } = unansweredWait;
+
   const sendText = useCallback(
     (messageText: string) => {
+      // A send the desktop did not answer holds Send, auto-send included,
+      // until the chat shows it or the wait is over: a second send would type
+      // the message again and could start a second turn (Sentry MOBILE-T).
+      if (isSendHeld(sessionId)) return;
       const trimmedText = messageText.trim();
       const attachmentState = useAttachmentStore.getState();
       // A file on its way, or one that did not arrive, holds the send (design
@@ -108,22 +154,30 @@ export function ComposerBar({ sessionId, attach = NO_SESSION_ATTACH }: ComposerB
       if (trimmedText.length === 0 && uploadIds.length === 0) return;
       setSending(true);
       setNote(null);
+      // A new send answers for itself: the last unanswered one's watch ends,
+      // another session's included (one wait at a time, see useUnansweredSend).
+      clearUnansweredWait();
       const dictated = dictatedRef.current;
+      // Taken now, not at the timeout, since the message can land while the
+      // request is still out.
+      const baselineIndex = baselineFor(sessionId);
       void sendUserMessage(sessionId, trimmedText, uploadIds)
         .then(() => {
-          textRef.current = '';
-          dictationBaseRef.current = '';
-          dictatedRef.current = false;
-          setText('');
-          // Counted once the desktop accepted it: whether it was spoken and
-          // how many files rode it, never what it said.
-          trackAnalyticsEvent('message_sent', { dictated, attachments: uploadIds.length });
-          // The desktop pasted them into the agent's input and keeps them.
-          // Only these: a file picked while the send was in flight did not
-          // ride it, and waits for the next one.
-          clearSentAttachments(draftKey, uploadIds, 'hold');
+          emptyField();
+          // Counted once the desktop accepted it.
+          recordLandedSend({ draftKey, uploadIds, dictated });
         })
         .catch((error: unknown) => {
+          if (error instanceof CapabilityTimeoutError) {
+            // Unanswered, not failed (Sentry MOBILE-T, task #188): the desktop
+            // answers once its paste is submitted, so the message may be in
+            // with only the answer lost. The chat settles it; until then the
+            // text and chips stay and Send waits. Reported once, so a send
+            // with no answer shows in Sentry (a lower bound, not a count).
+            reportHandledError('composer-send', error);
+            holdUnansweredSend({ sessionId, draftKey, text: trimmedText, uploadIds, dictated, baselineIndex });
+            return;
+          }
           // Keep the text and the chips in every branch, so it can be retried
           // or copied. The composer renders only while the session looks live
           // or the desktop holds messages for its paused task, so a send that
@@ -142,7 +196,7 @@ export function ComposerBar({ sessionId, attach = NO_SESSION_ATTACH }: ComposerB
           // Over the files it carried: the reason in a few words, as a chip
           // says it. Over anything else: the desktop's own sentence.
           const fileReason = error instanceof CapabilityError ? uploadRefusalCopy(error.code) : null;
-          setNote({ text: fileReason ?? (error instanceof Error ? error.message : 'Message failed to send'), color: 'danger' });
+          setNote({ text: fileReason ?? (error instanceof Error ? error.message : SEND_FAILED_NOTE), color: 'danger' });
           if (isExpiredUploadRefusal(error)) {
             // The desktop no longer holds a chip's file (it restarted, or the
             // file sat past its day): send those again; the person taps Send
@@ -154,7 +208,7 @@ export function ComposerBar({ sessionId, attach = NO_SESSION_ATTACH }: ComposerB
         })
         .finally(() => setSending(false));
     },
-    [attachLive, draftKey, sessionId],
+    [attachLive, baselineFor, clearUnansweredWait, draftKey, emptyField, holdUnansweredSend, isSendHeld, sessionId],
   );
 
   const onDictationStart = useCallback(() => {
@@ -183,15 +237,19 @@ export function ComposerBar({ sessionId, attach = NO_SESSION_ATTACH }: ComposerB
     [sendText, updateText],
   );
 
-  const sendDisabled = sending || !established || attachmentsBlockSend || (text.trim().length === 0 && readyAttachmentCount === 0);
+  // The wait's line while there is one; this composer's own otherwise (a new
+  // Send clears both).
+  const shownNote = unansweredWait.note ?? note;
+  const sendDisabled =
+    sending || unansweredWait.waiting || !established || attachmentsBlockSend || (text.trim().length === 0 && readyAttachmentCount === 0);
 
   // The parent footer (SessionInputBar) owns the footer's outer border and
   // padding; the composer draws its own box inside it (design G2).
   return (
     <View style={{ gap: theme.spacing.sm }}>
-      {note !== null ? (
-        <Text variant="caption" color={note.color} style={{ paddingHorizontal: theme.spacing.xs }} testID="composer-note">
-          {note.text}
+      {shownNote !== null ? (
+        <Text variant="caption" color={shownNote.color} style={{ paddingHorizontal: theme.spacing.xs }} testID="composer-note">
+          {shownNote.text}
         </Text>
       ) : null}
       <AttachmentChipRow draftKey={draftKey} delivery="hold" testID="composer-attachments" />

@@ -8,7 +8,7 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { TranscriptEventPayload, TranscriptUpsertWire, TranscriptWindowResponsePayload } from '@kangentic/protocol';
-import { selectChatLens, selectHasMoreHistory, useTranscriptStore } from '@/state/transcriptStore';
+import { selectChatLens, selectHasMoreHistory, selectSentMessageShown, useTranscriptStore } from '@/state/transcriptStore';
 import { assistantEntryFixture, userEntryFixture } from '@/devsupport/desktopFixtures';
 
 function deltaEvent(sessionId: string, revision: number, totalEntries: number, upserts: TranscriptUpsertWire[]): { kind: 'transcript'; sessionId: string; taskId: string; payload: TranscriptEventPayload } {
@@ -279,5 +279,114 @@ describe('selectChatLens', () => {
 
   it('routes a task with no session to the conversation feed, which owns that empty state', () => {
     expect(selectChatLens(useTranscriptStore.getState(), null)).toBe('conversation');
+  });
+});
+
+/**
+ * Task #188 (Sentry MOBILE-T): a send the desktop never answered settles from
+ * the chat. Two entries were there when Send was pressed (baseline 2); the
+ * message, if it arrived, is a user entry at index 2 or later.
+ *
+ * Mutations seen failing: an exact match in place of "ends with" (the pasted
+ * paths test), and the scan starting at index 0 rather than the baseline (the
+ * before-Send test).
+ */
+describe('selectSentMessageShown', () => {
+  const EARLIER_ENTRIES = [
+    userEntryFixture({ uuid: 'entry-user-0', text: 'fix the login bug' }),
+    assistantEntryFixture({ uuid: 'entry-assistant-0' }),
+  ];
+
+  beforeEach(() => {
+    useTranscriptStore.getState().reset();
+    useTranscriptStore.getState().retainSession('sess-1');
+  });
+
+  function shown(text: string, baselineIndex = 2): boolean {
+    return selectSentMessageShown(useTranscriptStore.getState(), 'sess-1', { baselineIndex, text });
+  }
+
+  it('finds a new user entry that ends with what was sent, the pasted file paths ahead of it and its spacing aside', () => {
+    useTranscriptStore
+      .getState()
+      .applyWindow(
+        'sess-1',
+        windowPayload(2, 3, 0, [...EARLIER_ENTRIES, userEntryFixture({ uuid: 'entry-user-2', text: '/tmp/upload/shot.jpg\nnow   check\nthe tests' })]),
+      );
+    expect(shown('now check the tests')).toBe(true);
+  });
+
+  // Mutation seen failing: collapseWhitespace(sent.text) replaced with sent.text in selectSentMessageShown.
+  it('collapses the spacing of what was sent, not only the entry, before comparing', () => {
+    useTranscriptStore
+      .getState()
+      .applyWindow(
+        'sess-1',
+        windowPayload(2, 3, 0, [...EARLIER_ENTRIES, userEntryFixture({ uuid: 'entry-user-2', text: '/tmp/upload/shot.jpg now check the tests' })]),
+      );
+    expect(shown('now   check\nthe tests')).toBe(true);
+  });
+
+  /**
+   * Mutation seen failing: the loop start changed from
+   * Math.max(0, sent.baselineIndex - session.startIndex) to sent.baselineIndex
+   * (the new entry is skipped) and to 0 (the old entries match).
+   */
+  it('subtracts the window start from the baseline when the window starts below it', () => {
+    useTranscriptStore
+      .getState()
+      .applyWindow(
+        'sess-1',
+        windowPayload(2, 4, 1, [
+          userEntryFixture({ uuid: 'entry-user-1', text: 'old words' }),
+          userEntryFixture({ uuid: 'entry-user-2', text: 'old words' }),
+          userEntryFixture({ uuid: 'entry-user-3', text: 'new words' }),
+        ]),
+      );
+    expect(shown('new words', 3)).toBe(true);
+    expect(shown('old words', 3)).toBe(false);
+  });
+
+  it('does not count an entry from before Send, even one with the same words', () => {
+    useTranscriptStore.getState().applyWindow('sess-1', windowPayload(1, 2, 0, EARLIER_ENTRIES));
+    expect(shown('fix the login bug')).toBe(false);
+  });
+
+  it('does not count a new user entry with other words, nor an assistant entry that ends with them', () => {
+    useTranscriptStore
+      .getState()
+      .applyWindow(
+        'sess-1',
+        windowPayload(2, 4, 0, [
+          ...EARLIER_ENTRIES,
+          userEntryFixture({ uuid: 'entry-user-2', text: 'something typed on the desktop' }),
+          assistantEntryFixture({ uuid: 'entry-assistant-3', blocks: [{ type: 'text', text: 'now check the tests' }] }),
+        ]),
+      );
+    expect(shown('now check the tests')).toBe(false);
+  });
+
+  it('settles a send of files alone on any new user entry', () => {
+    useTranscriptStore
+      .getState()
+      .applyWindow('sess-1', windowPayload(2, 3, 0, [...EARLIER_ENTRIES, userEntryFixture({ uuid: 'entry-user-2', text: '/tmp/upload/shot.jpg' })]));
+    expect(shown('')).toBe(true);
+  });
+
+  it('says no while the session has no window', () => {
+    expect(shown('now check the tests')).toBe(false);
+  });
+
+  /**
+   * A window can be re-fetched to start past the baseline. What it holds still
+   * counts; what fell in the gap above it cannot be seen, so that answer is no
+   * and the composer falls back to its failure line after the wait.
+   */
+  it('counts what a window starting past the baseline holds, and cannot see the gap above it', () => {
+    useTranscriptStore
+      .getState()
+      .applyWindow('sess-1', windowPayload(5, 6, 4, [userEntryFixture({ uuid: 'entry-user-4', text: 'now check the tests' }), assistantEntryFixture({ uuid: 'entry-assistant-5' })]));
+    expect(shown('now check the tests')).toBe(true);
+    expect(shown('a message that landed at index 3')).toBe(false);
   });
 });
