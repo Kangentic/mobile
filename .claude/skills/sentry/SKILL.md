@@ -386,7 +386,7 @@ its own board.
 - **A silent symptom with no event is not evidence of absence until you check what WOULD report
   it.** A worklet that throws on the Reanimated UI runtime in a RELEASE build is not caught by
   worklets (`WorkletRuntime::invoke` in `react-native-worklets/.../WorkletRuntime.h` catches a
-  `jsi::JSError` only under `#ifndef NDEBUG`, read at 0.14.0; the older name `callGuarded` was
+  `jsi::JSError` only under `#ifndef NDEBUG`, read at 0.14.1; the older name `callGuarded` was
   already gone by 0.13.1), so it would most likely surface as a native
   crash rather than a JS event; a visual glitch that leaves the app running produces nothing at
   all. Task #98 (a stuck pulse tint, 2026-10-05) is the precedent: an empty Sentry window was
