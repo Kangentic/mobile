@@ -8,7 +8,7 @@ import type { UnsavedWorkRefusalPayload } from '@kangentic/protocol';
 import { ArtifactPlatformLogo, Icon, SheetActionRow, Stack, Text, useTheme, type TextColorRole } from '@/components';
 import { prStateSummary } from '@/components/board/prChipPresentation';
 import { UnsavedWorkAsk } from '@/components/board/UnsavedWorkAsk';
-import { CapabilityError, isNotGrantedRefusal, unsavedWorkRefusal } from '@/channel';
+import { CapabilityError, CapabilityTimeoutError, isNotGrantedRefusal, unsavedWorkRefusal } from '@/channel';
 import {
   PAUSE_WAIT_MS,
   archiveTask,
@@ -460,7 +460,18 @@ export function TaskActionsScreen(): React.JSX.Element {
         closeIfStillOpen();
       })
       .catch((error: unknown) => {
+        // A timeout is reported too, so a delete with no answer shows in
+        // Sentry (a lower bound, not a count).
         reportHandledError('task-delete', error);
+        if (error instanceof CapabilityTimeoutError) {
+          // Taken as done (Sentry MOBILE-S, task #188): the card stays off the
+          // board and the next board decides, so the sheet closes as a delete
+          // with its answer does. Staying open invited the second Delete the
+          // desktop refused as not found (MOBILE-R).
+          triggerHaptic('destructiveConfirmed');
+          closeIfStillOpen();
+          return;
+        }
         setErrorMessage(messageForActionError(error, 'Delete failed - check the connection'));
       })
       .finally(() => setActionInFlight(false));

@@ -351,3 +351,36 @@ export function selectChatLens(state: TranscriptStoreState, sessionId: string | 
   if (session === undefined || !session.hasWindow) return 'loading';
   return session.totalEntries === 0 ? 'reading-view' : 'conversation';
 }
+
+/** One space for every run of whitespace, trimmed: a transcript keeps what the agent was typed, not the phone's spacing. */
+function collapseWhitespace(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Whether the chat shows a message the desktop never answered for (Sentry
+ * MOBILE-T, task #188): a `user` entry at or past `baselineIndex`, the
+ * session's `totalEntries` when Send was pressed, whose text ends with what
+ * was sent. "Ends with", because the desktop pastes a sent file's path ahead
+ * of the text. A send of files alone matches any new `user` entry.
+ *
+ * Only the loaded window can be seen, so an entry above it never matches and
+ * the composer falls back to its failure line. Never the activity feed's
+ * prompt event: that cannot say who typed the prompt, so a prompt typed on the
+ * desktop would clear the phone's draft.
+ */
+export function selectSentMessageShown(
+  state: TranscriptStoreState,
+  sessionId: string,
+  sent: { baselineIndex: number; text: string },
+): boolean {
+  const session = state.bySessionId[sessionId];
+  if (session === undefined || !session.hasWindow) return false;
+  const sentText = collapseWhitespace(sent.text);
+  for (let position = Math.max(0, sent.baselineIndex - session.startIndex); position < session.entries.length; position += 1) {
+    const entry = session.entries[position];
+    if (entry?.kind !== 'user') continue;
+    if (sentText.length === 0 || collapseWhitespace(entry.text).endsWith(sentText)) return true;
+  }
+  return false;
+}

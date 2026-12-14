@@ -865,7 +865,8 @@ in `.claude/rules/usage-analytics-scope.md`; this is what they mean for the thre
   relay address (only `hosted` for exactly `relay.kangentic.com`, else `self-hosted`), no error
   text. No content and no key from the session channel ever reaches the door: it is not a channel
   peer and holds no key. Three events do follow from the channel, as counts: `prompt_answered`
-  and `message_sent` once the desktop accepted the answer or the message, and
+  and `message_sent` once the desktop accepted the answer or the message (or, for a message the
+  desktop never answered for, once the chat showed it), and
   `notification_opened`, which carries the tapped alert's CATEGORY when it had one. The category
   comes from the decrypted push envelope (or the local alert's data) and is one of the protocol's
   `PUSH_CATEGORIES` (for example `input-required`), checked against that closed set at the door,

@@ -8,7 +8,7 @@
  * component test, so this is the only place the real lookup runs.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CapabilityError, unsavedWorkRefusal } from '@/channel';
+import { CapabilityError, CapabilityTimeoutError, unsavedWorkRefusal } from '@/channel';
 import { archiveTask, deleteTaskFromBoard, moveTaskOptimistic } from '@/connection/actions';
 import { selectArchived, useBoardStore } from '@/state/boardStore';
 import { boardColumnFixture, boardSnapshotFixture, boardTaskFixture } from '@/devsupport/desktopFixtures';
@@ -124,6 +124,82 @@ describe('a finished task leaving Done', () => {
     boardToolWrite.mockResolvedValueOnce({});
     await deleteTaskFromBoard({ projectId: 'project-1', taskId: 'task-9' });
     expect(archivedIds()).toEqual([]);
+  });
+
+  /**
+   * Task #188: a delete with no answer is taken as done, a finished task's
+   * too, so it leaves Done as a delete with its answer does. The next Done
+   * read brings it back if the desktop kept it.
+   *
+   * Mutation seen failing: the timeout rolled back as any error is
+   * ("expected [ 'task-9' ] to deeply equal []").
+   */
+  it('leaves the archive when the delete gets no answer', async () => {
+    seedArchive();
+    const timeout = new CapabilityTimeoutError('board-tool-write');
+    boardToolWrite.mockRejectedValueOnce(timeout);
+
+    await expect(deleteTaskFromBoard({ projectId: 'project-1', taskId: 'task-9' })).rejects.toBe(timeout);
+
+    expect(archivedIds()).toEqual([]);
+  });
+});
+
+/**
+ * Task #188 (Sentry MOBILE-S, then MOBILE-R): the desktop deletes the row
+ * before it answers, so a delete whose answer was lost most likely landed.
+ * Rolling back brought the card back and invited a second Delete, which the
+ * desktop refused as not found. The card stays off, the board is read again,
+ * and that board decides.
+ */
+describe('a delete the desktop never answered', () => {
+  function boardTaskIds(): string[] {
+    return Object.keys(useBoardStore.getState().boardsByProjectId['project-1']?.tasksById ?? {});
+  }
+
+  /**
+   * Mutations seen failing: the timeout rolled back as any error is ("expected
+   * [ 'task-1' ] to deeply equal []"), and the re-read dropped ("Number of
+   * calls: 0").
+   */
+  it('keeps the card off the board, re-reads the board and still throws the timeout', async () => {
+    seedBoardWithDoneColumn();
+    const timeout = new CapabilityTimeoutError('board-tool-write');
+    boardToolWrite.mockRejectedValueOnce(timeout);
+
+    await expect(deleteTaskFromBoard({ projectId: 'project-1', taskId: 'task-1' })).rejects.toBe(timeout);
+
+    expect(boardTaskIds()).toEqual([]);
+    expect(refreshBoard).toHaveBeenCalledWith('project-1');
+  });
+
+  /**
+   * The next board decides, so nothing on the phone may keep hiding the card.
+   * Mutation seen failing: the timeout leaving its removal pending, which every
+   * snapshot re-applies ("expected [] to deeply equal [ 'task-1' ]").
+   */
+  it('shows the card again when the next board still carries the task, and not when it does not', async () => {
+    seedBoardWithDoneColumn();
+    boardToolWrite.mockRejectedValueOnce(new CapabilityTimeoutError('board-tool-write'));
+    await expect(deleteTaskFromBoard({ projectId: 'project-1', taskId: 'task-1' })).rejects.toThrow(CapabilityTimeoutError);
+
+    // The desktop deleted it: the re-read board has no row, and nothing waits on the phone.
+    useBoardStore.getState().applyBoardSnapshot(boardSnapshotFixture({ projectId: 'project-1', columns: COLUMNS, tasks: [] }));
+    expect(boardTaskIds()).toEqual([]);
+
+    // The desktop kept it: the board brings it back, with no pending removal to hide it.
+    seedBoardWithDoneColumn();
+    expect(boardTaskIds()).toEqual(['task-1']);
+  });
+
+  it('rolls the card back on a refusal and does not re-read the board', async () => {
+    seedBoardWithDoneColumn();
+    boardToolWrite.mockRejectedValueOnce(new CapabilityError('board-tool-write', 'The desktop refused'));
+
+    await expect(deleteTaskFromBoard({ projectId: 'project-1', taskId: 'task-1' })).rejects.toThrow('The desktop refused');
+
+    expect(boardTaskIds()).toEqual(['task-1']);
+    expect(refreshBoard).not.toHaveBeenCalled();
   });
 });
 

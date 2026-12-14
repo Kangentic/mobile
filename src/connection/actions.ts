@@ -725,15 +725,36 @@ export async function updateTaskFields(
   }
 }
 
-/** Deletes a task (board-tool-write delete_task; the desktop also kills its live session PTY), optimistically removed. */
+/**
+ * Deletes a task (board-tool-write delete_task; the desktop also kills its
+ * live session PTY), optimistically removed.
+ *
+ * A `CapabilityTimeoutError` is taken as DONE (Sentry MOBILE-S, task #188):
+ * the desktop deletes the row before it answers, so the task is most likely
+ * gone with only the answer lost. The card stays off the board and out of the
+ * Done list, the board is read again, and that board decides: a task the
+ * desktop kept comes back with it (a Done one on the next Done read), with no
+ * message. The timeout is still thrown so the caller can report it. Rolling
+ * back instead brought the card back and invited a second Delete, which the
+ * desktop refused as not found (MOBILE-R).
+ */
 export async function deleteTaskFromBoard(input: { projectId: string; taskId: string }): Promise<void> {
   const removalId = useBoardStore.getState().applyOptimisticRemoval(input);
+  // What a delete taken as done leaves: the card off the board and out of Done.
+  const keepRemoved = (): void => {
+    if (removalId) useBoardStore.getState().commitRemoval(removalId);
+    useBoardStore.getState().removeArchivedTask(input.projectId, input.taskId);
+  };
   try {
     const params: JsonValue = { project: input.projectId, taskId: input.taskId };
     await requireVerbClient().boardToolWrite('delete_task', params);
-    if (removalId) useBoardStore.getState().commitRemoval(removalId);
-    useBoardStore.getState().removeArchivedTask(input.projectId, input.taskId);
+    keepRemoved();
   } catch (error) {
+    if (error instanceof CapabilityTimeoutError) {
+      keepRemoved();
+      refreshProjectBoard(input.projectId);
+      throw error;
+    }
     if (removalId) useBoardStore.getState().rollbackRemoval(removalId);
     throw error;
   }

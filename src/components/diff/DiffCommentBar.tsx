@@ -1,9 +1,10 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { Keyboard, StyleSheet, View } from 'react-native';
 import { UNKNOWN_SESSION_ERROR_CODE } from '@kangentic/protocol';
 import { trackAnalyticsEvent } from '@/analytics/analytics';
-import { CapabilityError, isNotGrantedRefusal } from '@/channel';
+import { CapabilityError, CapabilityTimeoutError, isNotGrantedRefusal } from '@/channel';
 import { IconButton, Row, Text, TextField, useTheme } from '@/components';
+import { SEND_FAILED_NOTE, useUnansweredSend, type SendNote, type UnansweredSendRecord } from '@/components/composer/useUnansweredSend';
 import { sendUserMessage } from '@/connection/actions';
 import { reportHandledError } from '@/observability/crashReporting';
 import { useGranted } from '@/state/boardStore';
@@ -26,6 +27,16 @@ export interface DiffCommentBarProps {
 }
 
 /**
+ * A comment the desktop never answered (task #188), with what its success
+ * path would have used, captured at Send: the comment it was written as, and
+ * the close of the pick it went with, never a later one.
+ */
+interface UnansweredComment extends UnansweredSendRecord {
+  comment: string;
+  onClose: () => void;
+}
+
+/**
  * The bar under a diff with lines picked (task #180 item 20): their numbers,
  * arrows that move the last of them by one, since a diff line is too short to
  * hit every time, and the comment that goes to the agent with them.
@@ -41,42 +52,62 @@ export function DiffCommentBar({ title, sessionId, buildMessage, onMoveUp, onMov
   // The same text, for a send that answers after a later render.
   const latestCommentRef = useRef('');
   const [sending, setSending] = useState(false);
-  const [note, setNote] = useState<{ text: string; color: 'danger' | 'muted' } | null>(null);
+  const [note, setNote] = useState<SendNote | null>(null);
 
   const onChangeComment = (text: string): void => {
     latestCommentRef.current = text;
     setComment(text);
   };
 
+  /** A comment that went: counted, and the bar put away unless it was written on since. */
+  const landComment = useCallback((landed: { comment: string; onClose: () => void }): void => {
+    trackAnalyticsEvent('message_sent', { dictated: false, attachments: 0 });
+    // Written on while it sent: that is the next comment, so it and its lines stay.
+    if (latestCommentRef.current !== landed.comment) return;
+    latestCommentRef.current = '';
+    setComment('');
+    Keyboard.dismiss();
+    landed.onClose();
+  }, []);
+  // The composer's wait for a send the desktop did not answer, and for the
+  // same reason: a second Send would type the comment again. It outlives the
+  // bar going away, so a comment let go and picked again still waits.
+  const unansweredWait = useUnansweredSend<UnansweredComment>(sessionId, landComment);
+
   if (title === null) return null;
 
-  const sendDisabled = sending || !established || sessionId === null || comment.trim().length === 0;
+  const sendDisabled = sending || unansweredWait.waiting || !established || sessionId === null || comment.trim().length === 0;
+  // The wait's line while there is one; the bar's own otherwise (a new Send clears both).
+  const shownNote = unansweredWait.note ?? note;
 
   const send = (): void => {
     if (sendDisabled || sessionId === null) return;
     setSending(true);
     setNote(null);
-    void sendUserMessage(sessionId, buildMessage(comment))
-      .then(() => {
-        trackAnalyticsEvent('message_sent', { dictated: false, attachments: 0 });
-        // Written on while it sent: that is the next comment, so it and its lines stay.
-        if (latestCommentRef.current !== comment) return;
-        onChangeComment('');
-        Keyboard.dismiss();
-        onClose();
-      })
+    unansweredWait.clear();
+    const message = buildMessage(comment);
+    const baselineIndex = unansweredWait.baselineFor(sessionId);
+    void sendUserMessage(sessionId, message)
+      .then(() => landComment({ comment, onClose }))
       .catch((error: unknown) => {
         // The comment stays in every branch, so it can be sent again or
-        // copied. The composer's own rules (ComposerBar's catch): a session
-        // that just ended is a normal condition, and a phone narrowed
-        // meanwhile dims with no line saying why.
+        // copied. The composer's own rules (ComposerBar's catch): an answer
+        // that never came waits for the chat, a session that just ended is a
+        // normal condition, and a phone narrowed meanwhile dims with no line
+        // saying why. The chat's entry ends with the whole message, the
+        // picked lines included, so that is what it is matched on.
+        if (error instanceof CapabilityTimeoutError) {
+          reportHandledError('diff-comment-send', error);
+          unansweredWait.hold({ sessionId, text: message, baselineIndex, comment, onClose });
+          return;
+        }
         if (error instanceof CapabilityError && error.code === UNKNOWN_SESSION_ERROR_CODE) {
           setNote({ text: 'Session ended', color: 'muted' });
           return;
         }
         if (isNotGrantedRefusal(error)) return;
         reportHandledError('diff-comment-send', error);
-        setNote({ text: error instanceof Error ? error.message : 'Message failed to send', color: 'danger' });
+        setNote({ text: error instanceof Error ? error.message : SEND_FAILED_NOTE, color: 'danger' });
       })
       .finally(() => setSending(false));
   };
@@ -126,9 +157,9 @@ export function DiffCommentBar({ title, sessionId, buildMessage, onMoveUp, onMov
           }}
         />
       </Row>
-      {note !== null ? (
-        <Text variant="caption" color={note.color} testID="diff-comment-note">
-          {note.text}
+      {shownNote !== null ? (
+        <Text variant="caption" color={shownNote.color} testID="diff-comment-note">
+          {shownNote.text}
         </Text>
       ) : null}
       <View

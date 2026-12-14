@@ -2,15 +2,18 @@ import React from 'react';
 import { StyleSheet, type StyleProp, type TextStyle } from 'react-native';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { UNKNOWN_SESSION_ERROR_CODE } from '@kangentic/protocol';
-import { CapabilityError } from '@/channel';
+import { CapabilityError, CapabilityTimeoutError } from '@/channel';
 import { ThemeProvider } from '@/components';
 import { ComposerBar } from '@/components/composer/ComposerBar';
+import { SEND_CHAT_WAIT_MS, SEND_FAILED_NOTE, SEND_UNANSWERED_NOTE } from '@/components/composer/useUnansweredSend';
 import { darkTerminalTheme } from '@/components/theme/tokens';
 import { sendUserMessage } from '@/connection/actions';
+import { assistantEntryFixture, userEntryFixture } from '@/devsupport/desktopFixtures';
 import type { RetentionProbeVariant } from '@/devsupport/retentionProbe';
 import { useAttachmentStore, type PickedAttachment } from '@/state/attachmentStore';
 import { useChannelStore } from '@/state/channelStore';
 import { useSettingsStore } from '@/state/settingsStore';
+import { useTranscriptStore } from '@/state/transcriptStore';
 import type { UseDictationOptions } from '@/voice/useDictation';
 
 jest.mock('@/connection/actions', () => ({
@@ -609,6 +612,358 @@ describe('ComposerBar', () => {
       });
 
       expect(screen.getByTestId('composer-note')).toHaveTextContent('The agent is compacting.');
+    });
+  });
+
+  /**
+   * Task #188 (Sentry MOBILE-T): the desktop answers once its paste is
+   * submitted, so a send whose answer was lost may well be in. Showing the
+   * raw timeout and leaving Send live invited a second send, which types the
+   * message again and can start a second turn. The text and chips stay, Send
+   * waits for the chat, and after SEND_CHAT_WAIT_MS it works again.
+   *
+   * The chat held two entries when Send was pressed, so the message, if it
+   * arrived, is a user entry from index 2 on.
+   */
+  describe('a send the desktop does not answer', () => {
+    const EARLIER_ENTRIES = [
+      userEntryFixture({ uuid: 'entry-user-0', text: 'fix the login bug' }),
+      assistantEntryFixture({ uuid: 'entry-assistant-0' }),
+    ];
+    const PICKED: PickedAttachment = {
+      uri: 'file:///cache/screenshot.png',
+      name: 'Screenshot_20261130_093012.jpg',
+      mediaType: 'image/jpeg',
+      sizeBytes: 421_888,
+      origin: 'photo',
+      source: 'photos',
+      thumbUri: 'file:///cache/screenshot.png',
+    };
+
+    function seedChat(entries = EARLIER_ENTRIES): void {
+      useTranscriptStore.getState().retainSession('sess-1');
+      useTranscriptStore.getState().applyWindow('sess-1', { revision: 1, totalEntries: entries.length, startIndex: 0, entries });
+    }
+
+    /** The chat's next window, with one more user entry: what the agent was typed. */
+    async function showInChat(text: string): Promise<void> {
+      await act(() => {
+        useTranscriptStore.getState().applyWindow('sess-1', {
+          revision: 2,
+          totalEntries: EARLIER_ENTRIES.length + 1,
+          startIndex: 0,
+          entries: [...EARLIER_ENTRIES, userEntryFixture({ uuid: 'entry-user-2', text })],
+        });
+      });
+    }
+
+    async function renderAndSend(text: string, attach?: { projectId: string; available: boolean }): Promise<void> {
+      await render(
+        <ThemeProvider>
+          {attach === undefined ? <ComposerBar sessionId="sess-1" /> : <ComposerBar sessionId="sess-1" attach={attach} />}
+        </ThemeProvider>,
+      );
+      await fireEvent.changeText(screen.getByTestId('composer-input'), text);
+      await pressSend();
+    }
+
+    async function pressSend(): Promise<void> {
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId('composer-send'));
+      });
+    }
+
+    function sendIsDisabled(): boolean {
+      return screen.getByTestId('composer-send').props.accessibilityState.disabled === true;
+    }
+
+    beforeEach(() => {
+      useTranscriptStore.getState().reset();
+      mockSendUserMessage.mockRejectedValue(new CapabilityTimeoutError('send-user-message'));
+    });
+
+    afterEach(async () => {
+      jest.useRealTimers();
+      await act(() => {
+        useAttachmentStore.getState().reset();
+      });
+    });
+
+    /**
+     * Mutation seen failing: the timeout branch removed from sendText's catch,
+     * which shows the raw timeout in red and sends a second time on the next
+     * press.
+     */
+    it('keeps the text, says it is waiting for the chat, and will not send it again', async () => {
+      seedChat();
+      await renderAndSend('hello agent');
+
+      expect(screen.getByTestId('composer-note')).toHaveTextContent(SEND_UNANSWERED_NOTE);
+      expect(composerNoteColor()).toBe(darkTerminalTheme.colors.textMuted);
+      expect(screen.queryByText(/timed out/)).toBeNull();
+      expect(screen.getByTestId('composer-input').props.value).toBe('hello agent');
+      expect(sendIsDisabled()).toBe(true);
+
+      await pressSend();
+      expect(mockSendUserMessage).toHaveBeenCalledTimes(1);
+      // Reported once, so a send with no answer shows in Sentry.
+      expect(mockReportHandledError).toHaveBeenCalledTimes(1);
+      expect(mockReportHandledError).toHaveBeenCalledWith('composer-send', expect.any(CapabilityTimeoutError));
+      expect(mockTrackAnalyticsEvent).not.toHaveBeenCalled();
+    });
+
+    /**
+     * Mutation seen failing: the guard inside sendText dropped, leaving only the
+     * disabled button ("Received number of calls: 2").
+     */
+    it("does not let dictation's auto-send send it again while it waits", async () => {
+      seedChat();
+      await renderAndSend('hello agent');
+      await fireEvent.press(screen.getByTestId('composer-mic'));
+      const latestCall = mockUseDictation.mock.calls.at(-1);
+      if (latestCall === undefined) throw new Error('useDictation was never called');
+
+      await act(() => {
+        latestCall[0].onFinalResult('and the tests');
+      });
+
+      expect(mockSendUserMessage).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('composer-input').props.value).toBe('hello agent and the tests');
+    });
+
+    it('empties the box and clears the sent chips once the chat shows the message, and counts it then', async () => {
+      seedChat();
+      const [localId] = useAttachmentStore.getState().addPicked('sess-1', 'project-1', 'hold', [PICKED]);
+      useAttachmentStore.getState().update(localId ?? '', { status: 'ready', uploadId: 'upload-1', finished: true });
+      await renderAndSend('now check the tests', { projectId: 'project-1', available: true });
+      expect(mockClearSentAttachments).not.toHaveBeenCalled();
+
+      // The desktop pastes the file's path ahead of the text.
+      await showInChat('/uploads/Screenshot_20261130_093012.jpg now check the tests');
+
+      expect(screen.getByTestId('composer-input').props.value).toBe('');
+      expect(screen.queryByTestId('composer-note')).toBeNull();
+      expect(mockClearSentAttachments).toHaveBeenCalledTimes(1);
+      expect(mockClearSentAttachments).toHaveBeenCalledWith('sess-1', ['upload-1'], 'hold');
+      expect(mockTrackAnalyticsEvent).toHaveBeenCalledTimes(1);
+      expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('message_sent', { dictated: false, attachments: 1 });
+
+      // The hold is over: the next message sends.
+      await fireEvent.changeText(screen.getByTestId('composer-input'), 'and the docs');
+      expect(sendIsDisabled()).toBe(false);
+    });
+
+    /** Mutation seen failing: the watch's first check dropped, leaving only the subscription. */
+    it('settles at once when the chat showed the message before the timeout landed', async () => {
+      seedChat();
+      let rejectSend: (error: Error) => void = () => undefined;
+      mockSendUserMessage.mockReturnValueOnce(
+        new Promise<void>((_resolve, reject) => {
+          rejectSend = reject;
+        }),
+      );
+      await renderAndSend('hello agent');
+      await showInChat('hello agent');
+
+      await act(async () => {
+        rejectSend(new CapabilityTimeoutError('send-user-message'));
+      });
+
+      expect(screen.getByTestId('composer-input').props.value).toBe('');
+      expect(screen.queryByTestId('composer-note')).toBeNull();
+      expect(mockTrackAnalyticsEvent).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not settle on an entry from before Send, nor on a new one with other words', async () => {
+      // The chat already holds the same words, from before Send.
+      seedChat([userEntryFixture({ uuid: 'entry-user-0', text: 'hello agent' }), assistantEntryFixture({ uuid: 'entry-assistant-0' })]);
+      await renderAndSend('hello agent');
+      await showInChat('something typed on the desktop');
+
+      expect(screen.getByTestId('composer-input').props.value).toBe('hello agent');
+      expect(screen.getByTestId('composer-note')).toHaveTextContent(SEND_UNANSWERED_NOTE);
+      expect(mockClearSentAttachments).not.toHaveBeenCalled();
+      expect(mockTrackAnalyticsEvent).not.toHaveBeenCalled();
+    });
+
+    it('keeps what was typed during the wait when the message shows', async () => {
+      seedChat();
+      await renderAndSend('hello agent');
+      await fireEvent.changeText(screen.getByTestId('composer-input'), 'hello agent, and the docs');
+
+      await showInChat('hello agent');
+
+      expect(screen.getByTestId('composer-input').props.value).toBe('hello agent, and the docs');
+      expect(screen.queryByTestId('composer-note')).toBeNull();
+      expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('message_sent', { dictated: false, attachments: 0 });
+      expect(sendIsDisabled()).toBe(false);
+    });
+
+    /** Mutation seen failing: the wait's timer removed, which leaves Send held for good. */
+    it('says the message failed and lets Send work again once the wait is over', async () => {
+      jest.useFakeTimers();
+      seedChat();
+      await renderAndSend('hello agent');
+
+      await act(() => {
+        jest.advanceTimersByTime(SEND_CHAT_WAIT_MS - 1);
+      });
+      expect(screen.getByTestId('composer-note')).toHaveTextContent(SEND_UNANSWERED_NOTE);
+      expect(sendIsDisabled()).toBe(true);
+
+      await act(() => {
+        jest.advanceTimersByTime(1);
+      });
+      expect(screen.getByTestId('composer-note')).toHaveTextContent(SEND_FAILED_NOTE);
+      expect(composerNoteColor()).toBe(darkTerminalTheme.colors.danger);
+      expect(screen.getByTestId('composer-input').props.value).toBe('hello agent');
+      expect(sendIsDisabled()).toBe(false);
+
+      await pressSend();
+      expect(mockSendUserMessage).toHaveBeenCalledTimes(2);
+    });
+
+    it('still empties the box when the message shows after the wait is over', async () => {
+      jest.useFakeTimers();
+      seedChat();
+      await renderAndSend('hello agent');
+      await act(() => {
+        jest.advanceTimersByTime(SEND_CHAT_WAIT_MS);
+      });
+      expect(screen.getByTestId('composer-note')).toHaveTextContent(SEND_FAILED_NOTE);
+
+      await showInChat('hello agent');
+
+      expect(screen.getByTestId('composer-input').props.value).toBe('');
+      expect(screen.queryByTestId('composer-note')).toBeNull();
+      expect(mockTrackAnalyticsEvent).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits the whole wait in a session with no transcript to watch', async () => {
+      jest.useFakeTimers();
+      // No window when Send was pressed, so nothing marks where the message would land.
+      await renderAndSend('hello agent');
+      seedChat();
+      await showInChat('hello agent');
+
+      expect(screen.getByTestId('composer-input').props.value).toBe('hello agent');
+      expect(sendIsDisabled()).toBe(true);
+      await act(() => {
+        jest.advanceTimersByTime(SEND_CHAT_WAIT_MS);
+      });
+      expect(screen.getByTestId('composer-note')).toHaveTextContent(SEND_FAILED_NOTE);
+      expect(sendIsDisabled()).toBe(false);
+    });
+
+    /**
+     * The session screen swaps sessions under one composer (no remount), so the
+     * wait stays with the session that sent: another session's composer shows
+     * no wait and holds nothing, and the old session's chat never settles the
+     * new one's draft. Back on the sending session, the wait picks up again.
+     *
+     * Mutation seen failing: the wait, its note and its watch keyed on the
+     * unanswered send alone rather than on the session showing.
+     */
+    it('keeps the wait with the session that sent when the composer moves to another', async () => {
+      seedChat();
+      await renderAndSend('hello agent');
+
+      await screen.rerender(
+        <ThemeProvider>
+          <ComposerBar sessionId="sess-2" />
+        </ThemeProvider>,
+      );
+      expect(screen.queryByTestId('composer-note')).toBeNull();
+      expect(sendIsDisabled()).toBe(false);
+
+      await showInChat('hello agent');
+      expect(screen.getByTestId('composer-input').props.value).toBe('hello agent');
+      expect(mockClearSentAttachments).not.toHaveBeenCalled();
+      expect(mockTrackAnalyticsEvent).not.toHaveBeenCalled();
+
+      await screen.rerender(
+        <ThemeProvider>
+          <ComposerBar sessionId="sess-1" />
+        </ThemeProvider>,
+      );
+      expect(screen.getByTestId('composer-input').props.value).toBe('');
+      expect(mockTrackAnalyticsEvent).toHaveBeenCalledTimes(1);
+    });
+
+    // Mutation seen failing: setChatWaitOver(false) removed from the start of sendText.
+    it('holds Send and waits again when a send is pressed after the wait is over and is not answered either', async () => {
+      jest.useFakeTimers();
+      seedChat();
+      await renderAndSend('hello agent');
+      await act(() => {
+        jest.advanceTimersByTime(SEND_CHAT_WAIT_MS);
+      });
+      expect(sendIsDisabled()).toBe(false);
+
+      await pressSend();
+
+      expect(mockSendUserMessage).toHaveBeenCalledTimes(2);
+      expect(sendIsDisabled()).toBe(true);
+      expect(screen.getByTestId('composer-note')).toHaveTextContent(SEND_UNANSWERED_NOTE);
+      expect(composerNoteColor()).toBe(darkTerminalTheme.colors.textMuted);
+
+      await act(() => {
+        jest.advanceTimersByTime(SEND_CHAT_WAIT_MS);
+      });
+      expect(screen.getByTestId('composer-note')).toHaveTextContent(SEND_FAILED_NOTE);
+      expect(sendIsDisabled()).toBe(false);
+    });
+
+    // Mutation seen failing: setUnansweredSend(null) removed from the start of sendText.
+    it('counts a message once when a later send lands and the earlier unanswered one then shows in the chat', async () => {
+      jest.useFakeTimers();
+      seedChat();
+      await renderAndSend('hello agent');
+      await act(() => {
+        jest.advanceTimersByTime(SEND_CHAT_WAIT_MS);
+      });
+      mockSendUserMessage.mockResolvedValueOnce(undefined);
+
+      await pressSend();
+      expect(mockTrackAnalyticsEvent).toHaveBeenCalledTimes(1);
+
+      await showInChat('hello agent');
+
+      expect(mockTrackAnalyticsEvent).toHaveBeenCalledTimes(1);
+    });
+
+    /**
+     * The guard holds only the session that sent. A send from the session the
+     * composer moved to goes out, and it ends the old session's wait (one wait
+     * at a time), so going back shows no note and holds nothing.
+     *
+     * Mutation seen failing: the guard changed to
+     * `if (heldSessionIdRef.current !== null) return;`.
+     */
+    it("sends from another session while one session's send is unanswered, and ends the old wait", async () => {
+      seedChat();
+      await renderAndSend('hello agent');
+
+      await screen.rerender(
+        <ThemeProvider>
+          <ComposerBar sessionId="sess-2" />
+        </ThemeProvider>,
+      );
+      await fireEvent.changeText(screen.getByTestId('composer-input'), 'a message for the second session');
+      mockSendUserMessage.mockResolvedValueOnce(undefined);
+      await pressSend();
+
+      expect(mockSendUserMessage).toHaveBeenCalledTimes(2);
+      expect(mockSendUserMessage.mock.calls.at(-1)?.[0]).toBe('sess-2');
+
+      await screen.rerender(
+        <ThemeProvider>
+          <ComposerBar sessionId="sess-1" />
+        </ThemeProvider>,
+      );
+      expect(screen.queryByTestId('composer-note')).toBeNull();
+      await fireEvent.changeText(screen.getByTestId('composer-input'), 'back on the first');
+      expect(sendIsDisabled()).toBe(false);
     });
   });
 });
