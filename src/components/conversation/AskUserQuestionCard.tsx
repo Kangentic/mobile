@@ -7,7 +7,7 @@ import type { PendingPromptDescriptor } from '@/conversation/transcriptCells';
 import { parseAskUserQuestionInput, type AskUserQuestionQuestion } from '@/conversation/pendingPromptSummary';
 import { hasTestedQuestionKeys } from '@/conversation/promptKeystrokes';
 import { useGranted } from '@/state/boardStore';
-import { isRoundOpen, selectQuestionRound, useQuestionRoundStore } from '@/state/questionRoundStore';
+import { isRoundOpen, selectQuestionRound, useQuestionRoundStore, type QuestionRoundPhase } from '@/state/questionRoundStore';
 import { useTerminalUiStore } from '@/state/terminalUiStore';
 import { PermissionPromptCard } from './PermissionPromptCard';
 import { PromptOptionRow } from './PromptOptionRow';
@@ -30,10 +30,11 @@ const QUESTION_CHANGE_GUARD_MS = 300;
 /**
  * The pending AskUserQuestion, answered from Chat: one question at a time, and
  * every answer sent together at the end, so leaving part-way leaves nothing
- * half answered on the desktop. Malformed input falls back to the generic
- * permission card so the prompt always stays answerable. An agent whose dialog
- * the keys were not tested against shows its question here and is answered in
- * the Terminal: the same keys could pick another option there.
+ * half answered on the desktop. An agent whose dialog the keys were not tested
+ * against shows its question here and is answered in the Terminal: the same
+ * keys could pick another option there. Malformed input falls back to the
+ * generic permission card so the prompt always stays answerable, and that
+ * card's Approve and Deny are typed for any agent, as on every other prompt.
  */
 export function AskUserQuestionCard({ sessionId, prompt }: AskUserQuestionCardProps): React.JSX.Element {
   const parsedInput = prompt.input === null ? null : parseAskUserQuestionInput(prompt.input);
@@ -60,6 +61,17 @@ function useQuestionChangeGuard(): { start: () => void; isHolding: () => boolean
   }, []);
   const isHolding = useCallback(() => Date.now() - changedAtRef.current < QUESTION_CHANGE_GUARD_MS, []);
   return { start, isHolding };
+}
+
+/**
+ * What a send that did not finish says, or null. A failed one says nothing once
+ * the round is handed over: Send is gone then, so there is no "Try again".
+ */
+function unfinishedSendNote(phase: QuestionRoundPhase, handedOver: boolean): { text: string; color: 'danger' | 'secondary' } | null {
+  if (phase === 'failed') return handedOver ? null : { text: 'Could not send. Try again.', color: 'danger' };
+  if (phase === 'stopped') return { text: 'Only part of it was sent.', color: 'danger' };
+  if (phase === 'answered-elsewhere') return { text: 'Already answered on the desktop', color: 'secondary' };
+  return null;
 }
 
 interface QuestionRoundCardProps {
@@ -151,6 +163,39 @@ function QuestionRoundCard({ sessionId, promptId, questions, keysTested }: Quest
   // A one-pick question moves on by itself, so it needs Next only once Back has returned to it.
   const forwardButton = isLastQuestion ? sendButton : question.multiSelect || picks.length > 0 ? nextButton : null;
 
+  /** The buttons under the options, or null when there is nothing to press but an option. */
+  const renderActions = (): React.JSX.Element | null => {
+    if (finishInTerminal) {
+      return <Button label="Finish in terminal" testID="ask-finish-in-terminal" dimmed={!terminalInputGranted} onPress={openTerminal} />;
+    }
+    if (!answerGranted || oneTap || round.phase === 'answered-elsewhere') return null;
+    if (!isRound) return sendButton;
+    if (step === 0 && forwardButton === null) return null;
+    // Each button keeps its own half, whether or not the other is there: Back
+    // never moves, and no tap lands on a different button.
+    return (
+      <Row gap="sm">
+        <View style={styles.half} testID="ask-back-half">
+          {step > 0 ? (
+            <Button
+              label="Back"
+              variant="tinted"
+              testID="ask-back"
+              disabled={inFlight}
+              onPress={() => {
+                if (!changeGuard.isHolding()) goToStep(step - 1);
+              }}
+            />
+          ) : null}
+        </View>
+        <View style={styles.half} testID="ask-forward-half">
+          {forwardButton}
+        </View>
+      </Row>
+    );
+  };
+  const note = unfinishedSendNote(round.phase, handedOver);
+
   return (
     <View style={{ paddingHorizontal: theme.spacing.md, paddingVertical: theme.spacing.sm }}>
       {/* The permission card's amber frame and accent ink: both ask for the
@@ -191,39 +236,10 @@ function QuestionRoundCard({ sessionId, promptId, questions, keysTested }: Quest
               );
             })}
           </Stack>
-          {finishInTerminal ? (
-            <Button label="Finish in terminal" testID="ask-finish-in-terminal" dimmed={!terminalInputGranted} onPress={openTerminal} />
-          ) : !answerGranted || oneTap || round.phase === 'answered-elsewhere' ? null : !isRound ? (
-            sendButton
-          ) : step > 0 || forwardButton !== null ? (
-            // Each button keeps its own half, whether or not the other is
-            // there: Back never moves, and no tap lands on a different button.
-            <Row gap="sm">
-              <View style={styles.half} testID="ask-back-half">
-                {step > 0 ? (
-                  <Button
-                    label="Back"
-                    variant="tinted"
-                    testID="ask-back"
-                    disabled={inFlight}
-                    onPress={() => {
-                      if (!changeGuard.isHolding()) goToStep(step - 1);
-                    }}
-                  />
-                ) : null}
-              </View>
-              <View style={styles.half} testID="ask-forward-half">
-                {forwardButton}
-              </View>
-            </Row>
-          ) : null}
-          {round.phase === 'failed' || round.phase === 'stopped' ? (
-            <Text variant="caption" color="danger">
-              {round.phase === 'failed' ? 'Could not send. Try again.' : 'Only part of it was sent.'}
-            </Text>
-          ) : round.phase === 'answered-elsewhere' ? (
-            <Text variant="caption" color="secondary">
-              Already answered on the desktop
+          {renderActions()}
+          {note !== null ? (
+            <Text variant="caption" color={note.color}>
+              {note.text}
             </Text>
           ) : null}
           {/* The agent-agnostic escape hatch for the TUI's implicit "type
@@ -239,7 +255,11 @@ function QuestionRoundCard({ sessionId, promptId, questions, keysTested }: Quest
             testID="ask-answer-in-terminal"
             disabled={round.phase === 'answered-elsewhere'}
             dimmed={!terminalInputGranted}
-            onPress={openTerminal}
+            onPress={() => {
+              // The next question can be shorter, which puts this row under
+              // the second half of a double tap, and a hand-over is for good.
+              if (!changeGuard.isHolding()) openTerminal();
+            }}
           />
         </Stack>
       </Card>

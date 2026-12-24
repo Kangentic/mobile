@@ -8,4 +8,4 @@
  * Refresh does not cover assets), which otherwise presents as a fix that did
  * not take.
  */
-export const XTERM_BUILD_ID = 'f023a751bd98';
+export const XTERM_BUILD_ID = 'bf0e2a35fb74';

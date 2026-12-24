@@ -2,7 +2,7 @@ import { trackAnalyticsEvent } from '@/analytics/analytics';
 import { isDesktopRefusal, isNotGrantedRefusal, isStalePromptRefusal } from '@/channel';
 import { QUESTION_KEY_GAP_MS, questionRoundKeystrokes, type QuestionKeyShape } from '@/conversation/promptKeystrokes';
 import { useActivityStore } from '@/state/activityStore';
-import { selectQuestionRound, useQuestionRoundStore, type QuestionRoundPhase } from '@/state/questionRoundStore';
+import { selectQuestionRound, useQuestionRoundStore, type QuestionRound, type QuestionRoundPhase } from '@/state/questionRoundStore';
 import { answerPermissionPrompt } from './actions';
 import { CommandTerminalInputHeldError, NotConnectedError } from './connectionErrors';
 
@@ -32,9 +32,10 @@ export async function sendQuestionRound(sessionId: string, promptId: string, que
   );
   if (!store.beginSend(promptId, { evenIfHanded })) return;
 
+  const currentRound = (): QuestionRound => selectQuestionRound(useQuestionRoundStore.getState(), promptId);
   /** False once the person took the question to the Terminal, or an unpair wiped it. */
   const ownsRound = (): boolean => {
-    const round = selectQuestionRound(useQuestionRoundStore.getState(), promptId);
+    const round = currentRound();
     return round.phase === 'sending' && (evenIfHanded || !round.handedToTerminal);
   };
 
@@ -48,7 +49,10 @@ export async function sendQuestionRound(sessionId: string, promptId: string, que
       return;
     }
   }
-  if (!ownsRound()) return;
+  // Every key was accepted, the submitting one included, so a hand-over that
+  // came while that last key was out was too late to take anything over. Only
+  // an unpair still counts: it wiped the round, and nothing brings it back.
+  if (currentRound().phase !== 'sending') return;
   store.settleSend(promptId, 'sent');
   trackAnalyticsEvent('prompt_answered', { kind: 'question' });
 }
@@ -75,11 +79,15 @@ function isCertainlyUnsent(error: unknown): boolean {
 
 /**
  * The person typed into this session's Terminal. Called where a person's own
- * keys leave, never in `writeTerminal`, which also carries the scroll keys and
- * replies the terminal page sends by itself. If a prompt is waiting there,
- * the keys went into it, so Chat no longer knows what the dialog holds and must
- * not send on top of it. Which kind of prompt it is does not matter here: only
- * the question card reads the mark.
+ * keys leave (the quick keys, the soft keyboard, a hardware keyboard in the
+ * terminal page), never in `writeTerminal`, which also carries the scroll keys
+ * and replies that page sends by itself. A chat message or a diff comment
+ * counts too: the desktop pastes it into the same terminal and presses Enter,
+ * whatever dialog is open there.
+ *
+ * If a prompt is waiting, the keys went into it, so Chat no longer knows what
+ * the dialog holds and must not send on top of it. Which kind of prompt it is
+ * does not matter here: only the question card reads the mark.
  */
 export function noteTypedInTerminal(sessionId: string): void {
   const awaitedPromptId = useActivityStore.getState().bySessionId[sessionId]?.awaitedPromptId ?? null;

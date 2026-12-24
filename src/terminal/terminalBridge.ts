@@ -165,7 +165,12 @@ export type HostToTerminalMessage =
 
 export type TerminalToHostMessage =
   | { type: 'ready' }
-  | { type: 'input'; data: string }
+  /**
+   * Bytes for the desktop's PTY. `typed` is true for a person's own keys, text
+   * or paste, and false for what the page sends by itself (scroll keys, and
+   * xterm's replies, focus reports and mouse reports).
+   */
+  | { type: 'input'; data: string; typed: boolean }
   /**
    * The STICKY VT modes, reported whenever any of them flips. Parsed truth from
    * the WebView's own VT parser, which is the only place they are known.
@@ -335,7 +340,7 @@ export function decodeTerminalMessage(raw: string): TerminalToHostMessage | null
     return { type: 'ready' };
   }
   if (parsedObject.type === 'input' && typeof parsedObject.data === 'string') {
-    return { type: 'input', data: parsedObject.data };
+    return { type: 'input', data: parsedObject.data, typed: parsedObject.typed === true };
   }
   if (parsedObject.type === 'modes' && typeof parsedObject.applicationCursorKeys === 'boolean') {
     // The three sticky fields default rather than reject: a page from an older

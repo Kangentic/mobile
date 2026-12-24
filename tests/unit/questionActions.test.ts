@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CapabilityError, CapabilityTimeoutError } from '@/channel';
 import { noteTypedInTerminal, sendQuestionRound } from '@/connection/questionActions';
 import { CommandTerminalInputHeldError } from '@/connection/connectionErrors';
-import { QUESTION_KEY_GAP_MS } from '@/conversation/promptKeystrokes';
+import { QUESTION_KEY_GAP_MS, questionRoundKeystrokes } from '@/conversation/promptKeystrokes';
 import { useActivityStore } from '@/state/activityStore';
 import { selectQuestionRound, useQuestionRoundStore } from '@/state/questionRoundStore';
 
@@ -96,6 +96,44 @@ describe('sendQuestionRound', () => {
     }
   });
 
+  /**
+   * The last key is the one that submits, so a hand-over while it is out has
+   * nothing left to take over: the answers went in. Mutation seen failing:
+   * ending the send on ownsRound() after the loop ("expected 'sending' to be
+   * 'sent'").
+   */
+  it('counts a round as sent when the hand-over came during its last key', async () => {
+    pickFirstOfEach(WITH_SEVERAL_PICKS);
+    const keyCount = questionRoundKeystrokes(WITH_SEVERAL_PICKS, [[0], [0]]).length;
+    let acceptKey: () => void = () => undefined;
+    answerPermissionPrompt.mockImplementation(() =>
+      answerPermissionPrompt.mock.calls.length === keyCount ? new Promise((resolve) => (acceptKey = resolve)) : Promise.resolve(),
+    );
+    void sendQuestionRound(SESSION_ID, PROMPT_ID, WITH_SEVERAL_PICKS);
+    await vi.advanceTimersByTimeAsync(SEND_DONE_AFTER_MS);
+    expect(answerPermissionPrompt).toHaveBeenCalledTimes(keyCount);
+    expect(phase()).toBe('sending');
+
+    useQuestionRoundStore.getState().handOver(PROMPT_ID);
+    acceptKey();
+    await vi.advanceTimersByTimeAsync(SEND_DONE_AFTER_MS);
+    expect(phase()).toBe('sent');
+    expect(trackAnalyticsEvent.mock.calls).toEqual([['prompt_answered', { kind: 'question' }]]);
+  });
+
+  /** Mutation seen failing: dropping the check between the loop and settleSend. */
+  it('counts nothing when an unpair wiped the round during its last key', async () => {
+    pickFirstOfEach(LONE_ONE_PICK);
+    let acceptKey: () => void = () => undefined;
+    answerPermissionPrompt.mockImplementationOnce(() => new Promise((resolve) => (acceptKey = resolve)));
+    void sendQuestionRound(SESSION_ID, PROMPT_ID, LONE_ONE_PICK);
+    useQuestionRoundStore.getState().reset();
+    acceptKey();
+    await vi.advanceTimersByTimeAsync(SEND_DONE_AFTER_MS);
+    expect(useQuestionRoundStore.getState().byPromptId).toEqual({});
+    expect(trackAnalyticsEvent).not.toHaveBeenCalled();
+  });
+
   it('stops at its next key after an unpair, and brings nothing back', async () => {
     pickFirstOfEach(ONE_PICKS);
     void sendQuestionRound(SESSION_ID, PROMPT_ID, ONE_PICKS);
@@ -115,6 +153,23 @@ describe('sendQuestionRound', () => {
     void sendQuestionRound(SESSION_ID, PROMPT_ID, WITH_SEVERAL_PICKS);
     await vi.advanceTimersByTimeAsync(SEND_DONE_AFTER_MS);
     expect(phase()).toBe('failed');
+  });
+
+  /**
+   * The desktop's prompt moved on between two keys: someone answered there, so
+   * there is nothing left to finish in the Terminal. Mutation seen failing: the
+   * stale check below the several-picks one in phaseAfterFailure ("expected
+   * 'stopped' to be 'answered-elsewhere'").
+   */
+  it('says the desktop answered when a later key of a several-picks round finds the prompt gone', async () => {
+    pickFirstOfEach(WITH_SEVERAL_PICKS);
+    answerPermissionPrompt
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new CapabilityError('answer-permission-prompt', 'promptId does not match the currently outstanding prompt'));
+    void sendQuestionRound(SESSION_ID, PROMPT_ID, WITH_SEVERAL_PICKS);
+    await vi.advanceTimersByTimeAsync(SEND_DONE_AFTER_MS);
+    expect(answerPermissionPrompt).toHaveBeenCalledTimes(2);
+    expect(phase()).toBe('answered-elsewhere');
   });
 
   it('never repeats a several-picks round after an error it does not know', async () => {

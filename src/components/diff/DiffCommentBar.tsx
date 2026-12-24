@@ -6,6 +6,7 @@ import { CapabilityError, CapabilityTimeoutError, isNotGrantedRefusal } from '@/
 import { IconButton, Row, Text, TextField, useTheme } from '@/components';
 import { SEND_FAILED_NOTE, useUnansweredSend, type SendNote, type UnansweredSendRecord } from '@/components/composer/useUnansweredSend';
 import { sendUserMessage } from '@/connection/actions';
+import { noteTypedInTerminal } from '@/connection/questionActions';
 import { reportHandledError } from '@/observability/crashReporting';
 import { useGranted } from '@/state/boardStore';
 import { useChannelStore } from '@/state/channelStore';
@@ -87,6 +88,8 @@ export function DiffCommentBar({ title, sessionId, buildMessage, onMoveUp, onMov
     unansweredWait.clear();
     const message = buildMessage(comment);
     const baselineIndex = unansweredWait.baselineFor(sessionId);
+    // Typed into a waiting question's dialog too, as the composer's is.
+    noteTypedInTerminal(sessionId);
     void sendUserMessage(sessionId, message)
       .then(() => landComment({ comment, onClose }))
       .catch((error: unknown) => {

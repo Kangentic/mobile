@@ -22,10 +22,13 @@ const STREAM_RETRY_DELAY_MS = 2000;
  * was left and re-entered, which then landed in four seconds. One retry,
  * queued, never for a rejection.
  *
- * A FULL board that has not landed is the exception (task #194): a screen is
- * drawing its skeleton until it does, so it is asked for until it lands, on
- * the bootstrap's own ladder (connectionManager's BOOTSTRAP_RETRY_*), this
- * delay doubling to FULL_BOARD_RETRY_MAX_MS. See nextBoardRetryDelayMs.
+ * A FULL board that has not landed is the exception (task #194): the Board
+ * draws its skeleton until it does, so it is asked for until it lands, on the
+ * same steps as the bootstrap (connectionManager's BOOTSTRAP_RETRY_*), this
+ * delay doubling to FULL_BOARD_RETRY_MAX_MS. That goes for every board opened
+ * since launch, on screen or not, since the want does not say which one is:
+ * at worst one small request each every 30 s, until the board lands. See
+ * nextBoardRetryDelayMs.
  */
 const BOARD_RETRY_DELAY_MS = 2000;
 const FULL_BOARD_RETRY_MAX_MS = 30_000;
@@ -157,6 +160,14 @@ export class SubscriptionManager {
    */
   private readonly activeBoardViewByProjectId = new Map<string, ReadBoardView>();
   /**
+   * Boards the desktop could not send in full (`response-too-large`), read at
+   * 'sessions' here instead. The want outlives this connection, so without
+   * this every later one would ask only for the board it cannot have, and the
+   * project's rows on the Agents feed would never load. Opening the board
+   * again tries the full one again (ensureFullBoard).
+   */
+  private readonly tooLargeFullBoardIds = new Set<string>();
+  /**
    * Board subscribes issued and not yet answered, by project, with the view
    * they asked for. A re-establish issues one subscribe per desired board from
    * onEstablished, and connectionManager's own established listener then runs
@@ -275,6 +286,7 @@ export class SubscriptionManager {
   ensureFullBoard(projectId: string): void {
     if (this.activeBoardViewByProjectId.get(projectId) === 'full') return;
     if (!this.desiredBoardIds.has(projectId) || !this.session.isEstablished) return;
+    this.tooLargeFullBoardIds.delete(projectId);
     this.clearBoardRetry(projectId);
     void this.subscribeBoard(projectId);
   }
@@ -370,7 +382,7 @@ export class SubscriptionManager {
       terminalStreams: [...this.desiredStreamIds].filter((sessionId) => this.isTerminalWanted(sessionId)).sort(),
       desiredBoards: [...this.desiredBoardIds].sort(),
       activeBoards: [...this.activeBoardIds].sort(),
-      fullBoards: [...this.desiredBoardIds].filter((projectId) => this.isFullBoardWanted(projectId)).sort(),
+      fullBoards: [...this.desiredBoardIds].filter((projectId) => this.wantedBoardView(projectId) === 'full').sort(),
       desiredDiffKeys: [...this.desiredDiffsByKey.keys()].sort(),
       activeDiffKeys: [...this.activeDiffKeys].sort(),
     };
@@ -462,7 +474,7 @@ export class SubscriptionManager {
     // SUBSCRIBE_FAN_OUT_CONCURRENCY in flight it can cost several drains'
     // worth before the screen the user is looking at is even asked for.
     const boardsFullFirst = [...this.desiredBoardIds].sort(
-      (left, right) => Number(this.isFullBoardWanted(right)) - Number(this.isFullBoardWanted(left)),
+      (left, right) => Number(this.wantedBoardView(right) === 'full') - Number(this.wantedBoardView(left) === 'full'),
     );
     for (const projectId of boardsFullFirst) this.enqueueBoardSubscribe(projectId);
     for (const sessionId of this.desiredStreamIds) this.enqueueStreamSubscribe(sessionId);
@@ -624,6 +636,13 @@ export class SubscriptionManager {
         this.activeBoardIds.delete(projectId);
         this.activeBoardViewByProjectId.delete(projectId);
       }
+      // Too big to send in full, which asking again would not change. A full
+      // board that already landed here stays on screen as it was: reading
+      // 'sessions' over it would put the Board back on its skeleton.
+      if (view === 'full' && this.activeBoardViewByProjectId.get(projectId) !== 'full' && rejected && error.code === RESPONSE_TOO_LARGE_ERROR_CODE) {
+        this.tooLargeFullBoardIds.add(projectId);
+        this.enqueueBoardSubscribe(projectId);
+      }
       const attempt = options.attempt ?? 0;
       const retryDelayMs = this.boardRetryTimers.has(projectId) ? null : this.nextBoardRetryDelayMs(projectId, error, attempt);
       traceConnection('board-subscribe', {
@@ -646,7 +665,7 @@ export class SubscriptionManager {
   }
 
   private wantedBoardView(projectId: string): ReadBoardView {
-    return this.isFullBoardWanted(projectId) ? 'full' : 'sessions';
+    return this.isFullBoardWanted(projectId) && !this.tooLargeFullBoardIds.has(projectId) ? 'full' : 'sessions';
   }
 
   /**
@@ -660,16 +679,16 @@ export class SubscriptionManager {
    * next will be refused too, and the screen waiting on it draws a skeleton
    * that nothing else ends. Two refusals are answers about the request itself
    * and are never repeated: `not-granted` (the board comes back with the grant)
-   * and `response-too-large`.
+   * and `response-too-large`, after which the board is no longer asked for in
+   * full (tooLargeFullBoardIds).
    *
    * Any other board, which is a feed row or a refresh of a full board already
    * on screen: a refusal is an answer, and a timeout or a transport failure is
    * retried once.
    */
   private nextBoardRetryDelayMs(projectId: string, error: unknown, attempt: number): number | null {
-    if (this.isFullBoardWanted(projectId) && this.activeBoardViewByProjectId.get(projectId) !== 'full') {
+    if (this.wantedBoardView(projectId) === 'full' && this.activeBoardViewByProjectId.get(projectId) !== 'full') {
       if (isNotGrantedRefusal(error)) return null;
-      if (error instanceof CapabilityError && error.code === RESPONSE_TOO_LARGE_ERROR_CODE) return null;
       return Math.min(FULL_BOARD_RETRY_MAX_MS, BOARD_RETRY_DELAY_MS * 2 ** attempt);
     }
     if (error instanceof CapabilityError || attempt > 0) return null;
@@ -735,6 +754,7 @@ export class SubscriptionManager {
     // and comes back, and the re-add must come back full. What LANDED does go,
     // or a stale 'full' would make ensureFullBoard a no-op after the re-add.
     this.activeBoardViewByProjectId.delete(projectId);
+    this.tooLargeFullBoardIds.delete(projectId);
     if (!this.activeBoardIds.has(projectId)) return;
     this.activeBoardIds.delete(projectId);
     if (this.session.isEstablished) void this.verbs.readBoardUnsubscribe(projectId).catch(() => undefined);

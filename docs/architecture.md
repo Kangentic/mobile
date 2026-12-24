@@ -271,10 +271,11 @@ src/
                   #   which screen is showing. The runner also counts a notification tap
                   #   (notification_opened) once it has performed it
   state/           # Zustand stores (activity/board/transcript/diff/channel/settings/readingView/
-                  #   resume/commandTerminal/workflow) + the non-Zustand terminalFeed PTY ring
-                  #   buffers + fullBoardWants, the boards opened in full, which every
-                  #   connection reads + connectionBreadcrumbs, which watches the channel and board
-                  #   stores and puts the connection's life on the crash-report trail
+                  #   resume/commandTerminal/workflow/questionRound) + the non-Zustand
+                  #   terminalFeed PTY ring buffers + fullBoardWants, the boards opened in
+                  #   full, which every connection reads + connectionBreadcrumbs, which
+                  #   watches the channel and board stores and puts the connection's life on
+                  #   the crash-report trail
   voice/           # Dictation hook over the OS speech engines
   observability/   # Sentry crash reporting: the ONLY module allowed to import the SDK, plus
                   #   the pure event/breadcrumb scrubber (lint-enforced, crash-reporting-scope.md),
@@ -660,8 +661,10 @@ full one and shows its skeleton for anything else, so two rules keep it off the 
   board at `'sessions'` and left the tab on its skeleton until it was refocused. Nothing releases a
   want but an unpair, so each board opened since launch is read in full on every reconnect.
 - **A wanted full board that has not landed is asked for until it does**, 2 s doubling to 30 s,
-  after a refusal as well as a timeout. `not-granted` and `response-too-large` are never repeated.
-  Every other board read keeps one retry after a timeout and none after a refusal.
+  after a refusal as well as a timeout, whether or not its Board is on screen. `not-granted` and
+  `response-too-large` are never repeated. After `response-too-large` the board is read at
+  `'sessions'`, so the feed keeps its rows, until it is opened again. Every other board read keeps
+  one retry after a timeout and none after a refusal.
 
 ## Rendering
 
@@ -693,17 +696,25 @@ neither stops it nor starts a second one. It types one key at a time, each a sep
 (`questionRoundKeystrokes`, probed against a real Claude Code dialog). Only an agent on the tested
 list (`hasTestedQuestionKeys`, by the `agentName` on the transcript entry) is typed to. Kimi Code
 also calls its tool `AskUserQuestion`, and its dialog takes the same keys differently, so its
-question is shown in Chat and answered in the Terminal. The desktop does not report what its dialog
-holds, which sets two rules:
+question is shown in Chat and answered in the Terminal. A question whose input the phone cannot read
+gets the permission card instead, whose Approve and Deny are typed for any agent, as on every other
+prompt. The desktop does not report what its dialog holds, which sets two rules:
 
 - **A send that stopped part-way is repeated only when that is safe.** One-pick answers are
   overwritten, so they are. A several-picks question keeps its toggles, so a second send would turn
   them back off: once any key may have gone out, the card says "Only part of it was sent." and
   offers the Terminal.
-- **The Terminal takes over for good.** "Type your own answer..." or a key typed into this phone's
-  Terminal while the question waits stops a send in progress and turns Send into "Finish in
-  terminal". What someone does at the desktop itself is not seen: an option already toggled there is
-  toggled back by a send from the phone.
+- **The Terminal takes over for good.** "Type your own answer..." or anything this phone types into
+  the session while the question waits stops a send in progress and turns Send into "Finish in
+  terminal". That is the quick keys, the soft keyboard, a hardware keyboard in the terminal page
+  (its `input` messages say whether a person typed them), and a chat message or a diff comment,
+  which the desktop pastes into the same terminal with an Enter. A message with files does not
+  count, since the desktop refuses it while a prompt is open. A lone question with one answer is the
+  exception: one key answers it, so it stays answerable in Chat.
+
+Both marks are in memory only, so they are lost if the OS kills the app, and what someone does at
+the desktop itself is not seen at all. In either case an option already toggled in the dialog is
+toggled back by a send from the phone.
 
 **Reading and searching Chat** (task #180). Everything in the feed is selectable text, so the
 phone's own long-press selects and copies; the app adds no menu. A tool result that folds keeps its

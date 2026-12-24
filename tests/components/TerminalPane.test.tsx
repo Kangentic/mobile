@@ -23,6 +23,8 @@ import {
   setTerminalDimensions,
 } from '@/state/terminalFeed';
 import { selectTerminalPainted, useTerminalUiStore } from '@/state/terminalUiStore';
+import { useActivityStore } from '@/state/activityStore';
+import { selectQuestionRound, useQuestionRoundStore } from '@/state/questionRoundStore';
 import { useChannelStore } from '@/state/channelStore';
 
 jest.mock('@/connection/actions', () => ({
@@ -2632,6 +2634,38 @@ describe('TerminalPane (faithful mirror)', () => {
       await postFromWebView(JSON.stringify({ type: 'input', data: '\r' }));
 
       expect(actionsMock.writeTerminal).not.toHaveBeenCalled();
+    });
+
+    /**
+     * A hardware keyboard types into the WebView, past the quick keys and the
+     * soft keyboard's field, which note their own typing (task #194). Mutations
+     * seen failing: dropping the noteTypedInTerminal call, making it on every
+     * input, and making it before the gate.
+     */
+    it('hands a waiting question over on typed input, and never on what the page or a held gate kept', async () => {
+      useActivityStore.getState().reset();
+      useQuestionRoundStore.getState().reset();
+      useActivityStore.getState().registerSession('sess-1', 'task-1', 'project-1');
+      useActivityStore.getState().applyActivityEvent({
+        kind: 'activity',
+        sessionId: 'sess-1',
+        taskId: 'task-1',
+        payload: { type: 'permission', promptId: 'sess-1:tool-1', pending: true },
+      });
+      const isHandedOver = (): boolean => selectQuestionRound(useQuestionRoundStore.getState(), 'sess-1:tool-1').handedToTerminal;
+      retainTerminal('sess-1');
+
+      const pane = await renderGatedPaneAndReady(false);
+      await postFromWebView(JSON.stringify({ type: 'input', data: '1', typed: true }));
+      expect(isHandedOver()).toBe(false);
+
+      await pane.rerender(paneWithInput(true));
+      await postFromWebView(JSON.stringify({ type: 'input', data: '\u001b[5~' }));
+      expect(actionsMock.writeTerminal).toHaveBeenCalledTimes(1);
+      expect(isHandedOver()).toBe(false);
+
+      await postFromWebView(JSON.stringify({ type: 'input', data: '1', typed: true }));
+      expect(isHandedOver()).toBe(true);
     });
 
     it('does not count a held input as an echo, so the batch timer is not skipped for bytes nobody sent', async () => {

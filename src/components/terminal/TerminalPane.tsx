@@ -28,6 +28,7 @@ import { useChannelStore } from '@/state/channelStore';
 import { useReadingViewStore } from '@/state/readingViewStore';
 import { useTerminalUiStore } from '@/state/terminalUiStore';
 import { refreshTerminalStream, writeTerminal } from '@/connection/actions';
+import { noteTypedInTerminal } from '@/connection/questionActions';
 import { DirectKeyInput, type DirectKeyInputHandle } from './DirectKeyInput';
 import { TerminalWaitOverlay } from './TerminalWaitOverlay';
 
@@ -1150,6 +1151,9 @@ export function TerminalPane({
       terminalWriteStatsRef.current.attempts += 1;
       terminalWriteStatsRef.current.lastAttemptAt = Date.now();
       lastInputSentAtRef.current = Date.now();
+      // A hardware keyboard types into the page itself, past the quick keys and
+      // DirectKeyInput, which note their own.
+      if (message.typed) noteTypedInTerminal(sessionId);
       void writeTerminal(sessionId, message.data).catch((writeError: unknown) => {
         terminalWriteStatsRef.current.failures += 1;
         terminalWriteStatsRef.current.lastError =

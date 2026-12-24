@@ -4687,6 +4687,11 @@ describe('generated xterm.html', () => {
     /** Fires every listener the page registered with terminal.onRender, as one xterm render would. */
     render: () => void;
     refreshTerminalLinksCalls: () => number;
+    /** A key press as xterm delivers one: onKey, then that key's own onData. */
+    pressKey: (data: string) => void;
+    /** Bytes with no key press behind them: an IME, a paste, or xterm answering the agent. */
+    emitData: (data: string) => void;
+    postedMessages: () => unknown[];
   } {
     const source = pageModule('lifecycle.js');
     const createSource = source.slice(source.indexOf('function createTerminal('), source.indexOf('function softReinit('));
@@ -4702,7 +4707,15 @@ describe('generated xterm.html', () => {
       'knownRows',
       'TERMINAL_FONT_FAMILY',
       'refreshTerminalLinks',
+      'ESCAPE',
+      'postToHost',
     ]);
+    const postedMessages: unknown[] = [];
+    const keyListeners: (() => void)[] = [];
+    const dataListeners: ((data: string) => void)[] = [];
+    const emitData = (data: string): void => {
+      for (const listener of dataListeners) listener(data);
+    };
     const terminalOptions: Record<string, unknown>[] = [];
     const renderListeners: (() => void)[] = [];
     class FakeTerminal {
@@ -4711,7 +4724,12 @@ describe('generated xterm.html', () => {
         terminalOptions.push(options);
       }
       open = (): void => undefined;
-      onData = (): void => undefined;
+      onKey = (listener: () => void): void => {
+        keyListeners.push(listener);
+      };
+      onData = (listener: (data: string) => void): void => {
+        dataListeners.push(listener);
+      };
       onRender = (listener: () => void): void => {
         renderListeners.push(listener);
       };
@@ -4741,6 +4759,7 @@ describe('generated xterm.html', () => {
        // A value no literal in the page could equal, so the constructor's
        // fontFamily can only have come from this var.
        var TERMINAL_FONT_FAMILY = 'Harness Mono, monospace';
+       var ESCAPE = String.fromCharCode(27);
        var knownCols = 0;
        var knownRows = null;
        var currentFontSizePx = 0;
@@ -4765,7 +4784,9 @@ describe('generated xterm.html', () => {
       (initMessage: unknown) => {
         seedCalls.push(initMessage);
       },
-      () => undefined,
+      (message: unknown) => {
+        postedMessages.push(message);
+      },
       () => {
         autoFitCalls += 1;
       },
@@ -4783,6 +4804,12 @@ describe('generated xterm.html', () => {
         for (const listener of renderListeners) listener();
       },
       refreshTerminalLinksCalls: () => refreshTerminalLinksCalls,
+      pressKey: (data) => {
+        for (const listener of keyListeners) listener();
+        emitData(data);
+      },
+      emitData,
+      postedMessages: () => postedMessages,
     };
   }
 
@@ -4867,6 +4894,40 @@ describe('generated xterm.html', () => {
       const linkHandler = harness.terminalOptions()[0].linkHandler as { activate: (event: unknown, uri: string) => unknown };
       expect(typeof linkHandler?.activate).toBe('function');
       expect(linkHandler.activate({}, 'https://example.com/a')).toBeUndefined();
+    });
+
+    /**
+     * xterm sends its own replies through the same onData as a person's keys,
+     * and the host hands a waiting question over to the terminal on a typed
+     * one, for good (task #194). So a reply taken for typing takes the question
+     * away from Chat, and typing taken for a reply lets Chat answer on top of it.
+     *
+     * Mutations seen failing: posting `typed: true` always, `typed: keyPressed`
+     * alone (the IME and paste rows), and never clearing keyPressed (the reply
+     * after a key press).
+     */
+    it('tells the host which input a person typed and which xterm sent by itself', () => {
+      const harness = buildCreateTerminalHarness({ pinchOverrideFontPx: null, currentFontSizePx: 11, fittedLineHeight: 1 });
+      harness.createTerminal(initMessage);
+      const escape = String.fromCharCode(27);
+
+      harness.pressKey('2');
+      harness.pressKey(`${escape}[A`);
+      harness.pressKey(escape);
+      harness.emitData('composed by an IME');
+      harness.emitData(`${escape}[200~a paste${escape}[201~`);
+      expect(harness.postedMessages()).toEqual([
+        { type: 'input', data: '2', typed: true },
+        { type: 'input', data: `${escape}[A`, typed: true },
+        { type: 'input', data: escape, typed: true },
+        { type: 'input', data: 'composed by an IME', typed: true },
+        { type: 'input', data: `${escape}[200~a paste${escape}[201~`, typed: true },
+      ]);
+
+      // Device attributes, cursor position, focus in, an SGR mouse report and a color reply.
+      const ownReplies = ['[?1;2c', '[12;40R', '[I', '[<0;10;5M', ']11;rgb:0c0c/0a0a/0707'].map((reply) => `${escape}${reply}`);
+      ownReplies.forEach(harness.emitData);
+      expect(harness.postedMessages().slice(5)).toEqual(ownReplies.map((data) => ({ type: 'input', data, typed: false })));
     });
 
     /**

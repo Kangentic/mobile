@@ -227,9 +227,13 @@ describe('host -> terminal round-trip', () => {
 describe('terminal -> host round-trip', () => {
   it('round-trips ready and input messages', () => {
     const readyMessage: TerminalToHostMessage = { type: 'ready' };
-    const inputMessage: TerminalToHostMessage = { type: 'input', data: '\x1b[A' };
+    const inputMessage: TerminalToHostMessage = { type: 'input', data: '\x1b[A', typed: true };
     expect(decodeTerminalMessage(encodeTerminalMessage(readyMessage))).toEqual(readyMessage);
     expect(decodeTerminalMessage(encodeTerminalMessage(inputMessage))).toEqual(inputMessage);
+  });
+
+  it('reads input the page did not mark as the page speaking for itself, not a person', () => {
+    expect(decodeTerminalMessage('{"type":"input","data":"\\u001b[5~"}')).toEqual({ type: 'input', data: '\x1b[5~', typed: false });
   });
 
   it('round-trips modes and font-size messages', () => {
