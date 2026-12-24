@@ -10,6 +10,7 @@ import { useGranted } from '@/state/boardStore';
 import { selectArrowsShown, selectShiftState, useTerminalUiStore, type ShiftState } from '@/state/terminalUiStore';
 import { writeTerminal } from '@/connection/actions';
 import { retryFailedPastes } from '@/connection/attachmentActions';
+import { noteTypedInTerminal } from '@/connection/questionActions';
 import { NO_SESSION_ATTACH, sessionDraftKey, type SessionAttach } from '@/attachments/attachmentTargets';
 
 export interface QuickKeyBarProps {
@@ -185,6 +186,7 @@ export function QuickKeyBar({ sessionId, attach = NO_SESSION_ATTACH }: QuickKeyB
       store.releaseShiftOnce(sessionId);
     }
     const sequence = quickKeySequence(input, shifted, applicationCursorMode);
+    noteTypedInTerminal(sessionId);
     void writeTerminal(sessionId, sequence).catch(() => undefined);
   };
 

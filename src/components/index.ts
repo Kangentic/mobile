@@ -3,6 +3,7 @@ export { AppHeader, type AppHeaderProps } from './AppHeader';
 export { Text, colorForTextRole, type TextProps, type TextVariant, type TextColorRole } from './Text';
 export { MonoText, type MonoTextProps, type MonoTextSize } from './MonoText';
 export { Button, type ButtonProps, type ButtonVariant } from './Button';
+export { Checkbox, CHECKBOX_SIZE, type CheckboxProps } from './Checkbox';
 export { IconButton, fabDiameter, type IconButtonProps, type IconButtonVariant } from './IconButton';
 export { Card, type CardProps } from './Card';
 export { Badge, type BadgeProps } from './Badge';

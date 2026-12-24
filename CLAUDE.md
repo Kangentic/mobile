@@ -247,7 +247,8 @@ src/
                   #   live session - is bounded by SUBSCRIBE_FAN_OUT_CONCURRENCY; the screen-driven
                   #   single re-subscribes deliberately bypass it)
   connection/     # Lifecycle composer: AppState connect/background policy, bootstrap, store feed glue,
-                  #   the actions API screens call (accountless-core scoped), the reads the
+                  #   the actions API screens call (accountless-core scoped), questionActions (sends
+                  #   a whole agent question key by key, outside the card, task #194), the reads the
                   #   connection itself drives (coalescedRead: one read per key in flight;
                   #   commandTerminalEarlier: the Earlier list's reads, verb client passed in so
                   #   the lifecycle and the feed glue can call them without an import cycle;
@@ -292,6 +293,8 @@ src/
                   #   process) and the NSE probe
                   #   (EXPO_PUBLIC_KANGENTIC_NSE_PROBE: seeds known push vectors so
                   #   `build-ios.yml -f nse_probe=true` can prove the extension decrypts),
+                  #   questionDialog.ts (how Claude Code's question dialog answers to keys, probed;
+                  #   the mock's `/questions` and the key tests run on it, task #194),
                   #   and grantCommand.ts: the rigs' `/grant view|full|custom:<verbs>` parser
                   #   (protocol 0.33.0; the mock honours it in dev builds only, the stub peer
                   #   carries a copy).
@@ -329,7 +332,8 @@ src/
                   #   Earlier list (protocol 0.24.0); attachment, the picked files per draft
                   #   (a session, New task, Edit task) and where each upload stands, in memory
                   #   only (protocol 0.32.0); taskField, the column, priority and labels picked on
-                  #   an open New or Edit task form; workflow, the workflow reads
+                  #   an open New or Edit task form; questionRound, the picks for a pending agent
+                  #   question and where their send stands (task #194); workflow, the workflow reads
                   #   and a Pause or Resume in flight) + the non-Zustand
                   #   terminalFeed PTY ring buffers + fullBoardWants (the projects whose full board was
                   #   opened, read by every connection, so a reconnect keeps the Board drawn) +

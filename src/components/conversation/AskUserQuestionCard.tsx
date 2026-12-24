@@ -1,15 +1,15 @@
-import React from 'react';
-import { View } from 'react-native';
-import { Badge, Card, Stack, Text, useTheme } from '@/components';
+import React, { useCallback, useRef } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { Badge, Button, Card, Row, Stack, StatusSpinner, Text, useTheme } from '@/components';
+import { answersOnOneTap, sendQuestionRound } from '@/connection/questionActions';
 import { triggerHaptic } from '@/lib/haptics';
 import type { PendingPromptDescriptor } from '@/conversation/transcriptCells';
-import { parseAskUserQuestionInput } from '@/conversation/pendingPromptSummary';
-import { askUserQuestionOptionKeystrokes } from '@/conversation/promptKeystrokes';
+import { parseAskUserQuestionInput, type AskUserQuestionQuestion } from '@/conversation/pendingPromptSummary';
 import { useGranted } from '@/state/boardStore';
+import { isRoundOpen, selectQuestionRound, useQuestionRoundStore } from '@/state/questionRoundStore';
 import { useTerminalUiStore } from '@/state/terminalUiStore';
 import { PermissionPromptCard } from './PermissionPromptCard';
 import { PromptOptionRow } from './PromptOptionRow';
-import { usePromptAnswer } from './usePromptAnswer';
 
 export interface AskUserQuestionCardProps {
   sessionId: string;
@@ -20,25 +20,123 @@ export interface AskUserQuestionCardProps {
 const MAX_SELECTABLE_OPTION_INDEX = 8;
 
 /**
- * The pending AskUserQuestion as tappable option rows. Renders the FIRST
- * question only (the desktop walks any follow-ups); a tap sends the option's
- * digit keystroke. Malformed input falls back to the generic permission
- * card so the prompt always stays answerable.
+ * How long after the question changes a tap is ignored. A tap on a one-pick
+ * answer moves on by itself, so the second half of a double tap would land on
+ * the next question and answer it unseen, or go from Next straight to Send.
+ */
+const QUESTION_CHANGE_GUARD_MS = 300;
+
+/**
+ * The pending AskUserQuestion, answered from Chat: one question at a time, and
+ * every answer sent together at the end, so leaving part-way leaves nothing
+ * half answered on the desktop. Malformed input falls back to the generic
+ * permission card so the prompt always stays answerable.
  */
 export function AskUserQuestionCard({ sessionId, prompt }: AskUserQuestionCardProps): React.JSX.Element {
-  const theme = useTheme();
-  const { answering, answeredNote, errorNote, submit } = usePromptAnswer(sessionId, prompt.promptId, 'question');
-  // Before the early return, so the hook order is the same on both branches.
-  const answerGranted = useGranted('answer-permission-prompt');
-  const terminalInputGranted = useGranted('interactive-terminal');
-
   const parsedInput = prompt.input === null ? null : parseAskUserQuestionInput(prompt.input);
   if (parsedInput === null) {
     return <PermissionPromptCard sessionId={sessionId} prompt={prompt} answerKind="question" />;
   }
+  // Keyed because FlashList recycles this card into another prompt.
+  return <QuestionRoundCard key={prompt.promptId} sessionId={sessionId} promptId={prompt.promptId} questions={parsedInput.questions} />;
+}
 
-  const firstQuestion = parsedInput.questions[0];
-  const optionsDisabled = answering || answeredNote !== null;
+/** Holds taps for `QUESTION_CHANGE_GUARD_MS` after `start`. Read at press time, never while rendering. */
+function useQuestionChangeGuard(): { start: () => void; isHolding: () => boolean } {
+  const changedAtRef = useRef(0);
+  const start = useCallback(() => {
+    changedAtRef.current = Date.now();
+  }, []);
+  const isHolding = useCallback(() => Date.now() - changedAtRef.current < QUESTION_CHANGE_GUARD_MS, []);
+  return { start, isHolding };
+}
+
+interface QuestionRoundCardProps {
+  sessionId: string;
+  promptId: string;
+  questions: AskUserQuestionQuestion[];
+}
+
+function QuestionRoundCard({ sessionId, promptId, questions }: QuestionRoundCardProps): React.JSX.Element {
+  const theme = useTheme();
+  const round = useQuestionRoundStore((state) => selectQuestionRound(state, promptId));
+  const answerGranted = useGranted('answer-permission-prompt');
+  const terminalInputGranted = useGranted('interactive-terminal');
+  const changeGuard = useQuestionChangeGuard();
+
+  const isRound = questions.length > 1;
+  const oneTap = answersOnOneTap(questions);
+  // A phone that may not answer sees where the agent starts, not where it had got to.
+  const step = answerGranted ? Math.min(round.step, questions.length - 1) : 0;
+  const question = questions[step];
+  const picks = round.picks[step] ?? [];
+  const isLastQuestion = step === questions.length - 1;
+  const inFlight = round.phase === 'sending' || round.phase === 'sent';
+  const handedOver = round.handedToTerminal && !oneTap && round.phase !== 'sent' && round.phase !== 'answered-elsewhere';
+  const finishInTerminal = handedOver || round.phase === 'stopped';
+  const canPick = isRoundOpen(round) && !finishInTerminal;
+  // What went out stays lit. Handed over, it is no longer known to be the answer.
+  const keepPicksLit = (inFlight || round.phase === 'stopped') && !handedOver;
+
+  const goToStep = (nextStep: number): void => {
+    changeGuard.start();
+    useQuestionRoundStore.getState().goToStep(promptId, nextStep);
+  };
+
+  const send = (): void => {
+    triggerHaptic('promptAnswered');
+    void sendQuestionRound(sessionId, promptId, questions);
+  };
+
+  const pickOption = (optionIndex: number): void => {
+    if (changeGuard.isHolding()) return;
+    const store = useQuestionRoundStore.getState();
+    if (question.multiSelect) {
+      triggerHaptic('modeToggled');
+      store.togglePick(promptId, step, optionIndex);
+      return;
+    }
+    store.setPick(promptId, step, optionIndex);
+    if (oneTap) {
+      send();
+      return;
+    }
+    triggerHaptic('modeToggled');
+    if (!isLastQuestion) goToStep(step + 1);
+  };
+
+  const openTerminal = (): void => {
+    // One place answers a question. A one-tap answer has nothing half-done to
+    // protect, so it stays answerable here after a look at the Terminal.
+    if (!oneTap) useQuestionRoundStore.getState().handOver(promptId);
+    useTerminalUiStore.getState().requestSessionMode(sessionId, 'terminal', { focusKeyboard: true });
+  };
+
+  const sendButton = (
+    <Button
+      label={round.phase === 'sending' ? 'Sending...' : round.phase === 'sent' ? 'Sent' : 'Send'}
+      testID="ask-send"
+      disabled={inFlight || questions.some((_question, questionIndex) => (round.picks[questionIndex] ?? []).length === 0)}
+      leading={
+        round.phase === 'sending' ? <StatusSpinner size={16} color={theme.colors.onAccent} testID="ask-send-spinner" /> : undefined
+      }
+      onPress={() => {
+        if (!changeGuard.isHolding()) send();
+      }}
+    />
+  );
+  const nextButton = (
+    <Button
+      label="Next"
+      testID="ask-next"
+      disabled={picks.length === 0}
+      onPress={() => {
+        if (!changeGuard.isHolding()) goToStep(step + 1);
+      }}
+    />
+  );
+  // A one-pick question moves on by itself, so it needs Next only once Back has returned to it.
+  const forwardButton = isLastQuestion ? sendButton : question.multiSelect || picks.length > 0 ? nextButton : null;
 
   return (
     <View style={{ paddingHorizontal: theme.spacing.md, paddingVertical: theme.spacing.sm }}>
@@ -47,65 +145,101 @@ export function AskUserQuestionCard({ sessionId, prompt }: AskUserQuestionCardPr
           The caution yellow is for warnings only. */}
       <Card testID="ask-user-question-card" style={{ borderColor: theme.colors.accentMuted, borderWidth: 1 }}>
         <Stack gap="sm">
-          {firstQuestion.header !== null ? <Badge label={firstQuestion.header} color="accent" /> : null}
-          <Text variant="bodyStrong" color="primary">
-            {firstQuestion.question}
-          </Text>
-          {firstQuestion.multiSelect ? (
-            <Text variant="caption" color="accent">
-              Multi-select question - answer in the Terminal tab for full control
-            </Text>
+          {isRound ? (
+            <Row>
+              {question.header !== null ? <Badge label={question.header} color="accent" align="center" /> : null}
+              <Text variant="caption" color="secondary" style={styles.stepCount} testID="ask-step-count">
+                {`${step + 1} of ${questions.length}`}
+              </Text>
+            </Row>
+          ) : question.header !== null ? (
+            <Badge label={question.header} color="accent" />
           ) : null}
+          <Text variant="bodyStrong" color="primary">
+            {question.question}
+          </Text>
           <Stack gap="xs">
-            {firstQuestion.options.map((option, optionIndex) => {
-              const selectable = optionIndex <= MAX_SELECTABLE_OPTION_INDEX;
+            {question.options.map((option, optionIndex) => {
+              // One tap answers a lone question, so its row lights only while that answer is going out.
+              const picked = picks.includes(optionIndex) && (!oneTap || inFlight);
               return (
                 <PromptOptionRow
-                  key={optionIndex}
+                  key={`${step}-${optionIndex}`}
                   label={option.label}
                   description={option.description ?? undefined}
-                  testID={`ask-option-0-${optionIndex}`}
-                  disabled={optionsDisabled || !selectable}
+                  mark={oneTap ? undefined : question.multiSelect ? 'square' : 'circle'}
+                  picked={picked}
+                  keepLit={picked && keepPicksLit}
+                  testID={`ask-option-${step}-${optionIndex}`}
+                  disabled={!canPick || optionIndex > MAX_SELECTABLE_OPTION_INDEX}
                   dimmed={!answerGranted}
-                  onPress={() => {
-                    triggerHaptic('promptAnswered');
-                    submit(askUserQuestionOptionKeystrokes(optionIndex));
-                  }}
+                  onPress={() => pickOption(optionIndex)}
                 />
               );
             })}
           </Stack>
-          {parsedInput.questions.length > 1 ? (
-            <Text variant="caption" color="muted">
-              More questions follow on the desktop after this one
+          {finishInTerminal ? (
+            <Button label="Finish in terminal" testID="ask-finish-in-terminal" dimmed={!terminalInputGranted} onPress={openTerminal} />
+          ) : !answerGranted || oneTap || round.phase === 'answered-elsewhere' ? null : !isRound ? (
+            sendButton
+          ) : step > 0 || forwardButton !== null ? (
+            // Each button keeps its own half, whether or not the other is
+            // there: Back never moves, and no tap lands on a different button.
+            <Row gap="sm">
+              <View style={styles.half} testID="ask-back-half">
+                {step > 0 ? (
+                  <Button
+                    label="Back"
+                    variant="tinted"
+                    testID="ask-back"
+                    disabled={inFlight}
+                    onPress={() => {
+                      if (!changeGuard.isHolding()) goToStep(step - 1);
+                    }}
+                  />
+                ) : null}
+              </View>
+              <View style={styles.half} testID="ask-forward-half">
+                {forwardButton}
+              </View>
+            </Row>
+          ) : null}
+          {round.phase === 'failed' || round.phase === 'stopped' ? (
+            <Text variant="caption" color="danger">
+              {round.phase === 'failed' ? 'Could not send. Try again.' : 'Only part of it was sent.'}
+            </Text>
+          ) : round.phase === 'answered-elsewhere' ? (
+            <Text variant="caption" color="secondary">
+              Already answered on the desktop
             </Text>
           ) : null}
           {/* The agent-agnostic escape hatch for the TUI's implicit "type
-              your own answer" option (and multi-select): one tap lands the
-              user at the real prompt in the terminal lens. Free text is
-              NEVER sent as keystrokes into a numbered select. */}
+              your own answer" option: one tap lands the user at the real
+              prompt in the terminal lens. Free text is NEVER sent as
+              keystrokes into a numbered select. It stays live through a send
+              and after one, as the way out if the desktop's dialog did not
+              take the answer. */}
           <PromptOptionRow
             label="Type your own answer..."
-            description="Opens the terminal at this prompt"
+            description={isRound ? 'Opens the terminal' : 'Opens the terminal at this prompt'}
             muted
             testID="ask-answer-in-terminal"
-            disabled={optionsDisabled}
+            disabled={round.phase === 'answered-elsewhere'}
             dimmed={!terminalInputGranted}
-            onPress={() => useTerminalUiStore.getState().requestSessionMode(sessionId, 'terminal', { focusKeyboard: true })}
+            onPress={openTerminal}
           />
-          {answeredNote !== null ? (
-            <Text variant="caption" color="secondary">
-              {answeredNote}
-            </Text>
-          ) : null}
-          {errorNote !== null ? (
-            <Text variant="caption" color="danger">
-              {errorNote}
-            </Text>
-          ) : null}
         </Stack>
       </Card>
     </View>
   );
 }
 
+const styles = StyleSheet.create({
+  /** Against the right edge, with or without a header badge beside it. */
+  stepCount: {
+    marginLeft: 'auto',
+  },
+  half: {
+    flex: 1,
+  },
+});

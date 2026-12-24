@@ -54,6 +54,7 @@ import {
   type RecordedTerminalPlayback,
 } from '@/devsupport/recordedTerminal';
 import { parseGrantCommand } from '@/devsupport/grantCommand';
+import { createQuestionDialog, type QuestionDialog } from '@/devsupport/questionDialog';
 import { retentionProbeEnabled } from '@/devsupport/retentionProbe';
 import {
   linkStreamSeedFrame,
@@ -214,9 +215,72 @@ const MOCK_PRIORITY_SCALE: PriorityLevelWire[] = [
 const MOCK_BLOCKED_START_SESSION_ID = 'mock-session-blocked-start';
 const MOCK_BLOCKED_START_TASK_ID = 'mock-task-blocked-start';
 const PERMISSION_TOOL_ID = 'mock-tool-2';
-const QUESTION_TOOL_ID = 'mock-tool-3';
 const PERMISSION_PROMPT_ID = `${MOCK_SESSION_ID}:${PERMISSION_TOOL_ID}`;
-const QUESTION_PROMPT_ID = `${MOCK_SESSION_ID}:${QUESTION_TOOL_ID}`;
+const QUESTION_TOOL_ID_PREFIX = 'mock-question-';
+
+/**
+ * Numbers every question the mock asks, across reconnects. Each reconnect
+ * builds a new mock desktop that asks its question again, and a real tool call
+ * never repeats an id: with a fixed one the phone, which keeps an answered
+ * question's state by its id, would show the new one as already sent.
+ */
+let mockQuestionCount = 0;
+
+function nextQuestionToolId(): string {
+  mockQuestionCount += 1;
+  return `${QUESTION_TOOL_ID_PREFIX}${mockQuestionCount}`;
+}
+
+/**
+ * What `/questions` asks: four at once, one of them taking several picks, which is
+ * the most one call may hold.
+ */
+const MOCK_QUESTION_ROUND = [
+  {
+    question: 'Where should the redirect regression test live?',
+    header: 'Test tier',
+    multiSelect: false,
+    options: [
+      { label: 'Unit (vitest)', description: 'Fast, covers the redirect builder only.' },
+      { label: 'Component (RTL)', description: 'Covers the login form wiring too.' },
+      { label: 'E2E only', description: 'One run through the real login screen.' },
+      { label: 'Both tiers', description: 'Unit for the builder, component for the form.' },
+    ],
+  },
+  {
+    question: 'Where should sign-in go when no page was saved?',
+    header: 'Fallback',
+    multiSelect: false,
+    options: [
+      { label: 'Dashboard', description: 'The page most people open first.' },
+      { label: 'Account home', description: 'Shows the plan and recent orders.' },
+      { label: 'Last project', description: 'Opens the project used most recently.' },
+      { label: 'Ask each time', description: 'A short list of places to go.' },
+    ],
+  },
+  {
+    question: 'Which browsers should the login test cover?',
+    header: 'Browsers',
+    multiSelect: true,
+    options: [
+      { label: 'Chrome', description: 'Most of the sign-ins.' },
+      { label: 'Safari', description: 'Where the redirect first broke.' },
+      { label: 'Firefox', description: 'A small share of the sign-ins.' },
+      { label: 'Edge', description: 'Shares the Chrome run.' },
+    ],
+  },
+  {
+    question: 'How should the fix ship?',
+    header: 'Rollout',
+    multiSelect: false,
+    options: [
+      { label: 'With the next release', description: 'Goes out with the other login work.' },
+      { label: 'Hotfix today', description: 'Its own release, sign-in only.' },
+      { label: 'Behind a flag', description: 'On for staff first.' },
+      { label: 'Hold it', description: 'Wait for the session rewrite.' },
+    ],
+  },
+];
 
 /**
  * The wait kind a real desktop reports for each mock prompt (protocol 0.26.0):
@@ -224,7 +288,7 @@ const QUESTION_PROMPT_ID = `${MOCK_SESSION_ID}:${QUESTION_TOOL_ID}`;
  * approval. So the rig and the shipped demo draw both the bubble and the shield.
  */
 function mockWaitKind(promptId: string | null): PermissionWaitKindWire {
-  return promptId === QUESTION_PROMPT_ID ? 'question' : 'approval';
+  return promptId?.startsWith(`${MOCK_SESSION_ID}:${QUESTION_TOOL_ID_PREFIX}`) === true ? 'question' : 'approval';
 }
 const MOCK_CONTEXT_WINDOW_SIZE = 200_000;
 // Model variety across the mock's sessions - both the Agents feed and the
@@ -4134,6 +4198,10 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
   let terminalPlayback: RecordedTerminalPlayback | null = null;
   let pendingPromptId: string | null = null;
   let questionRaised = false;
+  /** The tool call behind the pending question. */
+  let questionToolId: string | null = null;
+  /** The dialog a `/questions` round is answered in, key by key. The single question takes its first key and needs none. */
+  let questionDialog: QuestionDialog | null = null;
   let entryCounter = 0;
   // Caps the tick-driven Bash cells specifically (below) - separate from
   // entryCounter, which also numbers user-sent messages and created tasks
@@ -4995,9 +5063,12 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
 
   function raiseQuestionPrompt(): void {
     questionRaised = true;
+    const toolId = nextQuestionToolId();
+    questionToolId = toolId;
+    questionDialog = null;
     appendTranscriptEntry({
       kind: 'assistant',
-      uuid: 'mock-assistant-question',
+      uuid: `mock-assistant-${toolId}`,
       ts: Date.now(),
       agentName: 'Claude Code',
       model: MOCK_MODEL_SONNET.displayName,
@@ -5005,7 +5076,7 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
         { type: 'text', text: 'The fix works. One decision before I write the regression test:' },
         {
           type: 'tool_use',
-          id: QUESTION_TOOL_ID,
+          id: toolId,
           name: 'AskUserQuestion',
           input: {
             // Shape mirrored from a REAL Claude Code AskUserQuestion tool_use
@@ -5037,7 +5108,27 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
         },
       ],
     });
-    raisePrompt(QUESTION_PROMPT_ID);
+    raisePrompt(`${MOCK_SESSION_ID}:${toolId}`);
+  }
+
+  /** `/questions`: several questions in one call, answered together. */
+  function raiseQuestionRound(): void {
+    questionRaised = true;
+    const toolId = nextQuestionToolId();
+    questionToolId = toolId;
+    questionDialog = createQuestionDialog(MOCK_QUESTION_ROUND);
+    appendTranscriptEntry({
+      kind: 'assistant',
+      uuid: `mock-assistant-${toolId}`,
+      ts: Date.now(),
+      agentName: 'Claude Code',
+      model: MOCK_MODEL_SONNET.displayName,
+      blocks: [
+        { type: 'text', text: 'A few decisions before I finish this:' },
+        { type: 'tool_use', id: toolId, name: 'AskUserQuestion', input: { questions: MOCK_QUESTION_ROUND } },
+      ],
+    });
+    raisePrompt(`${MOCK_SESSION_ID}:${toolId}`);
   }
 
   /** Cancel any running replay. Safe to call when none is running. */
@@ -5946,6 +6037,10 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
           pauseActiveSession();
           return ok(request, { delivered: true });
         }
+        if (payload.text.trim() === '/questions') {
+          raiseQuestionRound();
+          return ok(request, { delivered: true });
+        }
         entryCounter += 1;
         appendTranscriptEntry({ kind: 'user', uuid: `mock-user-sent-${entryCounter}`, ts: Date.now(), text: sentText });
         emitActivity('thinking');
@@ -6036,6 +6131,12 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
           return failWith(request, 'promptId does not match the currently outstanding prompt (stale or already answered)');
         }
         const answeredPromptId = pendingPromptId;
+        const answersQuestion = mockWaitKind(answeredPromptId) === 'question';
+        if (answersQuestion && questionDialog !== null) {
+          // Each key is accepted and typed. The prompt stays pending until one submits the dialog.
+          questionDialog.write(payload.keystrokes);
+          if (questionDialog.submittedAnswers() === null) return ok(request, { answered: true });
+        }
         clearPrompt(answeredPromptId);
         // The real agent always follows an answered prompt with the awaited
         // tool's result (or a rejection notice); without it the tool_use
@@ -6054,15 +6155,24 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
             });
           });
         }
-        if (answeredPromptId === QUESTION_PROMPT_ID) {
+        if (answersQuestion && questionToolId !== null) {
+          const answeredToolId = questionToolId;
+          const roundAnswers = questionDialog?.submittedAnswers() ?? null;
           const selectedDigit = payload.keystrokes.replace(/[^1-9]/g, '').slice(0, 1) || '1';
+          // Worded as the real tool result is.
+          const content =
+            roundAnswers === null
+              ? `User selected option ${selectedDigit}.`
+              : `Your questions have been answered: ${roundAnswers
+                  .map((labels, questionIndex) => `"${MOCK_QUESTION_ROUND[questionIndex].question}"="${labels.join(', ')}"`)
+                  .join(', ')}. You can now continue with these answers in mind.`;
           later(600, () => {
             appendTranscriptEntry({
               kind: 'tool_result',
-              uuid: 'mock-result-question',
+              uuid: `mock-result-${answeredToolId}`,
               ts: Date.now(),
-              toolUseId: QUESTION_TOOL_ID,
-              content: `User selected option ${selectedDigit}.`,
+              toolUseId: answeredToolId,
+              content,
             });
           });
         }

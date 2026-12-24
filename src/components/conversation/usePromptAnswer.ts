@@ -1,15 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { trackAnalyticsEvent } from '@/analytics/analytics';
 import type { AnalyticsPromptKind } from '@/analytics/analyticsVocabulary';
-import { isNotGrantedRefusal } from '@/channel';
+import { isNotGrantedRefusal, isStalePromptRefusal } from '@/channel';
 import { answerPermissionPrompt } from '@/connection/actions';
-
-/**
- * The desktop's answer-permission-prompt rejection wording when the prompt
- * was already resolved (answered on the desktop, or superseded): treated as
- * "already answered" rather than a retryable failure.
- */
-const STALE_PROMPT_MESSAGE_PATTERN = /does not match|No permission prompt/i;
 
 export interface PromptAnswerLifecycle {
   /** True from submit until a retryable failure; stays true after success (the activity feed removes the card). */
@@ -22,7 +15,8 @@ export interface PromptAnswerLifecycle {
 }
 
 /**
- * Shared answer lifecycle for the permission and AskUserQuestion cards. On
+ * The permission card's answer lifecycle (a question's is
+ * `connection/questionActions.ts`, which outlives the card). On
  * success the card stays disabled and waits for the desktop's permission
  * event to remove it; a stale-prompt rejection pins an "already answered"
  * note; any other error surfaces inline and re-enables the buttons.
@@ -69,14 +63,9 @@ export function usePromptAnswer(sessionId: string, promptId: string, kind: Analy
             setAnswering(false);
             return;
           }
-          const message = error instanceof Error ? error.message : String(error);
-          if (STALE_PROMPT_MESSAGE_PATTERN.test(message)) {
-            setAnswering(false);
-            setAnsweredNote('Already answered on the desktop');
-          } else {
-            setAnswering(false);
-            setErrorNote(message);
-          }
+          setAnswering(false);
+          if (isStalePromptRefusal(error)) setAnsweredNote('Already answered on the desktop');
+          else setErrorNote(error instanceof Error ? error.message : String(error));
         },
       );
     },

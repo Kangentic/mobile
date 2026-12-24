@@ -43,6 +43,7 @@ import {
 import { selectResumeInFlight, selectStartingSlots, useCommandTerminalStore, type LaunchResume } from '@/state/commandTerminalStore';
 import { diffKeyFor, useDiffStore, type DiffTarget } from '@/state/diffStore';
 import { resetFullBoardWants, wantFullBoard } from '@/state/fullBoardWants';
+import { useQuestionRoundStore } from '@/state/questionRoundStore';
 import { useReadingViewStore } from '@/state/readingViewStore';
 import { resumeProgress, useResumeStore, type ResumeAttempt, type ResumeOrigin } from '@/state/resumeStore';
 import { useSettingsStore } from '@/state/settingsStore';
@@ -1134,6 +1135,9 @@ export function wipeDesktopContent(): void {
   // upload in flight sees its item gone and stops at its next request.
   useAttachmentStore.getState().reset();
   useTaskFieldStore.getState().reset();
+  // Picks for the old desktop's questions. A send in flight sees its round
+  // gone and stops at its next key.
+  useQuestionRoundStore.getState().reset();
   resetTerminalFeed();
   awaitedPromptPeekCache.clear();
   lastMessagePeekBySession.clear();

@@ -1,6 +1,8 @@
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { DirectKeyInput } from '@/components/terminal/DirectKeyInput';
+import { useActivityStore } from '@/state/activityStore';
+import { selectQuestionRound, useQuestionRoundStore } from '@/state/questionRoundStore';
 
 const mockWriteTerminal = jest.fn();
 jest.mock('@/connection/actions', () => ({
@@ -34,6 +36,32 @@ describe('DirectKeyInput', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockWriteTerminal.mockResolvedValue(undefined);
+    useQuestionRoundStore.getState().reset();
+    useActivityStore.getState().reset();
+    useActivityStore.getState().registerSession('sess-1', 'task-1', 'project-1');
+    useActivityStore.getState().applyActivityEvent({
+      kind: 'activity',
+      sessionId: 'sess-1',
+      taskId: 'task-1',
+      payload: { type: 'permission', promptId: 'sess-1:tool-1', pending: true },
+    });
+  });
+
+  /**
+   * Task #194: once a key was typed into a waiting question, Chat no longer
+   * knows what the dialog holds and must not send its own answers on top.
+   */
+  it('takes a waiting question over from Chat on the first key typed, and not on opening', async () => {
+    await render(<DirectKeyInput sessionId="sess-1" />);
+    expect(selectQuestionRound(useQuestionRoundStore.getState(), 'sess-1:tool-1').handedToTerminal).toBe(false);
+    await deliverEdit(`${SENTINEL}1`);
+    expect(selectQuestionRound(useQuestionRoundStore.getState(), 'sess-1:tool-1').handedToTerminal).toBe(true);
+  });
+
+  it('leaves a waiting question with Chat while input is held', async () => {
+    await render(<DirectKeyInput sessionId="sess-1" inputEnabled={false} />);
+    await deliverEdit(`${SENTINEL}1`);
+    expect(selectQuestionRound(useQuestionRoundStore.getState(), 'sess-1:tool-1').handedToTerminal).toBe(false);
   });
 
   describe('with input enabled (the default)', () => {

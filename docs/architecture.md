@@ -683,6 +683,25 @@ itself, so the adapter does: a tapped link goes to the OS handler only when it i
 (`src/lib/httpsUrl.ts`), and any other scheme is ignored, because link URLs are agent-authored and
 a `kangentic-pair://` link must never reach the app's own deep-link router.
 
+**A question is answered whole, in Chat** (task #194). One `AskUserQuestion` call can hold several
+questions, and one prompt ID covers them all, so `AskUserQuestionCard` shows them one at a time with
+Back and Next and sends nothing until Send. A lone question with one answer still sends on the tap.
+The picks live in `src/state/questionRoundStore.ts` by prompt ID, so leaving the session and coming
+back returns to the same question, and the send runs in `src/connection/questionActions.ts`, so
+neither stops it nor starts a second one. It types one key at a time, each a separate
+`answer-permission-prompt` and each sent only once the last was accepted
+(`questionRoundKeystrokes`, probed against a real dialog). The desktop does not report what its
+dialog holds, which sets two rules:
+
+- **A send that stopped part-way is repeated only when that is safe.** One-pick answers are
+  overwritten, so they are. A several-picks question keeps its toggles, so a second send would turn
+  them back off: once any key may have gone out, the card says "Only part of it was sent." and
+  offers the Terminal.
+- **The Terminal takes over for good.** "Type your own answer..." or a key typed into this phone's
+  Terminal while the question waits stops a send in progress and turns Send into "Finish in
+  terminal". What someone does at the desktop itself is not seen: an option already toggled there is
+  toggled back by a send from the phone.
+
 **Reading and searching Chat** (task #180). Everything in the feed is selectable text, so the
 phone's own long-press selects and copies; the app adds no menu. A tool result that folds keeps its
 tap on the header row once it is open ("Output"), so a press on the text under it selects rather

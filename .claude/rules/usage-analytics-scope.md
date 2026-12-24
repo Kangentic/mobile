@@ -7,6 +7,7 @@ paths:
   - "src/components/composer/ComposerBar.tsx"
   - "src/components/conversation/usePromptAnswer.ts"
   - "src/connection/attachmentActions.ts"
+  - "src/connection/questionActions.ts"
   - "src/screens/CreateTaskScreen.tsx"
   - "src/screens/MoveTaskScreen.tsx"
   - "src/screens/PairingConfirmScreen.tsx"

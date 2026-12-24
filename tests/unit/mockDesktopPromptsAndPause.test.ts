@@ -35,6 +35,7 @@ import {
   staticSessionSeedTranscriptForTest,
   type MockDesktop,
 } from '@/connection/mockDesktop';
+import { questionRoundKeystrokes } from '@/conversation/promptKeystrokes';
 import { waitUntil } from '../helpers/async';
 
 /** The streaming task and session ids - not exported by mockDesktop.ts, so named here the same way the routing test names them. */
@@ -57,7 +58,7 @@ let mockDesktop: MockDesktop;
 let controller: ChannelController;
 let feedEvents: BridgeEvent[];
 
-beforeEach(async () => {
+async function connectToNewMock(): Promise<void> {
   feedEvents = [];
   mockDesktop = createMockDesktop();
   controller = new ChannelController({
@@ -73,16 +74,19 @@ beforeEach(async () => {
   await mockDesktop.start();
   await waitUntil(() => controller.session.isEstablished, { label: 'loopback session establishes' });
   vi.useFakeTimers();
-});
+}
 
-afterEach(() => {
+function disconnect(): void {
   // Real timers FIRST: the controller's own timers were created on the real
   // clock before the fake one was installed, and a fake clearTimeout cannot
   // clear a native timer. The mock's fake timers die with the fake clock.
   vi.useRealTimers();
   controller.dispose();
   mockDesktop.dispose();
-});
+}
+
+beforeEach(connectToNewMock);
+afterEach(disconnect);
 
 function eventsFor(kind: BridgeEvent['kind'], sessionId: string): BridgeEvent[] {
   return feedEvents.filter((event) => event.kind === kind && 'sessionId' in event && event.sessionId === sessionId);
@@ -176,6 +180,68 @@ describe('prompt wait kind (protocol 0.26.0)', () => {
     expect(snapshot.awaitedPromptId).toBe(questionPromptId);
     expect(snapshot.activity.state).toBe('permission');
     expect(snapshot.activity.reason).toEqual({ kind: 'permission', since: expect.any(Number), waitKind: 'question' });
+  });
+});
+
+/** Task #194: several questions in one call, on the same kind of dialog a real desktop types the keys into. */
+describe('the /questions command', () => {
+  const PICKS = [[0], [1], [0, 2], [3]];
+
+  async function raiseRound(): Promise<string> {
+    await controller.verbs.readStreamSubscribe(MOCK_STREAMING_SESSION_ID, { terminal: false });
+    await controller.verbs.sendUserMessage(MOCK_STREAMING_SESSION_ID, '/questions');
+    await vi.advanceTimersByTimeAsync(10);
+    const promptId = permissionPromptIds(MOCK_STREAMING_SESSION_ID, true).at(-1);
+    if (promptId === undefined) throw new Error('the mock raised no question');
+    return promptId;
+  }
+
+  async function questionsAskedBy(promptId: string): Promise<{ multiSelect: boolean }[]> {
+    const window = await controller.verbs.readTranscriptWindow(MOCK_STREAMING_SESSION_ID);
+    for (const entry of window.entries) {
+      if (entry.kind !== 'assistant') continue;
+      for (const block of entry.blocks) {
+        if (block.type !== 'tool_use' || `${MOCK_STREAMING_SESSION_ID}:${block.id}` !== promptId) continue;
+        return (block.input as unknown as { questions: { multiSelect: boolean }[] }).questions;
+      }
+    }
+    throw new Error(`no question behind ${promptId}`);
+  }
+
+  it('keeps the prompt pending until the last key, then reports every pick', async () => {
+    const promptId = await raiseRound();
+    const questions = await questionsAskedBy(promptId);
+    expect(questions.map((question) => question.multiSelect)).toEqual([false, false, true, false]);
+    expect(permissionWaitReasons(MOCK_STREAMING_SESSION_ID).at(-1)).toEqual({ kind: 'permission', since: expect.any(Number), waitKind: 'question' });
+
+    const keystrokes = questionRoundKeystrokes(questions, PICKS);
+    for (const [keyIndex, key] of keystrokes.entries()) {
+      expect(permissionPromptIds(MOCK_STREAMING_SESSION_ID, false), `before key ${keyIndex}`).toEqual([]);
+      await controller.verbs.answerPermissionPrompt({ sessionId: MOCK_STREAMING_SESSION_ID, promptId, keystrokes: key });
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(permissionPromptIds(MOCK_STREAMING_SESSION_ID, false)).toEqual([promptId]);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    const window = await controller.verbs.readTranscriptWindow(MOCK_STREAMING_SESSION_ID);
+    const results = window.entries.flatMap((entry) => (entry.kind === 'tool_result' ? [entry.content] : []));
+    expect(results.at(-1)).toContain('"Unit (vitest)"');
+    expect(results.at(-1)).toContain('"Account home"');
+    expect(results.at(-1)).toContain('"Chrome, Firefox"');
+    expect(results.at(-1)).toContain('"Hold it"');
+  });
+
+  /**
+   * The phone keeps an answered question by its prompt id, and a reconnect
+   * builds a new mock. With a repeated id the new question would open as Sent.
+   */
+  it('never repeats a question id, across reconnects either', async () => {
+    const first = await raiseRound();
+    const second = await raiseRound();
+    disconnect();
+    await connectToNewMock();
+    const afterReconnect = await raiseRound();
+    expect(new Set([first, second, afterReconnect]).size).toBe(3);
   });
 });
 
