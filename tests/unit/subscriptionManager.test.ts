@@ -601,6 +601,45 @@ describe('SubscriptionManager', () => {
     });
 
     /**
+     * A board can outgrow the reply limit while it is on screen. The full one
+     * already held stays: a feed read over it would put the Board back on its
+     * skeleton. Only the full view is refused here, so a fallback read would
+     * land. Mutation seen failing: dropping the not-already-landed condition
+     * from subscribeBoard's too-large branch ("expected [ 'full', 'sessions' ]
+     * to deeply equal [ 'full' ]").
+     */
+    it('keeps a full board already on screen when a refresh finds it too large', async () => {
+      vi.useFakeTimers();
+      try {
+        let tooLarge = false;
+        const { stub, manager, requests, sinkCalls, openBoard } = await harness((request) =>
+          tooLarge && (request.payload as { view?: ReadBoardView }).view === 'full'
+            ? { type: 'capability-response', requestId: request.requestId, ok: false, error: 'too large', code: RESPONSE_TOO_LARGE_ERROR_CODE }
+            : defaultResponder(request),
+        );
+        stub.beginHandshake();
+        await flushLoopbackFakeTimers();
+        manager.setDesiredBoards(new Set(['project-1']));
+        openBoard('project-1');
+        await flushLoopbackFakeTimers();
+        const countOnceLanded = requests.length;
+        const snapshotsOnceLanded = [...sinkCalls.boardSnapshots];
+        expect(snapshotsOnceLanded).toEqual(['project-1']);
+
+        tooLarge = true;
+        manager.refreshBoard('project-1');
+        await vi.advanceTimersByTimeAsync(60_000);
+        await flushLoopbackFakeTimers();
+
+        expect(requests.slice(countOnceLanded).map((request) => (request.payload as { view?: ReadBoardView }).view)).toEqual(['full']);
+        expect(sinkCalls.boardSnapshots).toEqual(snapshotsOnceLanded);
+        expect(manager.debugSnapshot().fullBoards).toEqual(['project-1']);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    /**
      * The feed watches every project, so this rule is what keeps an unwell
      * desktop from being polled by all of them at once.
      */
