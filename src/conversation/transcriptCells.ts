@@ -17,6 +17,8 @@ export interface PendingPromptDescriptor {
   sessionId: string;
   toolUseId: string | null;
   toolName: string | null;
+  /** The agent that raised it, as the desktop names it. Two agents can share a tool name and take different keys. */
+  agentName: string | null;
   input: JsonValue | null;
   /**
    * The dialog's numbered option labels as detected by the desktop's PTY

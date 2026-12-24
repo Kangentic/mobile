@@ -278,6 +278,7 @@ function ConversationFeed({ sessionId }: { sessionId: string }): React.JSX.Eleme
       sessionId,
       toolUseId: awaitedToolUse?.toolUseId ?? null,
       toolName: awaitedToolUse?.name ?? null,
+      agentName: awaitedToolUse?.agentName ?? null,
       input: awaitedToolUse?.input ?? null,
       options: awaitedPromptOptions,
     };

@@ -57,6 +57,7 @@ describe('findAwaitedToolUse', () => {
       toolUseId: 'toolu_late',
       name: 'Bash',
       input: { command: 'ls' },
+      agentName: null,
     });
   });
 
@@ -102,6 +103,13 @@ describe('parseAskUserQuestionInput', () => {
         },
       ],
     });
+  });
+
+  it("reads Kimi Code's spelling of a several-picks question", () => {
+    const parsed = parseAskUserQuestionInput({
+      questions: [{ question: 'Which checks?', header: '', multi_select: true, options: [{ label: 'Lint', description: '' }, { label: 'Tests' }] }],
+    });
+    expect(parsed?.questions[0].multiSelect).toBe(true);
   });
 
   it('fills defaults for omitted optional fields', () => {

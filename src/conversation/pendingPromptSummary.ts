@@ -34,6 +34,8 @@ export interface AwaitedToolUse {
   toolUseId: string;
   name: string;
   input: JsonValue;
+  /** The agent that made the call, as the desktop names it; null when the entry does not say. */
+  agentName: string | null;
 }
 
 const SNIPPET_MAX_LENGTH = 200;
@@ -132,7 +134,7 @@ export function findAwaitedToolUse(
     }
     for (const block of entry.blocks) {
       if (block.type === 'tool_use' && block.id === toolUseId) {
-        return { toolUseId, name: block.name, input: block.input };
+        return { toolUseId, name: block.name, input: block.input, agentName: entry.agentName ?? null };
       }
     }
   }
@@ -178,7 +180,9 @@ function parseAskUserQuestionQuestion(value: unknown): AskUserQuestionQuestion |
   if (value.header !== undefined && typeof value.header !== 'string') {
     return null;
   }
-  if (value.multiSelect !== undefined && typeof value.multiSelect !== 'boolean') {
+  // Claude Code writes `multiSelect`, Kimi Code `multi_select`.
+  const multiSelect = value.multiSelect ?? value.multi_select;
+  if (multiSelect !== undefined && typeof multiSelect !== 'boolean') {
     return null;
   }
   if (!Array.isArray(value.options)) {
@@ -195,7 +199,7 @@ function parseAskUserQuestionQuestion(value: unknown): AskUserQuestionQuestion |
   return {
     question: value.question,
     header: value.header ?? null,
-    multiSelect: value.multiSelect ?? false,
+    multiSelect: multiSelect ?? false,
     options,
   };
 }

@@ -5,6 +5,7 @@ import { answersOnOneTap, sendQuestionRound } from '@/connection/questionActions
 import { triggerHaptic } from '@/lib/haptics';
 import type { PendingPromptDescriptor } from '@/conversation/transcriptCells';
 import { parseAskUserQuestionInput, type AskUserQuestionQuestion } from '@/conversation/pendingPromptSummary';
+import { hasTestedQuestionKeys } from '@/conversation/promptKeystrokes';
 import { useGranted } from '@/state/boardStore';
 import { isRoundOpen, selectQuestionRound, useQuestionRoundStore } from '@/state/questionRoundStore';
 import { useTerminalUiStore } from '@/state/terminalUiStore';
@@ -30,7 +31,9 @@ const QUESTION_CHANGE_GUARD_MS = 300;
  * The pending AskUserQuestion, answered from Chat: one question at a time, and
  * every answer sent together at the end, so leaving part-way leaves nothing
  * half answered on the desktop. Malformed input falls back to the generic
- * permission card so the prompt always stays answerable.
+ * permission card so the prompt always stays answerable. An agent whose dialog
+ * the keys were not tested against shows its question here and is answered in
+ * the Terminal: the same keys could pick another option there.
  */
 export function AskUserQuestionCard({ sessionId, prompt }: AskUserQuestionCardProps): React.JSX.Element {
   const parsedInput = prompt.input === null ? null : parseAskUserQuestionInput(prompt.input);
@@ -38,7 +41,15 @@ export function AskUserQuestionCard({ sessionId, prompt }: AskUserQuestionCardPr
     return <PermissionPromptCard sessionId={sessionId} prompt={prompt} answerKind="question" />;
   }
   // Keyed because FlashList recycles this card into another prompt.
-  return <QuestionRoundCard key={prompt.promptId} sessionId={sessionId} promptId={prompt.promptId} questions={parsedInput.questions} />;
+  return (
+    <QuestionRoundCard
+      key={prompt.promptId}
+      sessionId={sessionId}
+      promptId={prompt.promptId}
+      questions={parsedInput.questions}
+      keysTested={hasTestedQuestionKeys(prompt.agentName)}
+    />
+  );
 }
 
 /** Holds taps for `QUESTION_CHANGE_GUARD_MS` after `start`. Read at press time, never while rendering. */
@@ -55,9 +66,11 @@ interface QuestionRoundCardProps {
   sessionId: string;
   promptId: string;
   questions: AskUserQuestionQuestion[];
+  /** False when the phone does not know which keys this agent's dialog takes, so it types none. */
+  keysTested: boolean;
 }
 
-function QuestionRoundCard({ sessionId, promptId, questions }: QuestionRoundCardProps): React.JSX.Element {
+function QuestionRoundCard({ sessionId, promptId, questions, keysTested }: QuestionRoundCardProps): React.JSX.Element {
   const theme = useTheme();
   const round = useQuestionRoundStore((state) => selectQuestionRound(state, promptId));
   const answerGranted = useGranted('answer-permission-prompt');
@@ -73,7 +86,7 @@ function QuestionRoundCard({ sessionId, promptId, questions }: QuestionRoundCard
   const isLastQuestion = step === questions.length - 1;
   const inFlight = round.phase === 'sending' || round.phase === 'sent';
   const handedOver = round.handedToTerminal && !oneTap && round.phase !== 'sent' && round.phase !== 'answered-elsewhere';
-  const finishInTerminal = handedOver || round.phase === 'stopped';
+  const finishInTerminal = !keysTested || handedOver || round.phase === 'stopped';
   const canPick = isRoundOpen(round) && !finishInTerminal;
   // What went out stays lit. Handed over, it is no longer known to be the answer.
   const keepPicksLit = (inFlight || round.phase === 'stopped') && !handedOver;

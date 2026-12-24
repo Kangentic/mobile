@@ -277,6 +277,44 @@ describe('ConversationTab', () => {
     expect(screen.getAllByText('npm run lint').length).toBeGreaterThan(0);
   });
 
+  /** The agent's name reaches the card from the entry that holds the question, whichever agent asked it. */
+  it.each([
+    ['Claude Code', false],
+    ['Kimi Code', true],
+  ])('answers a question from %s in Chat only when its dialog was tested', async (agentName, finishesInTerminal) => {
+    const questionEntry: TranscriptEntryWire = {
+      kind: 'assistant',
+      uuid: 'assist-question',
+      ts: 5,
+      agentName,
+      blocks: [
+        {
+          type: 'tool_use',
+          id: 'tool-question',
+          name: 'AskUserQuestion',
+          input: { questions: [{ question: 'Which database?', options: [{ label: 'SQLite' }, { label: 'Postgres' }] }] },
+        },
+      ],
+    };
+    useTranscriptStore.setState((state) => ({
+      bySessionId: {
+        ...state.bySessionId,
+        'sess-1': { ...state.bySessionId['sess-1'], entries: [questionEntry], totalEntries: 1 },
+      },
+    }));
+    useActivityStore.getState().applyActivityEvent({
+      kind: 'activity',
+      sessionId: 'sess-1',
+      taskId: 'task-1',
+      payload: { type: 'permission', promptId: 'sess-1:tool-question', pending: true },
+    });
+    await renderTab();
+
+    expect(screen.getByText('Which database?')).toBeTruthy();
+    expect(screen.getByTestId('ask-option-0-0').props.accessibilityState.disabled).toBe(finishesInTerminal);
+    expect(screen.queryByTestId('ask-finish-in-terminal') !== null).toBe(finishesInTerminal);
+  });
+
   it('routes to the terminal, with no blind action, when the awaited tool_use is not in the transcript', async () => {
     useActivityStore.getState().applyActivityEvent({
       kind: 'activity',

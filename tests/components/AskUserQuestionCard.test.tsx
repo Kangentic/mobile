@@ -42,6 +42,7 @@ const questionPrompt: PendingPromptDescriptor = {
   sessionId: 'sess-1',
   toolUseId: 'tool-9',
   toolName: 'AskUserQuestion',
+  agentName: 'Claude Code',
   input: {
     questions: [
       {
@@ -597,6 +598,38 @@ describe('AskUserQuestionCard, answering a whole round', () => {
       await press('ask-answer-in-terminal');
       expect(useTerminalUiStore.getState().requestedModeBySessionId['sess-1']).toBe('terminal');
       expect(screen.getByText('Sent')).toBeTruthy();
+    });
+  });
+
+  /**
+   * Kimi Code names its question tool `AskUserQuestion` too, and its dialog
+   * takes the same keys differently: Left on the first question wraps to the
+   * Submit tab, so a round's first digit would answer question 2.
+   */
+  describe('an agent whose dialog the keys were not tested against', () => {
+    const shapes: [string, typeof ROUND_QUESTIONS][] = [
+      ['a round', ROUND_QUESTIONS],
+      ['a lone question', [ROUND_QUESTIONS[0]]],
+      ['a lone several-picks question', LONE_SEVERAL_PICKS],
+    ];
+
+    it.each(shapes)('types nothing for %s, and offers the Terminal', async (_shape, questions) => {
+      for (const agentName of ['Kimi Code', null]) {
+        await renderCard({ ...promptAsking(questions), agentName });
+        expect(screen.getByText(questions[0].question)).toBeTruthy();
+        expect(isDisabled('ask-option-0-0')).toBe(true);
+        await press('ask-option-0-0');
+        await letSendFinish();
+        expect(mockAnswerPermissionPrompt).not.toHaveBeenCalled();
+        expect(screen.queryByTestId('ask-send')).toBeNull();
+        expect(screen.queryByTestId('ask-next')).toBeNull();
+
+        await press('ask-finish-in-terminal');
+        expect(useTerminalUiStore.getState().requestedModeBySessionId['sess-1']).toBe('terminal');
+        await screen.unmount();
+        useQuestionRoundStore.getState().reset();
+        useTerminalUiStore.setState({ requestedModeBySessionId: {} });
+      }
     });
   });
 

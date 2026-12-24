@@ -162,6 +162,7 @@ describe('buildConversationCells', () => {
       sessionId: 'sess',
       toolUseId: 'toolu_1',
       toolName: 'Bash',
+      agentName: 'Claude Code',
       input: { command: 'rm -rf build' },
       options: null,
     };
@@ -185,6 +186,7 @@ describe('buildConversationCells', () => {
       sessionId: 'sess',
       toolUseId: 'toolu_q',
       toolName: 'AskUserQuestion',
+      agentName: 'Claude Code',
       input: { questions: [] },
       options: null,
     };
@@ -208,6 +210,7 @@ describe('buildConversationCells', () => {
       sessionId: 'sess',
       toolUseId: 'toolu_pending',
       toolName: 'Bash',
+      agentName: 'Claude Code',
       input: { command: 'npx jest' },
       options: null,
     };
@@ -232,6 +235,7 @@ describe('buildConversationCells', () => {
       sessionId: 'sess',
       toolUseId: 'toolu_pending',
       toolName: 'Bash',
+      agentName: 'Claude Code',
       input: { command: 'npx jest' },
       options: null,
     };
@@ -256,6 +260,7 @@ describe('buildConversationCells', () => {
       sessionId: 'sess',
       toolUseId: 'toolu_pending',
       toolName: 'Bash',
+      agentName: 'Claude Code',
       input: { command: 'npx jest' },
       options: null,
     };
@@ -374,6 +379,7 @@ describe('buildConversationCells', () => {
       sessionId: 'sess',
       toolUseId: null,
       toolName: null,
+      agentName: null,
       input: null,
       options: null,
     };
