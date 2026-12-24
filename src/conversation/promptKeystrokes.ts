@@ -70,6 +70,25 @@ export function askUserQuestionOptionKeystrokes(optionIndex: number): string {
   return String(optionIndex + 1);
 }
 
+/**
+ * The agents whose question dialog these keys were tested against, by the name
+ * the desktop puts on a transcript entry (`agentName`).
+ *
+ * The tool's name does not settle it. Kimi Code calls its own question tool
+ * `AskUserQuestion` too, and its dialog takes the same keys differently (READ
+ * in `question-dialog.ts` of MoonshotAI/kimi-code, 2026-12-24, not run): Left on
+ * the first question wraps to the Submit tab, so the Lefts that open a round
+ * would leave it on question 2, and even a lone question waits there for a
+ * separate submit. Add an agent here only once every shape in
+ * `questionRoundKeystrokes` was read back from its own answers.
+ */
+const AGENTS_WITH_TESTED_QUESTION_KEYS: ReadonlySet<string> = new Set(['Claude Code']);
+
+/** Whether the phone may type an answer into this agent's question dialog. An unnamed agent is not known to be safe. */
+export function hasTestedQuestionKeys(agentName: string | null): boolean {
+  return agentName !== null && AGENTS_WITH_TESTED_QUESTION_KEYS.has(agentName);
+}
+
 /** The one fact about a question that its keys depend on. */
 export interface QuestionKeyShape {
   /** Several options may be picked, so a digit toggles instead of answering. */

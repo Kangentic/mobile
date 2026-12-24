@@ -38,6 +38,7 @@ const bashPrompt: PendingPromptDescriptor = {
   sessionId: 'sess-1',
   toolUseId: 'tool-1',
   toolName: 'Bash',
+  agentName: 'Claude Code',
   input: { command: 'npm run lint\nnpm run test:unit' },
   options: null,
 };

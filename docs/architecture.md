@@ -690,8 +690,11 @@ The picks live in `src/state/questionRoundStore.ts` by prompt ID, so leaving the
 back returns to the same question, and the send runs in `src/connection/questionActions.ts`, so
 neither stops it nor starts a second one. It types one key at a time, each a separate
 `answer-permission-prompt` and each sent only once the last was accepted
-(`questionRoundKeystrokes`, probed against a real dialog). The desktop does not report what its
-dialog holds, which sets two rules:
+(`questionRoundKeystrokes`, probed against a real Claude Code dialog). Only an agent on the tested
+list (`hasTestedQuestionKeys`, by the `agentName` on the transcript entry) is typed to. Kimi Code
+also calls its tool `AskUserQuestion`, and its dialog takes the same keys differently, so its
+question is shown in Chat and answered in the Terminal. The desktop does not report what its dialog
+holds, which sets two rules:
 
 - **A send that stopped part-way is repeated only when that is safe.** One-pick answers are
   overwritten, so they are. A several-picks question keeps its toggles, so a second send would turn
