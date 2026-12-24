@@ -19,10 +19,16 @@ const STREAM_RETRY_DELAY_MS = 2000;
  * Same shape as the stream retry, added 2026-09-18 after the Board tab sat on
  * its skeleton for two minutes: the project switch's full-board upgrade hit
  * CapabilityClient's 10 s timeout once, and nothing re-issued it until the tab
- * was left and re-entered (the refocus retry in setBoardWantsFull), which then
- * landed in four seconds. One retry, queued, never for a rejection.
+ * was left and re-entered, which then landed in four seconds. One retry,
+ * queued, never for a rejection.
+ *
+ * A FULL board that has not landed is the exception (task #194): a screen is
+ * drawing its skeleton until it does, so it is asked for until it lands, on
+ * the bootstrap's own ladder (connectionManager's BOOTSTRAP_RETRY_*), this
+ * delay doubling to FULL_BOARD_RETRY_MAX_MS. See nextBoardRetryDelayMs.
  */
 const BOARD_RETRY_DELAY_MS = 2000;
+const FULL_BOARD_RETRY_MAX_MS = 30_000;
 
 /**
  * How many subscribe requests may be in flight at once.
@@ -94,6 +100,15 @@ export interface SubscriptionManagerOptions {
    * type error instead of a silent repeat of that bug.
    */
   isTerminalWanted: (sessionId: string) => boolean;
+  /**
+   * Whether a project's board must be the full projection: true once the Board
+   * tab or a workflow has opened it. Boards are otherwise read at 'sessions',
+   * since the feed watches every project but only draws the tasks with an agent
+   * on them. Read at subscribe time, injected and required for all the reasons
+   * above: when it lived on the manager, a Board that stayed mounted across a
+   * reconnect was re-subscribed at 'sessions' and sat on its skeleton.
+   */
+  isFullBoardWanted: (projectId: string) => boolean;
 }
 
 /**
@@ -123,6 +138,7 @@ export class SubscriptionManager {
   private readonly verbs: VerbClient;
   private readonly sinks: SubscriptionSnapshotSinks;
   private readonly isTerminalWanted: (sessionId: string) => boolean;
+  private readonly isFullBoardWanted: (projectId: string) => boolean;
   private readonly unsubscribeEstablished: Unsubscribe;
   private readonly unsubscribeRekey: Unsubscribe;
 
@@ -133,21 +149,11 @@ export class SubscriptionManager {
   private readonly activeStreamIds = new Set<string>();
   private readonly activeBoardIds = new Set<string>();
   /**
-   * Which projection each board is subscribed with. Boards start at
-   * 'sessions' (the feed watches every project but only draws the tasks with
-   * an agent on them) and are upgraded to 'full' when the Board tab opens
-   * one. The upgrade is permanent for the life of the pairing: a full board
-   * is at most a few tens of kB, and downgrading would let a snapshot drop a
-   * task that an optimistic move/edit/removal is still pending on, leaving
-   * the rollback with nothing to restore.
-   */
-  private readonly boardViewByProjectId = new Map<string, ReadBoardView>();
-  /**
    * The projection each board's last SUCCESSFUL subscribe actually returned,
-   * as opposed to the one wanted above. Kept apart so a failed upgrade can be
-   * retried: recording the intent as if it had landed would make every later
-   * request a no-op, and the Board tab would wait on a snapshot nobody was
-   * going to ask for again.
+   * as opposed to the one wanted (wantedBoardView). Kept apart so a failed
+   * upgrade can be retried: reading the want as if it had landed would make
+   * every later request a no-op, and the Board tab would wait on a snapshot
+   * nobody was going to ask for again.
    */
   private readonly activeBoardViewByProjectId = new Map<string, ReadBoardView>();
   /**
@@ -161,7 +167,7 @@ export class SubscriptionManager {
    * meant 2N board reads, snapshots and store writes on every reconnect. An
    * identical request already in flight is the same request; only a request
    * that has settled (landed, failed, or timed out) can be re-issued, which
-   * keeps setBoardWantsFull's re-focus retry working for a request the
+   * keeps ensureFullBoard's re-focus retry working for a request the
    * desktop actually lost.
    */
   private readonly pendingBoardViewByProjectId = new Map<string, ReadBoardView>();
@@ -214,6 +220,7 @@ export class SubscriptionManager {
     this.verbs = options.verbs;
     this.sinks = options.sinks;
     this.isTerminalWanted = options.isTerminalWanted;
+    this.isFullBoardWanted = options.isFullBoardWanted;
     this.unsubscribeEstablished = this.session.onEstablished(() => this.onEstablished());
     this.unsubscribeRekey = this.session.onRekey(() => this.onRekey());
   }
@@ -251,21 +258,24 @@ export class SubscriptionManager {
   }
 
   /**
-   * Upgrade one project's board to the full projection - the Board tab, which
+   * Ask now for a full board that was just opened - the Board tab, which
    * renders every column and every card, not just the ones with an agent on
-   * them. Never reversed (see boardViewByProjectId).
+   * them. The caller records the want first (isFullBoardWanted), and every
+   * later subscribe reads it, so this only saves waiting for the next one.
+   *
+   * Deduplicates on what LANDED and what is in flight, never on the want: the
+   * want is already recorded by the time this runs, so it cannot say whether
+   * the board was ever asked for.
    *
    * Safe to call repeatedly, and the Board tab does on every focus: while the
-   * upgrade has not actually landed this re-issues it, so a request lost to a
-   * rekey or a timeout is retried by leaving the tab and coming back rather
-   * than stranding the screen on its loading state. An upgrade still in
-   * flight is not lost, and is not re-issued (pendingBoardViewByProjectId);
-   * once it times out it is, and the next focus retries it.
+   * full board has not actually landed this asks at once instead of waiting
+   * for the retry ladder's next step. A request still in flight is not lost,
+   * and is not re-issued (pendingBoardViewByProjectId).
    */
-  setBoardWantsFull(projectId: string): void {
-    this.boardViewByProjectId.set(projectId, 'full');
+  ensureFullBoard(projectId: string): void {
     if (this.activeBoardViewByProjectId.get(projectId) === 'full') return;
     if (!this.desiredBoardIds.has(projectId) || !this.session.isEstablished) return;
+    this.clearBoardRetry(projectId);
     void this.subscribeBoard(projectId);
   }
 
@@ -309,7 +319,7 @@ export class SubscriptionManager {
    * terminal seeds from, and the switch to live PTY bytes) and the last screen
    * on a session closing (the switch back to list-only).
    *
-   * Deliberately NOT queued, and the same goes for `setBoardWantsFull` and
+   * Deliberately NOT queued, and the same goes for `ensureFullBoard` and
    * `refreshBoard`. Those are one request each, caused by a user action, and
    * the screen is waiting on the answer; putting them behind the fan-out cap
    * would make opening a session screen wait on up to four background
@@ -349,6 +359,7 @@ export class SubscriptionManager {
     terminalStreams: string[];
     desiredBoards: string[];
     activeBoards: string[];
+    /** The desired boards this manager asks for in full - a lost full-board want shows here. */
     fullBoards: string[];
     desiredDiffKeys: string[];
     activeDiffKeys: string[];
@@ -359,7 +370,7 @@ export class SubscriptionManager {
       terminalStreams: [...this.desiredStreamIds].filter((sessionId) => this.isTerminalWanted(sessionId)).sort(),
       desiredBoards: [...this.desiredBoardIds].sort(),
       activeBoards: [...this.activeBoardIds].sort(),
-      fullBoards: [...this.boardViewByProjectId.entries()].filter(([, view]) => view === 'full').map(([projectId]) => projectId).sort(),
+      fullBoards: [...this.desiredBoardIds].filter((projectId) => this.isFullBoardWanted(projectId)).sort(),
       desiredDiffKeys: [...this.desiredDiffsByKey.keys()].sort(),
       activeDiffKeys: [...this.activeDiffKeys].sort(),
     };
@@ -416,13 +427,13 @@ export class SubscriptionManager {
     });
   }
 
-  private enqueueBoardSubscribe(projectId: string, isRetry = false): void {
+  private enqueueBoardSubscribe(projectId: string, attempt = 0): void {
     if (this.disposed || this.queuedBoardIds.has(projectId)) return;
     this.queuedBoardIds.add(projectId);
     this.subscribeQueue.enqueue(async () => {
       this.queuedBoardIds.delete(projectId);
       if (this.disposed || !this.session.isEstablished || !this.desiredBoardIds.has(projectId)) return;
-      await this.subscribeBoard(projectId, { isRetry });
+      await this.subscribeBoard(projectId, { attempt });
     });
   }
 
@@ -445,13 +456,13 @@ export class SubscriptionManager {
     // the cold-start storm repeated on every reconnect. Hence the cap.
     //
     // The full-first ordering matters MORE behind that cap, not less. The
-    // boards held at 'full' are the ones a Board tab is showing, and the
+    // boards wanted in full are the ones a Board tab has shown, and the
     // desktop answers in issue order; unqueued, a feed-only project ahead of
     // them cost one round trip of latency, but with only
     // SUBSCRIBE_FAN_OUT_CONCURRENCY in flight it can cost several drains'
     // worth before the screen the user is looking at is even asked for.
     const boardsFullFirst = [...this.desiredBoardIds].sort(
-      (left, right) => Number(this.boardViewByProjectId.get(right) === 'full') - Number(this.boardViewByProjectId.get(left) === 'full'),
+      (left, right) => Number(this.isFullBoardWanted(right)) - Number(this.isFullBoardWanted(left)),
     );
     for (const projectId of boardsFullFirst) this.enqueueBoardSubscribe(projectId);
     for (const sessionId of this.desiredStreamIds) this.enqueueStreamSubscribe(sessionId);
@@ -573,10 +584,10 @@ export class SubscriptionManager {
    * predate the change, so the refresh must go out regardless. Every
    * reconcile path (established, desired-set changes, the Board tab's
    * upgrade) asks for the same thing an in-flight request already asked for,
-   * and is deduplicated.
+   * and is deduplicated. `attempt` counts the retries behind this request.
    */
-  private async subscribeBoard(projectId: string, options: { force?: boolean; isRetry?: boolean } = {}): Promise<void> {
-    const view = this.boardViewByProjectId.get(projectId) ?? 'sessions';
+  private async subscribeBoard(projectId: string, options: { force?: boolean; attempt?: number } = {}): Promise<void> {
+    const view = this.wantedBoardView(projectId);
     if (!options.force && this.pendingBoardViewByProjectId.get(projectId) === view) return;
     this.pendingBoardViewByProjectId.set(projectId, view);
     const issuedAt = Date.now();
@@ -594,20 +605,16 @@ export class SubscriptionManager {
       // vanishes from the Board tab, any optimistic move over one of them has
       // nothing left to commit against, and the screen strands on its skeleton
       // until the tab is re-focused. Mirrors the check subscribeDiff makes.
-      if ((this.boardViewByProjectId.get(projectId) ?? 'sessions') !== view) return;
+      if (this.wantedBoardView(projectId) !== view) return;
       this.activeBoardIds.add(projectId);
       this.activeBoardViewByProjectId.set(projectId, view);
+      // An overlapping request (a refocus, a board event) can land while a
+      // retry is still armed, which would only read the same board again.
+      this.clearBoardRetry(projectId);
       this.sinks.onBoardSnapshot(snapshot);
     } catch (error) {
       if (this.pendingBoardViewByProjectId.get(projectId) === view) this.pendingBoardViewByProjectId.delete(projectId);
       if (this.disposed || !this.desiredBoardIds.has(projectId)) return;
-      // A rejection is an answer (the desktop said no) and is not retried. A
-      // timeout or a transport failure is retried ONCE, after a beat and
-      // through the queue so a mass timeout on the cold-start fan-out cannot
-      // become a second uncapped storm, exactly as subscribeStream does.
-      // Beyond that the recoveries are the existing ones: established,
-      // refreshBoard, a desired-set change, or the Board tab re-focusing,
-      // which re-issues an upgrade that has not landed.
       const rejected = error instanceof CapabilityError;
       // Boards was taken from this phone (protocol 0.33.0's `not-granted`):
       // the desktop closed this board's feed as it did so, so it is no longer
@@ -617,22 +624,63 @@ export class SubscriptionManager {
         this.activeBoardIds.delete(projectId);
         this.activeBoardViewByProjectId.delete(projectId);
       }
-      const willRetry = !rejected && !options.isRetry && !this.boardRetryTimers.has(projectId);
+      const attempt = options.attempt ?? 0;
+      const retryDelayMs = this.boardRetryTimers.has(projectId) ? null : this.nextBoardRetryDelayMs(projectId, error, attempt);
       traceConnection('board-subscribe', {
         outcome: rejected ? 'rejected' : 'failed',
         view,
         ms: Date.now() - issuedAt,
-        retry: willRetry,
+        retry: retryDelayMs !== null,
       });
-      if (!willRetry) return;
+      if (retryDelayMs === null) return;
+      // Through the queue, so a mass timeout on the cold-start fan-out cannot
+      // become a second uncapped storm, exactly as subscribeStream does.
       this.boardRetryTimers.set(
         projectId,
         setTimeout(() => {
           this.boardRetryTimers.delete(projectId);
-          if (this.session.isEstablished && this.desiredBoardIds.has(projectId)) this.enqueueBoardSubscribe(projectId, true);
-        }, BOARD_RETRY_DELAY_MS),
+          if (this.session.isEstablished && this.desiredBoardIds.has(projectId)) this.enqueueBoardSubscribe(projectId, attempt + 1);
+        }, retryDelayMs),
       );
     }
+  }
+
+  private wantedBoardView(projectId: string): ReadBoardView {
+    return this.isFullBoardWanted(projectId) ? 'full' : 'sessions';
+  }
+
+  /**
+   * How long to wait before asking for a failed board again, or null to leave
+   * it to the other recoveries (established, refreshBoard, a desired-set
+   * change, the Board tab re-focusing).
+   *
+   * A full board that is wanted and has not landed is asked for until it does,
+   * a refusal included: the desktop's capability router answers any exception
+   * inside a handler with a codeless refusal, so one is not proof that the
+   * next will be refused too, and the screen waiting on it draws a skeleton
+   * that nothing else ends. Two refusals are answers about the request itself
+   * and are never repeated: `not-granted` (the board comes back with the grant)
+   * and `response-too-large`.
+   *
+   * Any other board, which is a feed row or a refresh of a full board already
+   * on screen: a refusal is an answer, and a timeout or a transport failure is
+   * retried once.
+   */
+  private nextBoardRetryDelayMs(projectId: string, error: unknown, attempt: number): number | null {
+    if (this.isFullBoardWanted(projectId) && this.activeBoardViewByProjectId.get(projectId) !== 'full') {
+      if (isNotGrantedRefusal(error)) return null;
+      if (error instanceof CapabilityError && error.code === RESPONSE_TOO_LARGE_ERROR_CODE) return null;
+      return Math.min(FULL_BOARD_RETRY_MAX_MS, BOARD_RETRY_DELAY_MS * 2 ** attempt);
+    }
+    if (error instanceof CapabilityError || attempt > 0) return null;
+    return BOARD_RETRY_DELAY_MS;
+  }
+
+  private clearBoardRetry(projectId: string): void {
+    const retryTimer = this.boardRetryTimers.get(projectId);
+    if (retryTimer === undefined) return;
+    clearTimeout(retryTimer);
+    this.boardRetryTimers.delete(projectId);
   }
 
   private async subscribeDiff(diffKey: string, desired: DesiredDiff): Promise<void> {
@@ -681,15 +729,11 @@ export class SubscriptionManager {
       clearTimeout(refreshTimer);
       this.boardRefreshTimers.delete(projectId);
     }
-    const retryTimer = this.boardRetryTimers.get(projectId);
-    if (retryTimer) {
-      clearTimeout(retryTimer);
-      this.boardRetryTimers.delete(projectId);
-    }
-    // The project left the desired set entirely; a later re-add starts back at
-    // the feed projection and the Board tab upgrades it again if opened. Both
-    // maps go, or a stale 'full' active would make that upgrade a no-op.
-    this.boardViewByProjectId.delete(projectId);
+    this.clearBoardRetry(projectId);
+    // The full-board want is not this manager's to clear, for dropStream's
+    // reason: the Board can still be showing a project that leaves the list
+    // and comes back, and the re-add must come back full. What LANDED does go,
+    // or a stale 'full' would make ensureFullBoard a no-op after the re-add.
     this.activeBoardViewByProjectId.delete(projectId);
     if (!this.activeBoardIds.has(projectId)) return;
     this.activeBoardIds.delete(projectId);

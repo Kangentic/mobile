@@ -42,6 +42,7 @@ import {
 } from '@/state/boardStore';
 import { selectResumeInFlight, selectStartingSlots, useCommandTerminalStore, type LaunchResume } from '@/state/commandTerminalStore';
 import { diffKeyFor, useDiffStore, type DiffTarget } from '@/state/diffStore';
+import { resetFullBoardWants, wantFullBoard } from '@/state/fullBoardWants';
 import { useReadingViewStore } from '@/state/readingViewStore';
 import { resumeProgress, useResumeStore, type ResumeAttempt, type ResumeOrigin } from '@/state/resumeStore';
 import { useSettingsStore } from '@/state/settingsStore';
@@ -931,12 +932,18 @@ export function openSessionScreen(sessionId: string): void {
 }
 
 /**
- * The Board tab is looking at a project: upgrade that board to the full
- * projection. Every other board stays on the feed projection, which carries
- * only the tasks an agent is actually running.
+ * The Board tab is looking at a project, or a workflow has a task on it: read
+ * that board in the full projection. Every other board stays on the feed
+ * projection, which carries only the tasks an agent is actually running.
+ *
+ * Recorded BEFORE any connection is consulted, as openSessionScreen does: the
+ * screen calls this when it takes focus, and the connection it needs may not
+ * exist yet, or may be replaced while the screen stays up. Every
+ * SubscriptionManager reads the record at subscribe time.
  */
 export function openProjectBoard(projectId: string): void {
-  getActiveConnection()?.subscriptions.setBoardWantsFull(projectId);
+  wantFullBoard(projectId);
+  getActiveConnection()?.subscriptions.ensureFullBoard(projectId);
 }
 
 export function closeSessionScreen(sessionId: string): void {
@@ -1115,6 +1122,8 @@ export function refreshTerminalStream(sessionId: string): void {
  */
 export function wipeDesktopContent(): void {
   useBoardStore.getState().reset();
+  // Keyed by the old desktop's project ids.
+  resetFullBoardWants();
   useActivityStore.getState().reset();
   useTranscriptStore.getState().reset();
   useDiffStore.getState().reset();

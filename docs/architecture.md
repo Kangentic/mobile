@@ -272,7 +272,8 @@ src/
                   #   (notification_opened) once it has performed it
   state/           # Zustand stores (activity/board/transcript/diff/channel/settings/readingView/
                   #   resume/commandTerminal/workflow) + the non-Zustand terminalFeed PTY ring
-                  #   buffers + connectionBreadcrumbs, which watches the channel and board
+                  #   buffers + fullBoardWants, the boards opened in full, which every
+                  #   connection reads + connectionBreadcrumbs, which watches the channel and board
                   #   stores and puts the connection's life on the crash-report trail
   voice/           # Dictation hook over the OS speech engines
   observability/   # Sentry crash reporting: the ONLY module allowed to import the SDK, plus
@@ -646,6 +647,21 @@ and
 re-snapshot everything (the wire has no cursors by design); the triage home follows board
 snapshots - every task with a non-null `session_id` gets a `read-stream` subscription, and
 terminal bytes for sessions not open on screen are dropped at the phone's buffer boundary.
+
+Each board is read in one of two projections: `'sessions'`, the feed's, holding only the tasks an
+agent is on, and `'full'`, which the Board tab and the workflow view need. The Board draws only a
+full one and shows its skeleton for anything else, so two rules keep it off the skeleton
+(task #194):
+
+- **Which boards are wanted in full outlives the connection.** Opening one records its project in
+  `src/state/fullBoardWants.ts`, and every `SubscriptionManager` reads that at subscribe time
+  (`isFullBoardWanted`, the same shape as `isTerminalWanted`). The record used to live on the
+  manager, which is rebuilt per connection, so returning to the app after a reconnect read the open
+  board at `'sessions'` and left the tab on its skeleton until it was refocused. Nothing releases a
+  want but an unpair, so each board opened since launch is read in full on every reconnect.
+- **A wanted full board that has not landed is asked for until it does**, 2 s doubling to 30 s,
+  after a refusal as well as a timeout. `not-granted` and `response-too-large` are never repeated.
+  Every other board read keeps one retry after a timeout and none after a refusal.
 
 ## Rendering
 

@@ -28,6 +28,7 @@ import { notificationPermissionGranted, notificationPermissionStatus } from '@/n
 import { reportHandledError } from '@/observability/crashReporting';
 import { selectBoardsOff, selectIsGranted, useBoardStore } from '@/state/boardStore';
 import { useChannelStore } from '@/state/channelStore';
+import { isFullBoardWanted } from '@/state/fullBoardWants';
 import { useSettingsStore } from '@/state/settingsStore';
 import { isTerminalRetained } from '@/state/terminalFeed';
 import { bindFeedToStores, createSnapshotSinks, reconcileSessionsFromBoards } from './storeFeed';
@@ -445,6 +446,9 @@ async function performOpenConnection(): Promise<void> {
     // before any connection existed, as on a cold-launch notification tap)
     // is subscribed with live PTY bytes from this manager's first request.
     isTerminalWanted: isTerminalRetained,
+    // Likewise the boards somebody opened: a Board that stayed mounted across
+    // a rebuild is read in full by this manager's first request for it.
+    isFullBoardWanted,
   });
   subscriptionsHolder = subscriptions;
 

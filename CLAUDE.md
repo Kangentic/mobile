@@ -331,7 +331,8 @@ src/
                   #   only (protocol 0.32.0); taskField, the column, priority and labels picked on
                   #   an open New or Edit task form; workflow, the workflow reads
                   #   and a Pause or Resume in flight) + the non-Zustand
-                  #   terminalFeed PTY ring buffers +
+                  #   terminalFeed PTY ring buffers + fullBoardWants (the projects whose full board was
+                  #   opened, read by every connection, so a reconnect keeps the Board drawn) +
                   #   memoryShed (registers the OS-memory-pressure reactions; lives here rather
                   #   than in observability/ because it touches the stores, and beside those
                   #   stores rather than in connection/, which MAY import the observability
