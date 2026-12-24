@@ -56,6 +56,25 @@ describe('questionRoundStore', () => {
     expect(store.beginSend(PROMPT_ID, { evenIfHanded: false })).toBe(true);
   });
 
+  /** Mutation seen failing: goToStep setting the step without `phase: 'picking'`. */
+  it('drops the failure on a change of question, keeping the picks and the hand-over', () => {
+    const store = useQuestionRoundStore.getState();
+    store.setPick(PROMPT_ID, 0, 1);
+    store.beginSend(PROMPT_ID, { evenIfHanded: false });
+    store.settleSend(PROMPT_ID, 'failed');
+    store.handOver(PROMPT_ID);
+    store.goToStep(PROMPT_ID, 1);
+    expect(round()).toEqual({ step: 1, picks: { 0: [1] }, phase: 'picking', handedToTerminal: true });
+  });
+
+  /** Mutation seen failing: goToStep with no isRoundOpen check. */
+  it('keeps the question on screen while a send is running', () => {
+    const store = useQuestionRoundStore.getState();
+    store.beginSend(PROMPT_ID, { evenIfHanded: false });
+    store.goToStep(PROMPT_ID, 1);
+    expect(round()).toEqual({ step: 0, picks: {}, phase: 'sending', handedToTerminal: false });
+  });
+
   it('refuses a send once handed to the Terminal, except for a one-tap question', () => {
     const store = useQuestionRoundStore.getState();
     store.handOver(PROMPT_ID);

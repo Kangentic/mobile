@@ -183,6 +183,43 @@ describe('prompt wait kind (protocol 0.26.0)', () => {
   });
 });
 
+/**
+ * A real tool call never repeats an id, and its result names it. The phone keeps
+ * an answered question by its prompt id, so a repeated id would open the next
+ * one as Sent, and a result under another id would leave this one unanswered in
+ * the transcript. A mock asks its single question once, so two of them take two
+ * mocks, as a reconnect does.
+ */
+describe('the single question', () => {
+  async function raiseSingleQuestion(): Promise<string> {
+    return raiseQuestionPrompt(await raisePermissionPrompt());
+  }
+
+  /** Mutation seen failing: a fixed tool id in raiseQuestionPrompt ("expected 'mock-session-1:mock-question-1'
+   * not to be 'mock-session-1:mock-question-1'"). */
+  it('never repeats its prompt id, across reconnects', async () => {
+    const first = await raiseSingleQuestion();
+    disconnect();
+    await connectToNewMock();
+    const second = await raiseSingleQuestion();
+
+    expect(second).not.toBe(first);
+  });
+
+  /** Mutation seen failing: toolUseId 'mock-tool-3' on the question's tool_result. */
+  it('answers under the id it asked with', async () => {
+    const promptId = await raiseSingleQuestion();
+    await controller.verbs.answerPermissionPrompt({ sessionId: MOCK_STREAMING_SESSION_ID, promptId, keystrokes: '2' });
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    const window = await controller.verbs.readTranscriptWindow(MOCK_STREAMING_SESSION_ID);
+    const answeredToolIds = window.entries.flatMap((entry) =>
+      entry.kind === 'tool_result' && entry.content === 'User selected option 2.' ? [entry.toolUseId] : [],
+    );
+    expect(answeredToolIds.map((toolUseId) => `${MOCK_STREAMING_SESSION_ID}:${toolUseId}`)).toEqual([promptId]);
+  });
+});
+
 /** Task #194: several questions in one call, on the same kind of dialog a real desktop types the keys into. */
 describe('the /questions command', () => {
   const PICKS = [[0], [1], [0, 2], [3]];

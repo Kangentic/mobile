@@ -10,8 +10,10 @@ import { darkTerminalTheme } from '@/components/theme/tokens';
 import { sendUserMessage } from '@/connection/actions';
 import { assistantEntryFixture, userEntryFixture } from '@/devsupport/desktopFixtures';
 import type { RetentionProbeVariant } from '@/devsupport/retentionProbe';
+import { useActivityStore } from '@/state/activityStore';
 import { useAttachmentStore, type PickedAttachment } from '@/state/attachmentStore';
 import { useChannelStore } from '@/state/channelStore';
+import { selectQuestionRound, useQuestionRoundStore } from '@/state/questionRoundStore';
 import { useSettingsStore } from '@/state/settingsStore';
 import { useTranscriptStore } from '@/state/transcriptStore';
 import type { UseDictationOptions } from '@/voice/useDictation';
@@ -482,6 +484,41 @@ describe('ComposerBar', () => {
       expect(mockClearSentAttachments).toHaveBeenCalledWith('sess-1', ['upload-1'], 'hold');
       // Counted with the number of files that rode it, never their names.
       expect(mockTrackAnalyticsEvent).toHaveBeenCalledWith('message_sent', { dictated: false, attachments: 1 });
+    });
+
+    /**
+     * The desktop pastes a message into the terminal and presses Enter, which
+     * a waiting question's dialog takes as an answer, so Chat must not send its
+     * own keys on top (task #194). With files it refuses while a prompt is open
+     * and types nothing. Mutations seen failing: dropping the
+     * noteTypedInTerminal call, and dropping its no-files condition.
+     */
+    it('hands a waiting question over when a message goes out, but not one with files', async () => {
+      useActivityStore.getState().reset();
+      useQuestionRoundStore.getState().reset();
+      useActivityStore.getState().registerSession('sess-1', 'task-1', 'project-1');
+      useActivityStore.getState().applyActivityEvent({
+        kind: 'activity',
+        sessionId: 'sess-1',
+        taskId: 'task-1',
+        payload: { type: 'permission', promptId: 'sess-1:tool-1', pending: true },
+      });
+      const isHandedOver = (): boolean => selectQuestionRound(useQuestionRoundStore.getState(), 'sess-1:tool-1').handedToTerminal;
+      const localId = pick();
+      useAttachmentStore.getState().update(localId, { status: 'ready', uploadId: 'upload-1', finished: true });
+      await renderWithAttach();
+      await fireEvent.changeText(screen.getByTestId('composer-input'), 'Look at this');
+      await fireEvent.press(screen.getByTestId('composer-send'));
+      expect(mockSendUserMessage).toHaveBeenLastCalledWith('sess-1', 'Look at this', ['upload-1']);
+      expect(isHandedOver()).toBe(false);
+
+      await act(() => {
+        useAttachmentStore.getState().reset();
+      });
+      await fireEvent.changeText(screen.getByTestId('composer-input'), 'Use the first one');
+      await fireEvent.press(screen.getByTestId('composer-send'));
+      expect(mockSendUserMessage).toHaveBeenLastCalledWith('sess-1', 'Use the first one', []);
+      expect(isHandedOver()).toBe(true);
     });
 
     it('says why a file did not arrive, with Retry, and holds Send on it', async () => {

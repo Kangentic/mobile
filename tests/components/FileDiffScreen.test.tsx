@@ -8,9 +8,11 @@ import { darkTerminalTheme } from '@/components/theme/tokens';
 import { sendUserMessage } from '@/connection/actions';
 import { assistantEntryFixture, boardSnapshotFixture, boardTaskFixture, userEntryFixture } from '@/devsupport/desktopFixtures';
 import { FileDiffScreen } from '@/screens/FileDiffScreen';
+import { useActivityStore } from '@/state/activityStore';
 import { useBoardStore } from '@/state/boardStore';
 import { useChannelStore } from '@/state/channelStore';
 import { useDiffStore } from '@/state/diffStore';
+import { selectQuestionRound, useQuestionRoundStore } from '@/state/questionRoundStore';
 import { useTranscriptStore } from '@/state/transcriptStore';
 
 /** Every options object handed to Stack.Screen this render, newest last. */
@@ -287,6 +289,28 @@ describe('FileDiffScreen', () => {
       // The next pick starts on an empty comment.
       await tapRow(3);
       expect(screen.getByTestId('diff-comment-input').props.value).toBe('');
+    });
+
+    /**
+     * The comment is pasted into the agent's terminal with an Enter, like a chat
+     * message, so a question waiting there took it (task #194). Mutation seen
+     * failing: dropping DiffCommentBar's noteTypedInTerminal call.
+     */
+    it('hands a question the session is waiting on over to the Terminal', async () => {
+      useActivityStore.getState().reset();
+      useQuestionRoundStore.getState().reset();
+      useActivityStore.getState().registerSession('sess-1', 'task-1', 'project-1');
+      useActivityStore.getState().applyActivityEvent({
+        kind: 'activity',
+        sessionId: 'sess-1',
+        taskId: 'task-1',
+        payload: { type: 'permission', promptId: 'sess-1:tool-1', pending: true },
+      });
+      await renderDiff();
+      await tapRow(2);
+      await writeAndSend('Why two?');
+
+      expect(selectQuestionRound(useQuestionRoundStore.getState(), 'sess-1:tool-1').handedToTerminal).toBe(true);
     });
 
     it('sends to the session a paused task\'s messages are held for', async () => {

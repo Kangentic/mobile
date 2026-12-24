@@ -1,6 +1,7 @@
 /**
  * VerbClient: typed request payloads per verb, ok:false -> CapabilityError,
- * malformed response payloads -> CapabilityError via the protocol parsers.
+ * malformed response payloads -> UnreadableReplyError (a subclass of it) via
+ * the protocol parsers.
  * Runs over the real loopback + stub initiator so the whole encode/seal/
  * decode path is exercised, not a mocked CapabilityClient.
  */
@@ -17,7 +18,9 @@ import { CapabilityClient, CapabilityTimeoutError } from '@/channel/capabilityCl
 import {
   COMMAND_TERMINAL_START_TIMEOUT_MS,
   CapabilityError,
+  UnreadableReplyError,
   VerbClient,
+  isDesktopRefusal,
   isNotGrantedRefusal,
   unsavedWorkRefusal,
 } from '@/channel/verbClient';
@@ -211,9 +214,75 @@ describe('VerbClient', () => {
     });
   });
 
-  it('throws CapabilityError when a response payload fails its parse guard', async () => {
+  /**
+   * A reply the phone cannot read is not a refusal: the desktop did the work.
+   * isDesktopRefusal is what tells the question card that a key provably did
+   * nothing, so the two must stay apart. Mutations seen failing: throwing the
+   * base CapabilityError from either of parsePayload's two throws, and
+   * throwing UnreadableReplyError for an ok:false answer in requireOk.
+   */
+  describe('a reply the phone cannot read, against a refusal', () => {
+    const ANSWER = { sessionId: 'sess-1', promptId: 'sess-1:tool-1', keystrokes: '1' };
+
+    async function failureOf(fields: { ok: boolean; error?: string; payload?: JsonValue }): Promise<unknown> {
+      const { verbs } = await establishedHarness((request) => ({ type: 'capability-response', requestId: request.requestId, ...fields }));
+      return verbs.answerPermissionPrompt(ANSWER).catch((error: unknown) => error);
+    }
+
+    it.each([
+      ['no payload', undefined, /carried no payload/],
+      ['a payload that fails its parse guard', { answered: 'yes' }, /missing "answered"/],
+    ])('throws UnreadableReplyError for %s, which is not a refusal', async (_label, payload, expectedMessage) => {
+      const error = await failureOf({ ok: true, ...(payload === undefined ? {} : { payload }) });
+
+      expect(error).toBeInstanceOf(UnreadableReplyError);
+      expect((error as UnreadableReplyError).message).toMatch(expectedMessage);
+      expect(isDesktopRefusal(error)).toBe(false);
+    });
+
+    it('counts an ok:false answer as a refusal', async () => {
+      const error = await failureOf({ ok: false, error: 'No prompt is pending' });
+
+      expect(error).toBeInstanceOf(CapabilityError);
+      expect(isDesktopRefusal(error)).toBe(true);
+    });
+
+    it.each([
+      [
+        'a board snapshot for the project list',
+        boardSnapshotFixture() as unknown as JsonValue,
+        (verbs: VerbClient) => verbs.readProjectList(),
+      ],
+      [
+        'a project list for a board snapshot',
+        { projects: [] },
+        (verbs: VerbClient) => verbs.readBoardSubscribe('project-1', { view: 'sessions' }),
+      ],
+      ['a project list for an archived page', { projects: [] }, (verbs: VerbClient) => verbs.readBoardArchived('project-1')],
+      [
+        'file content for a diff file list',
+        { original: 'old', modified: 'new', language: 'typescript' },
+        (verbs: VerbClient) => verbs.readDiffFileList({ taskId: 'task-1', projectId: 'project-1' }),
+      ],
+      [
+        'a diff file list for file content',
+        diffFileListFixture() as unknown as JsonValue,
+        (verbs: VerbClient) => verbs.readDiffFileContent({ taskId: 'task-1', projectId: 'project-1', filePath: 'src/a.ts' }),
+      ],
+    ])('throws UnreadableReplyError for %s', async (_label, payload, read) => {
+      const { verbs } = await establishedHarness((request) => okResponse(request, payload));
+
+      const error = await read(verbs).catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(UnreadableReplyError);
+      expect((error as UnreadableReplyError).message).toMatch(/^Expected /);
+    });
+  });
+
+  it('throws UnreadableReplyError when a response payload fails its parse guard', async () => {
     const { verbs } = await establishedHarness((request) => okResponse(request, { scrollback: 42 }));
     await expect(verbs.readStreamSubscribe('sess-1')).rejects.toThrow(/scrollback/);
+    await expect(verbs.readStreamSubscribe('sess-1')).rejects.toThrowError(UnreadableReplyError);
   });
 
   it('readProjectList and readBoardSubscribe discriminate list vs snapshot', async () => {
@@ -368,8 +437,8 @@ describe('VerbClient', () => {
 
     it('refuses an answer it cannot read, for both', async () => {
       const { verbs } = await establishedHarness((request) => okResponse(request, { outcome: 'queued' }));
-      await expect(verbs.readPullRequestChecks(TARGET)).rejects.toThrowError(CapabilityError);
-      await expect(verbs.sendPullRequestProblems(TARGET)).rejects.toThrowError(CapabilityError);
+      await expect(verbs.readPullRequestChecks(TARGET)).rejects.toThrowError(UnreadableReplyError);
+      await expect(verbs.sendPullRequestProblems(TARGET)).rejects.toThrowError(UnreadableReplyError);
     });
 
     /**
@@ -415,7 +484,7 @@ describe('VerbClient', () => {
     const { verbs } = await establishedHarness((request) => okResponse(request, {}));
 
     await expect(verbs.boardToolWrite('create_task', { title: 'New', description: '', column: 'To Do' })).rejects.toBeInstanceOf(
-      CapabilityError,
+      UnreadableReplyError,
     );
   });
 
@@ -571,10 +640,10 @@ describe('VerbClient', () => {
     ['no outcome at all', { ok: true }, /outcome/],
     ['no ok flag', { outcome: 'live' }, /ok/],
     ['an ok flag that is not a boolean', { ok: 'yes', outcome: 'live' }, /ok/],
-  ])('startSession throws CapabilityError for a response with %s', async (_description, payload, expectedMessage) => {
+  ])('startSession throws UnreadableReplyError for a response with %s', async (_description, payload, expectedMessage) => {
     const { verbs } = await establishedHarness((request) => okResponse(request, payload));
 
-    await expect(verbs.startSession({ taskId: 'task-1', projectId: 'project-1' })).rejects.toThrowError(CapabilityError);
+    await expect(verbs.startSession({ taskId: 'task-1', projectId: 'project-1' })).rejects.toThrowError(UnreadableReplyError);
     await expect(verbs.startSession({ taskId: 'task-1', projectId: 'project-1' })).rejects.toThrow(expectedMessage);
   });
 
@@ -605,10 +674,10 @@ describe('VerbClient', () => {
     await expect(verbs.pauseSession({ taskId: 'task-1', projectId: 'project-1' })).rejects.toMatchObject({ verb: 'pause-session' });
   });
 
-  it('pauseSession throws CapabilityError for a response with no ok flag', async () => {
+  it('pauseSession throws UnreadableReplyError for a response with no ok flag', async () => {
     const { verbs } = await establishedHarness((request) => okResponse(request, {}));
 
-    await expect(verbs.pauseSession({ taskId: 'task-1', projectId: 'project-1' })).rejects.toThrowError(CapabilityError);
+    await expect(verbs.pauseSession({ taskId: 'task-1', projectId: 'project-1' })).rejects.toThrowError(UnreadableReplyError);
   });
 
   /**
@@ -698,10 +767,10 @@ describe('VerbClient', () => {
       ['no session id', { ok: true, slot: 1, name: 'Command Terminal 1' }],
       ['no slot', { ok: true, sessionId: 'sess-1', name: 'Command Terminal 1' }],
       ['no ok flag', { sessionId: 'sess-1', slot: 1, name: 'Command Terminal 1' }],
-    ])('startCommandTerminal throws CapabilityError for a response with %s', async (_label, payload) => {
+    ])('startCommandTerminal throws UnreadableReplyError for a response with %s', async (_label, payload) => {
       const { verbs } = await establishedHarness((request) => okResponse(request, payload));
 
-      await expect(verbs.startCommandTerminal('project-1')).rejects.toThrowError(CapabilityError);
+      await expect(verbs.startCommandTerminal('project-1')).rejects.toThrowError(UnreadableReplyError);
     });
 
     it('stopCommandTerminal sends the stop action for the session and resolves on the accept', async () => {
@@ -726,10 +795,10 @@ describe('VerbClient', () => {
       await expect(verbs.stopCommandTerminal('sess-terminal-1')).rejects.toMatchObject({ verb: 'command-terminal', code });
     });
 
-    it('stopCommandTerminal throws CapabilityError for an answer that is not ok:true', async () => {
+    it('stopCommandTerminal throws UnreadableReplyError for an answer that is not ok:true', async () => {
       const { verbs } = await establishedHarness((request) => okResponse(request, {}));
 
-      await expect(verbs.stopCommandTerminal('sess-terminal-1')).rejects.toThrowError(CapabilityError);
+      await expect(verbs.stopCommandTerminal('sess-terminal-1')).rejects.toThrowError(UnreadableReplyError);
     });
 
     // Protocol 0.24.0: the Earlier list and a resume of one of its conversations.
@@ -829,10 +898,10 @@ describe('VerbClient', () => {
       expect(answer.conversations.map((conversation) => conversation.agentSessionId)).toEqual(['conversation-c']);
     });
 
-    it('listEarlierCommandTerminalConversations throws CapabilityError for an answer with no conversations', async () => {
+    it('listEarlierCommandTerminalConversations throws UnreadableReplyError for an answer with no conversations', async () => {
       const { verbs } = await establishedHarness((request) => okResponse(request, { ok: true, projectId: 'project-1' }));
 
-      await expect(verbs.listEarlierCommandTerminalConversations('project-1')).rejects.toThrowError(CapabilityError);
+      await expect(verbs.listEarlierCommandTerminalConversations('project-1')).rejects.toThrowError(UnreadableReplyError);
     });
 
     it('listEarlierCommandTerminalConversations surfaces unknown-project', async () => {
@@ -989,7 +1058,7 @@ describe('VerbClient', () => {
 
       await expect(
         verbs.uploadAttachmentBegin({ projectId: 'project-1', filename: 'a.jpg', mediaType: 'image/jpeg', sizeBytes: 1 }),
-      ).rejects.toBeInstanceOf(CapabilityError);
+      ).rejects.toBeInstanceOf(UnreadableReplyError);
     });
 
     it('sends uploadIds on send-user-message only when there are some', async () => {

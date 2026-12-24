@@ -223,6 +223,19 @@ describe('AskUserQuestionCard', () => {
       await waitFor(() => expect(mockAnswerPermissionPrompt).toHaveBeenCalledTimes(1));
       await waitFor(() => expect(screen.getByTestId('ask-option-0-0').props.accessibilityState.disabled).toBe(false));
       expect(screen.queryByText('This phone may not do that')).toBeNull();
+      // Mutation seen failing: phaseAfterFailure returning 'failed' for this refusal.
+      expect(screen.queryByText('Could not send. Try again.')).toBeNull();
+    });
+
+    it('dims "Finish in terminal" without interactive-terminal, and a press does not flip the lens', async () => {
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-stream', 'answer-permission-prompt'] });
+      // An agent whose dialog the keys were not tested on, so the button shows at once.
+      await renderCard({ ...questionPrompt, agentName: 'Kimi Code' });
+
+      // Mutation seen failing: the button without its `dimmed` prop.
+      expectDimmedAndInert('ask-finish-in-terminal');
+      await fireEvent.press(screen.getByTestId('ask-finish-in-terminal'));
+      expect(useTerminalUiStore.getState().requestedModeBySessionId['sess-1']).toBeUndefined();
     });
   });
 });
@@ -416,6 +429,23 @@ describe('AskUserQuestionCard, answering a whole round', () => {
     expect(screen.getByText('3 of 4')).toBeTruthy();
   });
 
+  /**
+   * The rows below the options move up when the next question is shorter, and a
+   * hand-over cannot be taken back. Mutation seen failing: calling openTerminal
+   * with no changeGuard check.
+   */
+  it('ignores the second half of a double tap that would hand the round to the Terminal', async () => {
+    await renderCard(promptAsking(ROUND_QUESTIONS));
+    await fireEvent.press(screen.getByTestId('ask-option-0-0'));
+    await fireEvent.press(screen.getByTestId('ask-answer-in-terminal'));
+    expect(useTerminalUiStore.getState().requestedModeBySessionId['sess-1']).toBeUndefined();
+    expect(screen.queryByTestId('ask-finish-in-terminal')).toBeNull();
+
+    await letQuestionSettle();
+    await fireEvent.press(screen.getByTestId('ask-answer-in-terminal'));
+    expect(screen.getByTestId('ask-finish-in-terminal')).toBeTruthy();
+  });
+
   it('ignores a double tap on Next that would land on Send', async () => {
     const questions = [ROUND_QUESTIONS[2], ROUND_QUESTIONS[0]];
     await renderCard(promptAsking(questions));
@@ -427,6 +457,21 @@ describe('AskUserQuestionCard, answering a whole round', () => {
     await fireEvent.press(screen.getByTestId('ask-send'));
     await letSendFinish();
     expect(mockAnswerPermissionPrompt).not.toHaveBeenCalled();
+  });
+
+  /** Mutation seen failing: Next calling goToStep with no changeGuard check. */
+  it('ignores a double tap on Next that would skip a question', async () => {
+    const otherSeveralPicks = { ...ROUND_QUESTIONS[2], question: 'Which devices?', header: 'Devices' };
+    await renderCard(promptAsking([ROUND_QUESTIONS[2], otherSeveralPicks, ROUND_QUESTIONS[0]]));
+    await press('ask-option-0-0');
+    await press('ask-next');
+    await press('ask-option-1-0');
+    await press('ask-back');
+
+    // Both questions have a pick, so Next is live again the moment the first tap lands.
+    await fireEvent.press(screen.getByTestId('ask-next'));
+    await fireEvent.press(screen.getByTestId('ask-next'));
+    expect(screen.getByText('2 of 3')).toBeTruthy();
   });
 
   it('sends a changed answer rather than the first one', async () => {
@@ -488,10 +533,18 @@ describe('AskUserQuestionCard, answering a whole round', () => {
     expect(screen.getByTestId('ask-option-2-0').props.accessibilityRole).toBe('checkbox');
   });
 
+  /** Mutations seen failing: either `modeToggled` call in pickOption removed. */
   it('ticks lightly on a pick and heavily on Send', async () => {
-    await renderCard(promptAsking(ONE_PICK_QUESTIONS));
+    await renderCard(promptAsking([ROUND_QUESTIONS[0], ROUND_QUESTIONS[2]]));
     await press('ask-option-0-0');
+    expect(mockSelectionAsync).toHaveBeenCalledTimes(1);
+    // Several picks: on, off and on again each tick.
     await press('ask-option-1-0');
+    expect(mockSelectionAsync).toHaveBeenCalledTimes(2);
+    await press('ask-option-1-0');
+    expect(mockSelectionAsync).toHaveBeenCalledTimes(3);
+    await press('ask-option-1-0');
+    expect(mockSelectionAsync).toHaveBeenCalledTimes(4);
     expect(mockImpactAsync).not.toHaveBeenCalledWith(Haptics.ImpactFeedbackStyle.Medium);
     await press('ask-send');
     expect(mockImpactAsync).toHaveBeenCalledWith(Haptics.ImpactFeedbackStyle.Medium);
@@ -683,11 +736,31 @@ describe('AskUserQuestionCard, answering a whole round', () => {
       expect(screen.queryByTestId('ask-send')).toBeNull();
     });
 
+    /** Mutations seen failing: keepPicksLit without its `stopped` case, and without `!handedOver`. */
+    it('keeps what went out lit on a stopped round, until it is handed to the Terminal', async () => {
+      await failAtKey(ROUND_QUESTIONS, 3, new NotConnectedError());
+      expect(isDisabled('ask-option-3-0')).toBe(true);
+      expect(styleOf('ask-option-3-0').opacity).toBe(1);
+      expect(styleOf('ask-option-3-1').opacity).toBe(0.5);
+
+      await press('ask-finish-in-terminal');
+      expect(styleOf('ask-option-3-0').opacity).toBe(0.5);
+    });
+
     it('may repeat a several-picks round when its first key never left', async () => {
       await failAtKey(ROUND_QUESTIONS, 1, new NotConnectedError());
       expect(screen.getByText('Could not send. Try again.')).toBeTruthy();
       expect(isDisabled('ask-send')).toBe(false);
       expect(keysSent().filter((keystrokes) => keystrokes === RIGHT)).toHaveLength(0);
+    });
+
+    /** Mutation seen failing: showing the failed line whatever `handedOver` is. */
+    it('no longer says to try again once the round is in the Terminal, where there is no Send', async () => {
+      await failAtKey(ONE_PICK_QUESTIONS, 1, new NotConnectedError());
+      expect(screen.getByText('Could not send. Try again.')).toBeTruthy();
+      await press('ask-answer-in-terminal');
+      expect(screen.getByTestId('ask-finish-in-terminal')).toBeTruthy();
+      expect(screen.queryByText('Could not send. Try again.')).toBeNull();
     });
 
     it('says the desktop answered it, and turns everything off', async () => {

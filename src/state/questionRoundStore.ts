@@ -59,7 +59,10 @@ interface QuestionRoundStoreState {
  * same question with the same picks, and must never make a sent one tappable
  * again. It knows nothing about which agent asked or which keys answer it.
  *
- * In memory only. A prompt id names one tool call and is never reused.
+ * A prompt id names one tool call and is never reused. In memory only, so an
+ * app the OS kills loses the mark on a round that `stopped` or was handed over:
+ * the question comes back fresh while the desktop's dialog keeps its toggles.
+ * Chat cannot tell, exactly as it cannot see what someone does at the desktop.
  */
 export const useQuestionRoundStore = create<QuestionRoundStoreState>((set, get) => {
   function update(promptId: string, change: (round: QuestionRound) => Partial<QuestionRound> | null): void {

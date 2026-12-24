@@ -15,8 +15,8 @@
  *   through `getActiveConnection()?.`.
  *
  * The want now lives in src/state/fullBoardWants.ts, outside every connection,
- * and each manager reads it at subscribe time. Both cases below were red on
- * the unfixed code with no mutation: the read-board subscribe carried
+ * and each manager reads it at subscribe time. Both of those were red on the
+ * unfixed code with no mutation: the read-board subscribe carried
  * `view: 'sessions'`. Mutation that reddens them now: wire
  * `isFullBoardWanted: () => false` in connectionManager.
  *

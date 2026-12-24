@@ -9,6 +9,7 @@ import { uploadRefusalCopy } from '@/attachments/attachmentRules';
 import { NO_SESSION_ATTACH, sessionDraftKey, type SessionAttach } from '@/attachments/attachmentTargets';
 import { sendUserMessage } from '@/connection/actions';
 import { clearSentAttachments, isExpiredUploadRefusal, refreshExpiredAttachments } from '@/connection/attachmentActions';
+import { noteTypedInTerminal } from '@/connection/questionActions';
 import { getRetentionProbeVariant } from '@/devsupport/retentionProbe';
 import { reportHandledError } from '@/observability/crashReporting';
 import { selectDraftBlocksSubmit, selectReadyUploadIds, useAttachmentStore } from '@/state/attachmentStore';
@@ -161,6 +162,10 @@ export function ComposerBar({ sessionId, attach = NO_SESSION_ATTACH }: ComposerB
       // Taken now, not at the timeout, since the message can land while the
       // request is still out.
       const baselineIndex = baselineFor(sessionId);
+      // The desktop pastes the text and presses Enter in whatever has the
+      // terminal's input, a waiting question included. One with files it
+      // refuses while a prompt is open, so nothing is typed.
+      if (uploadIds.length === 0) noteTypedInTerminal(sessionId);
       void sendUserMessage(sessionId, trimmedText, uploadIds)
         .then(() => {
           emptyField();

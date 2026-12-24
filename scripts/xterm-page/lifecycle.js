@@ -230,9 +230,24 @@
     // Hardware/Bluetooth keyboard typing directly into the WebView flows to
     // the PTY the same way quick keys do (the host routes both through the
     // interactive-terminal verb). Typing also re-arms follow-the-cursor.
+    //
+    // onData also carries what xterm sends by itself: replies to the agent's
+    // queries (device attributes, cursor position, colors), focus reports and
+    // mouse reports. `typed` tells the host which are a person's, because a
+    // typed key hands a waiting question over to the terminal for good.
+    // Everything xterm sends by itself starts with ESC, and so do the arrow and
+    // function keys, so a key press is told by onKey, which xterm fires right
+    // before that key's own onData. Text from an IME or a paste has no onKey,
+    // and is told by not starting with ESC, except a bracketed paste.
+    var keyPressed = false;
+    terminal.onKey(function () {
+      keyPressed = true;
+    });
     terminal.onData(function (data) {
       manualPanUntil = 0;
-      postToHost({ type: 'input', data: data });
+      var typed = keyPressed || data.charAt(0) !== ESCAPE || data.indexOf(ESCAPE + '[200~') === 0;
+      keyPressed = false;
+      postToHost({ type: 'input', data: data, typed: typed });
     });
     seedAndSettle(initMessage);
   }
