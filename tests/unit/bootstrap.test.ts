@@ -24,6 +24,7 @@ import { useActivityStore } from '@/state/activityStore';
 import { useBoardStore } from '@/state/boardStore';
 import { useDiffStore } from '@/state/diffStore';
 import { useTranscriptStore } from '@/state/transcriptStore';
+import { isFullBoardWanted } from '@/state/fullBoardWants';
 import { isTerminalRetained, resetTerminalFeed } from '@/state/terminalFeed';
 import { createLoopbackPair } from '@/devsupport/loopbackTransport';
 import { StubSessionInitiator } from '@/devsupport/stubDesktopPeer';
@@ -107,6 +108,7 @@ describe('bootstrap over loopback', () => {
       }),
       // The production wiring (connectionManager.ts).
       isTerminalWanted: isTerminalRetained,
+      isFullBoardWanted,
     });
     subscriptionsHolder = subscriptions;
     bindFeedToStores(feed, subscriptions);
@@ -231,6 +233,7 @@ describe('bootstrap over loopback', () => {
       }),
       // The production wiring (connectionManager.ts).
       isTerminalWanted: isTerminalRetained,
+      isFullBoardWanted,
     });
     subscriptionsHolder = subscriptions;
     bindFeedToStores(feed, subscriptions);

@@ -7,6 +7,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   generateX25519KeyPair,
+  NOT_GRANTED_ERROR_CODE,
+  RESPONSE_TOO_LARGE_ERROR_CODE,
   type CapabilityRequestMessage,
   type CapabilityResponseMessage,
   type JsonValue,
@@ -49,6 +51,12 @@ interface Harness {
    * retain and release, then calls `refreshStream` as they do.
    */
   terminalWantedSessionIds: Set<string>;
+  /**
+   * What openProjectBoard does when the Board tab takes focus: record the
+   * want (production's src/state/fullBoardWants.ts, injected as
+   * `isFullBoardWanted`), then ask the manager for the board.
+   */
+  openBoard: (projectId: string) => void;
   requests: CapabilityRequestMessage[];
   sinkCalls: {
     streamSnapshots: string[];
@@ -127,13 +135,19 @@ async function harness(
   };
   const verbs = new VerbClient(new CapabilityClient(session));
   const terminalWantedSessionIds = new Set<string>();
+  const fullBoardProjectIds = new Set<string>();
   const manager = new SubscriptionManager({
     session,
     verbs,
     sinks,
     isTerminalWanted: (sessionId) => terminalWantedSessionIds.has(sessionId),
+    isFullBoardWanted: (projectId) => fullBoardProjectIds.has(projectId),
   });
-  return { session, stub, manager, terminalWantedSessionIds, requests, sinkCalls };
+  const openBoard = (projectId: string): void => {
+    fullBoardProjectIds.add(projectId);
+    manager.ensureFullBoard(projectId);
+  };
+  return { session, stub, manager, terminalWantedSessionIds, openBoard, requests, sinkCalls };
 }
 
 function readStreamSubscribes(requests: CapabilityRequestMessage[]): CapabilityRequestMessage[] {
@@ -379,15 +393,17 @@ describe('SubscriptionManager', () => {
    * coming back re-issued the upgrade, which then landed in four seconds. The
    * upgrade request has CapabilityClient's 10 s timeout and had NO retry: a
    * desktop that answered late once stranded the screen until a refocus, with
-   * nothing on screen saying so. Streams already retry once through the queue
-   * (`subscribeStream`'s catch); boards now do the same.
+   * nothing on screen saying so. One retry was not enough either (task #194): a
+   * refusal, or a second timeout, stranded it the same way. So a full board
+   * that has not landed is asked for until it does, and every other board keeps
+   * the stream's rule, one retry and none after a refusal.
    */
-  describe('a board subscribe that times out is retried once', () => {
+  describe('a board subscribe that fails is asked for again', () => {
     it('re-issues a full-board upgrade after a timeout without waiting for a refocus', async () => {
       vi.useFakeTimers();
       try {
         let heldFullRequests = 0;
-        const { stub, manager, requests, sinkCalls } = await harness((request) => {
+        const { stub, manager, requests, sinkCalls, openBoard } = await harness((request) => {
           const payload = request.payload as { view?: ReadBoardView };
           if (request.verb === 'read-board' && payload.view === 'full' && heldFullRequests === 0) {
             heldFullRequests += 1;
@@ -401,7 +417,7 @@ describe('SubscriptionManager', () => {
         await flushLoopbackFakeTimers();
         expect(sinkCalls.boardSnapshots).toEqual(['project-1']);
 
-        manager.setBoardWantsFull('project-1');
+        openBoard('project-1');
         await flushLoopbackFakeTimers();
         const fullRequests = (): CapabilityRequestMessage[] =>
           requests.filter((request) => request.verb === 'read-board' && (request.payload as { view?: ReadBoardView }).view === 'full');
@@ -424,10 +440,66 @@ describe('SubscriptionManager', () => {
       }
     });
 
-    it('retries once and only once, so a desktop that never answers is not polled forever', async () => {
+    /**
+     * The skeleton's way out when the desktop is slow or broken for a while.
+     * Every gap is asserted from both sides, so a ladder that polls faster than
+     * it should fails as surely as one that gives up.
+     *
+     * Mutation seen failing: returning null from nextBoardRetryDelayMs once
+     * `attempt` is above 0, the rule before task #194 ("expected 2 to be 3").
+     */
+    it('keeps asking for a full board that has not landed, 2 s doubling to 30 s, and stops once it lands', async () => {
       vi.useFakeTimers();
       try {
-        const { stub, manager, requests } = await harness((request) => {
+        let refuseFull = true;
+        const { stub, manager, requests, sinkCalls, openBoard } = await harness((request) => {
+          const payload = request.payload as { view?: ReadBoardView };
+          if (request.verb === 'read-board' && payload.view === 'full' && refuseFull) {
+            // Codeless, as the desktop answers any exception inside a handler.
+            return { type: 'capability-response', requestId: request.requestId, ok: false, error: 'database is locked' };
+          }
+          return defaultResponder(request);
+        });
+        const fullRequests = (): CapabilityRequestMessage[] =>
+          requests.filter((request) => request.verb === 'read-board' && (request.payload as { view?: ReadBoardView }).view === 'full');
+        stub.beginHandshake();
+        await flushLoopbackFakeTimers();
+        manager.setDesiredBoards(new Set(['project-1']));
+        await flushLoopbackFakeTimers();
+        openBoard('project-1');
+        await flushLoopbackFakeTimers();
+        expect(fullRequests()).toHaveLength(1);
+
+        const expectedGapsMs = [2_000, 4_000, 8_000, 16_000, 30_000, 30_000];
+        for (const [index, gapMs] of expectedGapsMs.entries()) {
+          await vi.advanceTimersByTimeAsync(gapMs - 1);
+          await flushLoopbackFakeTimers();
+          expect(fullRequests().length, `before gap ${index} ends`).toBe(index + 1);
+          await vi.advanceTimersByTimeAsync(1);
+          await flushLoopbackFakeTimers();
+          expect(fullRequests().length, `after gap ${index}`).toBe(index + 2);
+        }
+
+        // Only the first, feed-sized snapshot has landed so far.
+        expect(sinkCalls.boardSnapshots).toEqual(['project-1']);
+        refuseFull = false;
+        await vi.advanceTimersByTimeAsync(30_000);
+        await flushLoopbackFakeTimers();
+        expect(sinkCalls.boardSnapshots).toEqual(['project-1', 'project-1']);
+
+        const countOnceLanded = fullRequests().length;
+        await vi.advanceTimersByTimeAsync(120_000);
+        await flushLoopbackFakeTimers();
+        expect(fullRequests()).toHaveLength(countOnceLanded);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('keeps asking for a full board whose requests are never answered', async () => {
+      vi.useFakeTimers();
+      try {
+        const { stub, manager, requests, openBoard } = await harness((request) => {
           const payload = request.payload as { view?: ReadBoardView };
           if (request.verb === 'read-board' && payload.view === 'full') return null;
           return defaultResponder(request);
@@ -436,48 +508,154 @@ describe('SubscriptionManager', () => {
         await flushLoopbackFakeTimers();
         manager.setDesiredBoards(new Set(['project-1']));
         await flushLoopbackFakeTimers();
-        manager.setBoardWantsFull('project-1');
+        openBoard('project-1');
         await flushLoopbackFakeTimers();
         const fullRequests = (): CapabilityRequestMessage[] =>
           requests.filter((request) => request.verb === 'read-board' && (request.payload as { view?: ReadBoardView }).view === 'full');
 
+        // Each request spends CapabilityClient's 10 s timeout before its gap.
         await vi.advanceTimersByTimeAsync(12_000);
         await flushLoopbackFakeTimers();
         expect(fullRequests()).toHaveLength(2);
-
-        // The retry times out too. No third attempt: from here the recoveries
-        // are the existing ones (a refocus, a board event, a reconnect).
-        await vi.advanceTimersByTimeAsync(30_000);
+        await vi.advanceTimersByTimeAsync(14_000);
         await flushLoopbackFakeTimers();
-        expect(fullRequests()).toHaveLength(2);
+        expect(fullRequests()).toHaveLength(3);
       } finally {
         vi.useRealTimers();
       }
     });
 
-    it('does not retry a subscribe the desktop rejected', async () => {
+    /**
+     * The two refusals that would only be repeated. Mutation seen failing:
+     * dropping either early return from nextBoardRetryDelayMs.
+     */
+    it.each([NOT_GRANTED_ERROR_CODE, RESPONSE_TOO_LARGE_ERROR_CODE])(
+      'does not ask again for a full board refused with %s',
+      async (code) => {
+        vi.useFakeTimers();
+        try {
+          const { stub, manager, requests, openBoard } = await harness((request) => {
+            const payload = request.payload as { view?: ReadBoardView };
+            if (request.verb === 'read-board' && payload.view === 'full') {
+              return { type: 'capability-response', requestId: request.requestId, ok: false, error: 'refused', code };
+            }
+            return defaultResponder(request);
+          });
+          stub.beginHandshake();
+          await flushLoopbackFakeTimers();
+          manager.setDesiredBoards(new Set(['project-1']));
+          await flushLoopbackFakeTimers();
+          openBoard('project-1');
+          await flushLoopbackFakeTimers();
+          const fullRequests = (): CapabilityRequestMessage[] =>
+            requests.filter((request) => request.verb === 'read-board' && (request.payload as { view?: ReadBoardView }).view === 'full');
+          expect(fullRequests()).toHaveLength(1);
+
+          await vi.advanceTimersByTimeAsync(60_000);
+          await flushLoopbackFakeTimers();
+          expect(fullRequests()).toHaveLength(1);
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
+
+    /**
+     * The feed watches every project, so this rule is what keeps an unwell
+     * desktop from being polled by all of them at once.
+     */
+    it('retries a feed board once after a timeout, and never after a refusal', async () => {
       vi.useFakeTimers();
       try {
         const { stub, manager, requests } = await harness((request) => {
+          const payload = request.payload as { projectId?: string };
+          if (request.verb !== 'read-board') return defaultResponder(request);
+          if (payload.projectId === 'project-silent') return null;
+          return { type: 'capability-response', requestId: request.requestId, ok: false, error: 'No such project' };
+        });
+        const requestsFor = (projectId: string): CapabilityRequestMessage[] =>
+          requests.filter((request) => request.verb === 'read-board' && (request.payload as { projectId?: string }).projectId === projectId);
+        stub.beginHandshake();
+        await flushLoopbackFakeTimers();
+        manager.setDesiredBoards(new Set(['project-silent', 'project-refused']));
+        await flushLoopbackFakeTimers();
+
+        await vi.advanceTimersByTimeAsync(12_000);
+        await flushLoopbackFakeTimers();
+        expect(requestsFor('project-silent')).toHaveLength(2);
+
+        await vi.advanceTimersByTimeAsync(120_000);
+        await flushLoopbackFakeTimers();
+        expect(requestsFor('project-silent')).toHaveLength(2);
+        expect(requestsFor('project-refused')).toHaveLength(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    /**
+     * A refresh of a full board that is already on screen has nothing waiting
+     * on it, so it keeps the one-retry rule instead of the ladder.
+     */
+    it('does not climb the ladder for a refresh of a full board that has already landed', async () => {
+      vi.useFakeTimers();
+      try {
+        let answer = true;
+        const { stub, manager, requests, openBoard } = await harness((request) =>
+          request.verb === 'read-board' && !answer ? null : defaultResponder(request),
+        );
+        stub.beginHandshake();
+        await flushLoopbackFakeTimers();
+        manager.setDesiredBoards(new Set(['project-1']));
+        openBoard('project-1');
+        await flushLoopbackFakeTimers();
+        const countOnceLanded = requests.length;
+
+        answer = false;
+        manager.refreshBoard('project-1');
+        await vi.advanceTimersByTimeAsync(120_000);
+        await flushLoopbackFakeTimers();
+        expect(requests.length - countOnceLanded).toBe(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    /**
+     * Refocusing the Board asks at once, and its answer ends the ladder: an
+     * armed step left behind would read the same board a second time.
+     * Mutation seen failing: dropping clearBoardRetry from BOTH ensureFullBoard
+     * and subscribeBoard's success path ("to have a length of 2 but got 3").
+     */
+    it('asks at once on a refocus, and the armed step does not fire after it lands', async () => {
+      vi.useFakeTimers();
+      try {
+        let refuseFull = true;
+        const { stub, manager, requests, openBoard } = await harness((request) => {
           const payload = request.payload as { view?: ReadBoardView };
-          if (request.verb === 'read-board' && payload.view === 'full') {
-            return { type: 'capability-response', requestId: request.requestId, ok: false, error: 'No such project' };
+          if (request.verb === 'read-board' && payload.view === 'full' && refuseFull) {
+            return { type: 'capability-response', requestId: request.requestId, ok: false, error: 'database is locked' };
           }
           return defaultResponder(request);
         });
+        const fullRequests = (): CapabilityRequestMessage[] =>
+          requests.filter((request) => request.verb === 'read-board' && (request.payload as { view?: ReadBoardView }).view === 'full');
         stub.beginHandshake();
         await flushLoopbackFakeTimers();
         manager.setDesiredBoards(new Set(['project-1']));
         await flushLoopbackFakeTimers();
-        manager.setBoardWantsFull('project-1');
+        openBoard('project-1');
         await flushLoopbackFakeTimers();
-        const fullRequests = (): CapabilityRequestMessage[] =>
-          requests.filter((request) => request.verb === 'read-board' && (request.payload as { view?: ReadBoardView }).view === 'full');
         expect(fullRequests()).toHaveLength(1);
 
-        await vi.advanceTimersByTimeAsync(15_000);
+        refuseFull = false;
+        openBoard('project-1');
         await flushLoopbackFakeTimers();
-        expect(fullRequests()).toHaveLength(1);
+        expect(fullRequests()).toHaveLength(2);
+
+        await vi.advanceTimersByTimeAsync(60_000);
+        await flushLoopbackFakeTimers();
+        expect(fullRequests()).toHaveLength(2);
       } finally {
         vi.useRealTimers();
       }
@@ -494,7 +672,7 @@ describe('SubscriptionManager', () => {
     it('drops the armed retry when the board is no longer wanted', async () => {
       vi.useFakeTimers();
       try {
-        const { stub, manager, requests } = await harness((request) => {
+        const { stub, manager, requests, openBoard } = await harness((request) => {
           const payload = request.payload as { view?: ReadBoardView };
           if (request.verb === 'read-board' && payload.view === 'full') return null;
           return defaultResponder(request);
@@ -503,7 +681,7 @@ describe('SubscriptionManager', () => {
         await flushLoopbackFakeTimers();
         manager.setDesiredBoards(new Set(['project-1']));
         await flushLoopbackFakeTimers();
-        manager.setBoardWantsFull('project-1');
+        openBoard('project-1');
         await flushLoopbackFakeTimers();
         await vi.advanceTimersByTimeAsync(10_000);
         await flushLoopbackFakeTimers();
@@ -542,7 +720,7 @@ describe('SubscriptionManager', () => {
     it('traces a timed-out board subscribe as failed, with the view and a real duration, and reports that it will retry', async () => {
       vi.useFakeTimers();
       try {
-        const { stub, manager } = await harness((request) => {
+        const { stub, manager, openBoard } = await harness((request) => {
           const payload = request.payload as { view?: ReadBoardView };
           if (request.verb === 'read-board' && payload.view === 'full') return null;
           return defaultResponder(request);
@@ -551,7 +729,7 @@ describe('SubscriptionManager', () => {
         await flushLoopbackFakeTimers();
         manager.setDesiredBoards(new Set(['project-1']));
         await flushLoopbackFakeTimers();
-        manager.setBoardWantsFull('project-1');
+        openBoard('project-1');
         await flushLoopbackFakeTimers();
 
         await vi.advanceTimersByTimeAsync(10_000);
@@ -566,16 +744,14 @@ describe('SubscriptionManager', () => {
 
     /**
      * The rejection path: `outcome` is 'rejected' and `retry` is false,
-     * because a desktop-refused subscribe is an answer, not a transient
-     * failure. Mutation seen failing: hardcoding `retry: true` in the
-     * traceConnection call made this read `{ ..., retry: true }` instead of
-     * `{ ..., retry: false }` - "expected { ...retry: true } to deeply equal
-     * { ...retry: false }".
+     * because a refused feed board is an answer, not a transient failure.
+     * Mutation seen failing: hardcoding `retry: true` in the traceConnection
+     * call made this read `{ ..., retry: true }` instead of
+     * `{ ..., retry: false }`.
      */
     it('traces a rejected board subscribe as rejected, and reports that it will not retry', async () => {
       const { stub, manager } = await harness((request) => {
-        const payload = request.payload as { view?: ReadBoardView };
-        if (request.verb === 'read-board' && payload.view === 'full') {
+        if (request.verb === 'read-board') {
           return { type: 'capability-response', requestId: request.requestId, ok: false, error: 'No such project' };
         }
         return defaultResponder(request);
@@ -584,11 +760,9 @@ describe('SubscriptionManager', () => {
       await flushLoopback();
       manager.setDesiredBoards(new Set(['project-1']));
       await flushLoopback();
-      manager.setBoardWantsFull('project-1');
-      await flushLoopback();
 
       const traceCall = connectionTraceMocks.traceConnection.mock.calls.find(([event]) => event === 'board-subscribe');
-      expect(traceCall?.[1]).toEqual({ outcome: 'rejected', view: 'full', ms: expect.any(Number), retry: false });
+      expect(traceCall?.[1]).toEqual({ outcome: 'rejected', view: 'sessions', ms: expect.any(Number), retry: false });
     });
   });
 
@@ -617,7 +791,7 @@ describe('SubscriptionManager', () => {
       vi.useFakeTimers();
       try {
         let answerSuccessfully = false;
-        const { session, stub, manager, requests } = await harness((request) => {
+        const { session, stub, manager, requests, openBoard } = await harness((request) => {
           const payload = request.payload as { view?: ReadBoardView };
           if (request.verb === 'read-board' && payload.view === 'full' && !answerSuccessfully) return null;
           return defaultResponder(request);
@@ -629,7 +803,7 @@ describe('SubscriptionManager', () => {
         await flushLoopbackFakeTimers();
         manager.setDesiredBoards(new Set(['project-1']));
         await flushLoopbackFakeTimers();
-        manager.setBoardWantsFull('project-1');
+        openBoard('project-1');
         await flushLoopbackFakeTimers();
 
         // CapabilityClient's own 10s timeout arms the retry timer, due at
@@ -678,7 +852,7 @@ describe('SubscriptionManager', () => {
     it('cancels a pending retry timer handle on dispose, not merely orphaning it behind the disposed guard', async () => {
       vi.useFakeTimers();
       try {
-        const { stub, manager } = await harness((request) => {
+        const { stub, manager, openBoard } = await harness((request) => {
           const payload = request.payload as { view?: ReadBoardView };
           if (request.verb === 'read-board' && payload.view === 'full') return null;
           return defaultResponder(request);
@@ -687,7 +861,7 @@ describe('SubscriptionManager', () => {
         await flushLoopbackFakeTimers();
         manager.setDesiredBoards(new Set(['project-1']));
         await flushLoopbackFakeTimers();
-        manager.setBoardWantsFull('project-1');
+        openBoard('project-1');
         await flushLoopbackFakeTimers();
         await vi.advanceTimersByTimeAsync(10_000);
         await flushLoopbackFakeTimers();
@@ -707,7 +881,7 @@ describe('SubscriptionManager', () => {
 
   /**
    * `refreshStream` (which a session screen's open goes through, carrying
-   * the terminal), `refreshBoard` and `setBoardWantsFull` are each one request
+   * the terminal), `refreshBoard` and `ensureFullBoard` are each one request
    * caused by a user action with a screen waiting on the answer, and
    * deliberately bypass `subscribeQueue`. The fan-out cap exists for the
    * STORMS - one request per project or per session, issued all at once - not
@@ -786,10 +960,10 @@ describe('SubscriptionManager', () => {
       }
     });
 
-    it('setBoardWantsFull reaches the wire immediately while the board queue is saturated', async () => {
+    it('ensureFullBoard reaches the wire immediately while the board queue is saturated', async () => {
       vi.useFakeTimers();
       try {
-        const { stub, manager, requests } = await harness(holdEverything());
+        const { stub, manager, requests, openBoard } = await harness(holdEverything());
         stub.beginHandshake();
         await flushLoopbackFakeTimers();
         manager.setDesiredBoards(new Set(saturatingProjectIds));
@@ -799,7 +973,7 @@ describe('SubscriptionManager', () => {
         const countBeforeUpgrade = requests.filter((request) => request.verb === 'read-board').length;
         expect(countBeforeUpgrade).toBe(SUBSCRIBE_FAN_OUT_CONCURRENCY);
 
-        manager.setBoardWantsFull(stillQueuedProjectId);
+        openBoard(stillQueuedProjectId);
         await flushLoopbackFakeTimers();
 
         const afterUpgrade = requests.filter((request) => request.verb === 'read-board');
@@ -837,9 +1011,9 @@ describe('SubscriptionManager', () => {
    * `{"projectId":"project-2","view":"full"}`.
    */
   it('issues full-board subscribes before sessions-board subscribes on establish', async () => {
-    const { stub, manager, requests } = await harness();
+    const { stub, manager, requests, openBoard } = await harness();
     manager.setDesiredBoards(new Set(['project-1', 'project-2', 'project-3']));
-    manager.setBoardWantsFull('project-2');
+    openBoard('project-2');
 
     stub.beginHandshake();
     await flushLoopback();
@@ -987,7 +1161,7 @@ describe('SubscriptionManager', () => {
    * only where a whole board is rendered.
    */
   it('subscribes boards with the sessions projection until a board screen asks for the full one', async () => {
-    const { stub, manager, requests } = await harness();
+    const { stub, manager, requests, openBoard } = await harness();
     stub.beginHandshake();
     await flushLoopback();
 
@@ -998,7 +1172,7 @@ describe('SubscriptionManager', () => {
     expect(subscribes).toHaveLength(2);
     expect(subscribes.every((request) => (request.payload as { view?: string }).view === 'sessions')).toBe(true);
 
-    manager.setBoardWantsFull('project-1');
+    openBoard('project-1');
     await flushLoopback();
 
     const afterOpen = requests.filter((request) => request.verb === 'read-board');
@@ -1037,7 +1211,7 @@ describe('SubscriptionManager', () => {
    */
   it('ignores a board response whose view is no longer the one wanted', async () => {
     const heldSessionsRequests: CapabilityRequestMessage[] = [];
-    const { stub, manager, requests, sinkCalls } = await harness((request) => {
+    const { stub, manager, requests, sinkCalls, openBoard } = await harness((request) => {
       if (request.verb === 'read-board' && (request.payload as { view?: ReadBoardView }).view === 'sessions') {
         heldSessionsRequests.push(request);
         return null;
@@ -1051,7 +1225,7 @@ describe('SubscriptionManager', () => {
     // Lets the queued 'sessions' subscribe actually leave, so the upgrade
     // below overlaps it instead of preceding it. See the docstring.
     await flushLoopback();
-    manager.setBoardWantsFull('project-1');
+    openBoard('project-1');
     await flushLoopback();
 
     // Both went out; only the 'full' one has been answered so far.
@@ -1065,10 +1239,10 @@ describe('SubscriptionManager', () => {
 
     // Not applied to the store...
     expect(sinkCalls.boardSnapshots).toEqual(['project-1']);
-    // ...and the LANDED view is still 'full', which setBoardWantsFull proves by
+    // ...and the LANDED view is still 'full', which ensureFullBoard proves by
     // declining to re-issue (it only re-issues while the upgrade has not landed).
     const countBeforeRefocus = requests.length;
-    manager.setBoardWantsFull('project-1');
+    openBoard('project-1');
     await flushLoopback();
     expect(requests).toHaveLength(countBeforeRefocus);
   });
@@ -1387,15 +1561,15 @@ describe('SubscriptionManager', () => {
    * restore.
    */
   it('keeps a board on the full projection across a re-handshake, and never asks twice', async () => {
-    const { session, stub, manager, requests } = await harness();
+    const { session, stub, manager, requests, openBoard } = await harness();
     stub.beginHandshake();
     await flushLoopback();
     manager.setDesiredBoards(new Set(['project-1']));
-    manager.setBoardWantsFull('project-1');
+    openBoard('project-1');
     await flushLoopback();
     const countAfterUpgrade = requests.length;
 
-    manager.setBoardWantsFull('project-1');
+    openBoard('project-1');
     await flushLoopback();
     expect(requests).toHaveLength(countAfterUpgrade);
 
@@ -1409,38 +1583,51 @@ describe('SubscriptionManager', () => {
   });
 
   /**
-   * The upgrade-permanence guarantee above is scoped to a project that STAYS
-   * desired. Once a project drops out of the desired set entirely (the
-   * project list refreshed without it), its full-board upgrade is gone too -
-   * a later re-add is a fresh board and starts back at the feed projection,
-   * with the Board tab upgrading it again only if it is opened.
+   * A project can leave the list and come back while the Board is still showing
+   * it. This used to pin the opposite, a re-add starting back at the feed
+   * projection, and that was the stuck skeleton by another route: nothing asks
+   * for the full board again until the tab is refocused (task #194). The want
+   * is the screen's, so only a wipe clears it, as with a stream's terminal.
+   *
+   * What LANDED must still be forgotten on the drop: a full board remembered as
+   * landed reads as a mere refresh, which gives up after a refusal. Mutation
+   * seen failing: keeping activeBoardViewByProjectId in dropBoard ("expected 1
+   * to be 3").
    */
-  it('a board dropped from the desired set and later re-added starts back at the sessions projection', async () => {
-    const { stub, manager, requests } = await harness();
-    stub.beginHandshake();
-    await flushLoopback();
-    manager.setDesiredBoards(new Set(['project-1']));
-    manager.setBoardWantsFull('project-1');
-    await flushLoopback();
+  it('a board dropped from the desired set and later re-added comes back full', async () => {
+    vi.useFakeTimers();
+    try {
+      let refuseBoards = false;
+      const { stub, manager, requests, openBoard } = await harness((request) =>
+        request.verb === 'read-board' && refuseBoards
+          ? { type: 'capability-response', requestId: request.requestId, ok: false, error: 'database is locked' }
+          : defaultResponder(request),
+      );
+      const boardSubscribes = (): CapabilityRequestMessage[] =>
+        requests.filter((request) => request.verb === 'read-board' && (request.payload as { action?: string }).action !== 'unsubscribe');
+      stub.beginHandshake();
+      await flushLoopbackFakeTimers();
+      manager.setDesiredBoards(new Set(['project-1']));
+      openBoard('project-1');
+      await flushLoopbackFakeTimers();
+      expect((boardSubscribes().at(-1)?.payload as { view?: string }).view).toBe('full');
 
-    const readBoardSubscribeRequests = (): CapabilityRequestMessage[] =>
-      requests.filter((request) => request.verb === 'read-board' && (request.payload as { action?: string }).action !== 'unsubscribe');
-    expect((readBoardSubscribeRequests().at(-1)?.payload as { view?: string }).view).toBe('full');
+      manager.setDesiredBoards(new Set());
+      await flushLoopbackFakeTimers();
+      refuseBoards = true;
+      const countBeforeReadd = boardSubscribes().length;
+      manager.setDesiredBoards(new Set(['project-1']));
+      await flushLoopbackFakeTimers();
+      expect(boardSubscribes().slice(countBeforeReadd).map((request) => request.payload)).toEqual([
+        expect.objectContaining({ projectId: 'project-1', view: 'full' }),
+      ]);
 
-    manager.setDesiredBoards(new Set());
-    await flushLoopback();
-    // Only the requests issued AFTER the re-add count: an earlier subscribe
-    // still in flight can land on the stub out of issue order, which would
-    // make `.at(-1)` over the whole list a coin flip.
-    const countBeforeReadd = requests.length;
-    manager.setDesiredBoards(new Set(['project-1']));
-    await flushLoopback();
-
-    const afterReadd = requests
-      .slice(countBeforeReadd)
-      .filter((request) => request.verb === 'read-board' && (request.payload as { action?: string }).action !== 'unsubscribe');
-    expect(afterReadd).toHaveLength(1);
-    expect(afterReadd[0].payload).toMatchObject({ projectId: 'project-1', view: 'sessions' });
+      await vi.advanceTimersByTimeAsync(6_000);
+      await flushLoopbackFakeTimers();
+      expect(boardSubscribes().length - countBeforeReadd).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('re-issues every desired subscription after a transport drop and fresh handshake', async () => {

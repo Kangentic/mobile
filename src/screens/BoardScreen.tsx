@@ -93,7 +93,9 @@ export function BoardScreen(): React.JSX.Element {
   // Every other screen reads the feed projection, which carries only the tasks
   // with an agent on them. This one draws every column and every card, so it
   // asks the desktop to upgrade the project it is showing - on focus, so a
-  // board the user never opens is never fetched in full.
+  // board the user never opens is never fetched in full. Once is enough: this
+  // does not re-run when the app returns from the background, and the want it
+  // records is what every later connection reads (src/state/fullBoardWants.ts).
   useFocusEffect(
     useCallback(() => {
       if (!projectId) return;

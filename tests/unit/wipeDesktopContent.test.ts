@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { peekLastAssistantMessage, wipeDesktopContent } from '@/connection/actions';
+import { openProjectBoard, peekLastAssistantMessage, wipeDesktopContent } from '@/connection/actions';
 import { useActivityStore } from '@/state/activityStore';
 import { useBoardStore } from '@/state/boardStore';
 import { useCommandTerminalStore } from '@/state/commandTerminalStore';
 import { useDiffStore } from '@/state/diffStore';
+import { isFullBoardWanted } from '@/state/fullBoardWants';
 import { useReadingViewStore } from '@/state/readingViewStore';
 import { useTaskFieldStore } from '@/state/taskFieldStore';
 import { useTranscriptStore } from '@/state/transcriptStore';
@@ -75,6 +76,20 @@ describe('wipeDesktopContent', () => {
     expect(useCommandTerminalStore.getState().launchesById).toEqual({});
     expect(useCommandTerminalStore.getState().stopsBySessionId).toEqual({});
     expect(getBufferedData('s-1')).toBe('');
+  });
+
+  /**
+   * The wants name the old desktop's projects and are read by every later
+   * connection. Mutation seen failing: dropping resetFullBoardWants() from
+   * wipeDesktopContent.
+   */
+  it('forgets which boards were opened in full', () => {
+    openProjectBoard('p-1');
+    expect(isFullBoardWanted('p-1')).toBe(true);
+
+    wipeDesktopContent();
+
+    expect(isFullBoardWanted('p-1')).toBe(false);
   });
 
   /**

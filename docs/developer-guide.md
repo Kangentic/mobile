@@ -2290,10 +2290,12 @@ every session screen mount (`hasConnection` and `established`; `hasConnection=fa
 cold-launch notification tap that beat the connection, which the screen's retention now survives
 because every later subscription manager reads it). And one from the subscription manager, `board-subscribe`, on a
 board read that did not land (`outcome`, `rejected` when the desktop answered no or `failed` for
-a timeout or transport failure; `view`; `ms` since it was issued; and `retry`, whether the one
-queued retry was armed). A Board tab stranded on its skeleton is diagnosed from that line: a
+a timeout or transport failure; `view`; `ms` since it was issued; and `retry`, whether a queued
+retry was armed). A Board tab stranded on its skeleton is diagnosed from that line: a
 `failed` at ~10000 ms is the capability timeout, and the retry that follows it is what used to
-need a tab refocus. The stall was seen once (2026-09-18, a project switch on the release build,
+need a tab refocus. A `view=full` read that has not landed keeps retrying, 2 s doubling to 30 s, so
+a run of these lines is the ladder at work, while `retry=false` on one means it was refused for good
+(`not-granted` or `response-too-large`) or a retry was already armed. The stall was seen once (2026-09-18, a project switch on the release build,
 two minutes on the skeleton until a tab bounce re-issued the upgrade, which then landed in four
 seconds); fifteen deliberate first-time switches across three processes afterwards all landed
 within a few seconds and none failed, so the retry and this line stand on the one observation
