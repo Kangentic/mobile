@@ -507,16 +507,18 @@ store workflow before it lands.
 
 ## Agent tooling (MCP servers)
 
-Agent sessions in this repo get MCP tools from two different mechanisms. `.mcp.json` wires three
+Agent sessions in this repo get MCP tools from two different mechanisms. `.mcp.json` wires four
 servers: `context7` (library documentation lookup, a remote HTTP server at
 `https://mcp.context7.com/mcp`; the entry sends `CONTEXT7_API_KEY` as a Bearer token when that
 variable is set, for Context7's higher rate limit, and works anonymously without it), `firebase`
-(the Firebase CLI's built-in `firebase mcp` server), and `sentry` (a remote HTTP server at
+(the Firebase CLI's built-in `firebase mcp` server), `sentry` (a remote HTTP server at
 `https://mcp.sentry.dev/mcp/kangentic/mobile`, scoped to the one project rather than the
-org so it brings fewer discovery tools into context; needs a one-time OAuth via `/mcp`).
+org so it brings fewer discovery tools into context; needs a one-time OAuth via `/mcp`), and
+`kangentic-analytics` (Kangentic's own usage analytics, a remote HTTP server at
+`https://analytics.kangentic.com/mcp`, read with a view-only key).
 Separately, `.claude/settings.json`'s `enabledPlugins` turns on the official Expo plugin, enabled
-in this repo only. `firebase`, `sentry`, and the Expo plugin each need one-time setup on a fresh
-clone.
+in this repo only. `firebase`, `sentry`, `kangentic-analytics`, and the Expo plugin each need
+one-time setup on a fresh machine.
 
 The `maestro` MCP server was removed deliberately on 2026-07-25 and is not in `.mcp.json`; drive
 Maestro through the CLI instead. See `CLAUDE.md`'s MCP section for the reasoning and for which
@@ -547,6 +549,13 @@ tools on each server are gated behind an explicit user request.
   `auth`, `core`, `crashlytics`, `dataconnect`, `firestore`, `functions`, `messaging`,
   `realtime_database`, `remoteconfig`, `storage`. There is no read-only mode, which is why the
   write tools are listed under `permissions.ask` and in `CLAUDE.md`'s cloud-spend section.
+- **Analytics key in the environment.** `.mcp.json` reads the `kangentic-analytics` key from
+  `KANGENTIC_ANALYTICS_MCP_KEY`, and the key never goes in a file here, since this repository is
+  public. Only maintainers hold the key, so anyone else can skip this step. Set it once per machine
+  at user level, then restart the host app as above. The "MCP" section of `kangentic/README.md` in
+  [Kangentic/analytics](https://github.com/Kangentic/analytics) has the commands and the tool list.
+  Without the key, this one server fails to connect (HTTP 401, plus a missing-variable warning in
+  `claude mcp list`) and the others still load.
 - **Expo plugin OAuth.** Run `/mcp` and complete the Expo login flow. Each contributor
   authenticates individually as their own personal Expo account; no credentials are committed.
 - **The Expo plugin also ships skills, and `expo-animation` is the one this repo leans on.** It
@@ -5500,6 +5509,7 @@ Expo's servers.
 | Sentry DSN | GitHub **variable** `SENTRY_DSN` (readable back) | The Sentry Client Keys page, and every published app bundle | Re-copy from Sentry. Not a credential: write-only, and public by design |
 | Sentry CLI login (`/sentry`'s primary auth) | An OAuth login the `sentry` CLI stores in `~/.config/sentry`, refreshed automatically | Nothing. Local only | Re-run `npx -y sentry@0.46.0 auth login` (the narrow `--scope` list is in the skill). Only `/sentry` breaks |
 | Sentry **read** token (`KANGENTIC_SENTRY_TOKEN`) | A User-level environment variable on the maintainer's machine, set with `[Environment]::SetEnvironmentVariable(..., 'User')`. Now only `/sentry`'s raw-API fallback uses it | Nothing. Local only, never in CI and never in the repo | Mint a new User Auth Token (`event:read` + `project:read` + `org:read`) in Sentry settings. Only the fallback breaks |
+| Analytics MCP key (`KANGENTIC_ANALYTICS_MCP_KEY`) | A User-level environment variable on the maintainer's machine, read by `.mcp.json` | The analytics server, at the path the "MCP" section of `kangentic/README.md` in Kangentic/analytics names. Never in CI and never in the repo | Copy it from the server again. It is view-only, and only the `kangentic-analytics` MCP server breaks |
 
 **The Apple certificate is recoverable but not free.** Reissuing the distribution certificate
 invalidates the provisioning profile built against it, so both have to be regenerated together. The
