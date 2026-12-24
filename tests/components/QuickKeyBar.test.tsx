@@ -4,8 +4,10 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { ArrowBigUp, ArrowBigUpDash, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Move, Paperclip, type LucideIcon } from 'lucide-react-native';
 import { ThemeProvider, darkTerminalTheme } from '@/components';
 import { QuickKeyBar } from '@/components/terminal/QuickKeyBar';
+import { useActivityStore } from '@/state/activityStore';
 import { useAttachmentStore } from '@/state/attachmentStore';
 import { useBoardStore } from '@/state/boardStore';
+import { selectQuestionRound, useQuestionRoundStore } from '@/state/questionRoundStore';
 import { selectShiftState, useTerminalUiStore } from '@/state/terminalUiStore';
 import { getLucideGlyph } from '../helpers/lucideGlyphs';
 
@@ -129,6 +131,39 @@ beforeEach(() => {
     paintedSessionIds: {},
     shiftBySessionId: {},
     arrowsShownSessionIds: {},
+  });
+});
+
+/** Task #194: a key sent into a waiting question takes it over from Chat, which can no longer know what the dialog holds. */
+describe('QuickKeyBar with a question waiting', () => {
+  const PROMPT_ID = `${SESSION_ID}:tool-1`;
+
+  function handedToTerminal(): boolean {
+    return selectQuestionRound(useQuestionRoundStore.getState(), PROMPT_ID).handedToTerminal;
+  }
+
+  beforeEach(() => {
+    useQuestionRoundStore.getState().reset();
+    useActivityStore.getState().registerSession(SESSION_ID, 'task-1', 'project-1');
+    useActivityStore.getState().applyActivityEvent({
+      kind: 'activity',
+      sessionId: SESSION_ID,
+      taskId: 'task-1',
+      payload: { type: 'permission', promptId: PROMPT_ID, pending: true },
+    });
+  });
+
+  afterEach(() => {
+    useActivityStore.getState().reset();
+  });
+
+  it('takes it over on a key that is sent, and not on one that only changes the bar', async () => {
+    await renderBar();
+    await fireEvent.press(screen.getByTestId('quick-key-shift'));
+    await fireEvent.press(screen.getByTestId('quick-key-arrows'));
+    expect(handedToTerminal()).toBe(false);
+    await fireEvent.press(screen.getByTestId('quick-key-down'));
+    expect(handedToTerminal()).toBe(true);
   });
 });
 

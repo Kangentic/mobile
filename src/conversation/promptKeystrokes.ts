@@ -69,3 +69,76 @@ export function askUserQuestionOptionKeystrokes(optionIndex: number): string {
   }
   return String(optionIndex + 1);
 }
+
+/** The one fact about a question that its keys depend on. */
+export interface QuestionKeyShape {
+  /** Several options may be picked, so a digit toggles instead of answering. */
+  multiSelect: boolean;
+}
+
+const LEFT_KEY = '\x1b[D';
+const RIGHT_KEY = '\x1b[C';
+const ENTER_KEY = '\r';
+/** "1. Submit answers" on the review page that ends a round of several questions. */
+const SUBMIT_ANSWERS_KEY = '1';
+
+/**
+ * How long to wait after one key is accepted before the next goes out.
+ * Separate writes with no gap lost keys; 5 to 80 ms apart all worked on an
+ * idle machine, so this leaves room for a busy one reading two writes as one.
+ */
+export const QUESTION_KEY_GAP_MS = 100;
+
+/**
+ * Every key that answers a whole AskUserQuestion call, in order. EACH ENTRY IS
+ * ITS OWN WRITE, `QUESTION_KEY_GAP_MS` apart: several keys in one write are
+ * ignored completely.
+ *
+ * `picks` holds the picked option indexes of each question. Throws a
+ * RangeError when a question has none: an empty several-picks question submits
+ * as "Not answered", and a skipped one-pick would shift every later digit onto
+ * the wrong question.
+ *
+ * PROBED against Claude Code 2.1.358 in a scratch PTY, 2026-12-24, each answer
+ * read back from the session's own tool_result:
+ *
+ * - One question, one pick: the digit answers and closes the dialog.
+ * - One question, several picks: each digit toggles, Right goes to Submit, and
+ *   ENTER submits. `1` there would toggle option 1 instead.
+ * - Several questions: a digit answers a one-pick question and moves on; in a
+ *   several-picks one digits toggle and Right moves on, also when it is the
+ *   last. A review page follows, where `1` submits and `2` cancels.
+ * - Left goes back one question and stops at the first, and a one-pick question
+ *   answered again is overwritten. So a round starts with one Left per question,
+ *   and does not depend on where the desktop left the dialog.
+ * - A several-picks question keeps its toggles when it is left and returned to,
+ *   so the same keys sent twice turn the options back off. Never resend one.
+ *
+ * This function's own output was then run through the same PTY, at the gap
+ * above: every shape, several picks first, middle, last and alone, and with the
+ * dialog already on question 2 or on the review page. All 11 came back with the
+ * picks that went in. The one place the keys do NOT work is a dialog whose
+ * "Type something else" field has the focus: the digits are typed into it, Left
+ * only moves the text cursor, and the dialog stays open. That takes someone at
+ * the desktop to do, or in the phone's Terminal, which hands the question over
+ * (`noteTypedInTerminal`).
+ */
+export function questionRoundKeystrokes(questions: readonly QuestionKeyShape[], picks: readonly (readonly number[])[]): string[] {
+  const answerKeys = questions.map((question, questionIndex) => {
+    const optionIndexes = [...(picks[questionIndex] ?? [])].sort((first, second) => first - second);
+    if (optionIndexes.length === 0 || (!question.multiSelect && optionIndexes.length > 1)) {
+      throw new RangeError(`question ${questionIndex} has ${optionIndexes.length} picks`);
+    }
+    return optionIndexes.map(askUserQuestionOptionKeystrokes);
+  });
+  if (questions.length === 1) {
+    return questions[0].multiSelect ? [...answerKeys[0], RIGHT_KEY, ENTER_KEY] : answerKeys[0];
+  }
+  return [
+    ...questions.map(() => LEFT_KEY),
+    ...questions.flatMap((question, questionIndex) =>
+      question.multiSelect ? [...answerKeys[questionIndex], RIGHT_KEY] : answerKeys[questionIndex],
+    ),
+    SUBMIT_ANSWERS_KEY,
+  ];
+}

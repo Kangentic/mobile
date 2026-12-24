@@ -1,6 +1,7 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { StyleSheet, TextInput, type TextInputInstance } from 'react-native';
 import { writeTerminal } from '@/connection/actions';
+import { noteTypedInTerminal } from '@/connection/questionActions';
 
 export interface DirectKeyInputHandle {
   /** Raise the soft keyboard if hidden, dismiss it if showing. */
@@ -59,6 +60,7 @@ export const DirectKeyInput = forwardRef<DirectKeyInputHandle, DirectKeyInputPro
   const sendToPty = useCallback(
     (data: string) => {
       if (data.length === 0 || !inputEnabledRef.current) return;
+      noteTypedInTerminal(sessionId);
       void writeTerminal(sessionId, data).catch(() => undefined);
     },
     [sessionId],

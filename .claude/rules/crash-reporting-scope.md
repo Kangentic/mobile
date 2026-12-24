@@ -79,8 +79,9 @@ scrubber is therefore a second line of defence, never the control itself.
   `task-issue-open`; the Artifacts sheet reports as `task-artifact-open` too, the Issues sheet and
   a card's issue pill as `task-issue-open`, and the Move sheet as `task-move`), the Devices unpair,
   FileDiff, and `settingsStore.readSetting` (its import graph reaches a dozen test files; do it
-  once a shared vitest mock for the door exists). `usePromptAnswer` matches on message text today
-  and needs a typed stale-prompt error at the verb layer, not a door call.
+  once a shared vitest mock for the door exists). A prompt answer that
+  fails is not a site: the card says so, and a stale prompt is recognised at the verb layer
+  (`isStalePromptRefusal`, by message text until the desktop sends a code for it).
 - **Every privacy control is set at its source, not in `beforeSend`.** Turning a capture off
   means removing the integration or disabling the feature in `Sentry.init()`. Specifically:
   no screenshots, no view hierarchy, no console breadcrumbs, no network (`xhr`/`fetch`)

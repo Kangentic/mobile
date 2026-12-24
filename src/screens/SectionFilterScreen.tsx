@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Check, Clock } from 'lucide-react-native';
-import { AgentStatusIcon, Button, PausedMark, Stack, Text, sheetRowSurface, useTheme } from '@/components';
+import { AgentStatusIcon, Button, Checkbox, PausedMark, Stack, Text, sheetRowSurface, useTheme } from '@/components';
 import { useActivityStore } from '@/state/activityStore';
 import { useBoardStore } from '@/state/boardStore';
 import { useSettingsStore } from '@/state/settingsStore';
@@ -14,8 +14,6 @@ import { FEED_SECTION_DISPLAY_TITLES, countFeedSectionsByTitle } from './home/fe
  */
 const ROW_HEIGHT = 48;
 const GLYPH_SIZE = 16;
-const CHECKBOX_SIZE = 22;
-const CHECKBOX_RADIUS = 6;
 
 /**
  * Which of the Agents feed's four sections show, as a native form sheet route
@@ -146,25 +144,6 @@ function SectionRow({
   );
 }
 
-/** Material's checkbox: an outlined square, filled in the accent with a check when ticked. Presentational; the row owns the role and the tap. */
-function Checkbox({ checked, testID }: { checked: boolean; testID: string }): React.JSX.Element {
-  const theme = useTheme();
-  return (
-    <View
-      testID={testID}
-      style={[
-        styles.checkbox,
-        {
-          borderColor: checked ? theme.colors.accent : theme.colors.textMuted,
-          backgroundColor: checked ? theme.colors.accent : 'transparent',
-        },
-      ]}
-    >
-      {checked ? <Check size={15} color={theme.colors.onAccent} strokeWidth={3.2} /> : null}
-    </View>
-  );
-}
-
 /**
  * The glyph each section's cards or session header wear, so the row says what
  * it would hide. Drawn still: this is a legend, not a live session, and a
@@ -208,13 +187,5 @@ const styles = StyleSheet.create({
   trailingCheck: {
     width: 20,
     alignItems: 'center',
-  },
-  checkbox: {
-    width: CHECKBOX_SIZE,
-    height: CHECKBOX_SIZE,
-    borderRadius: CHECKBOX_RADIUS,
-    borderWidth: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
 });

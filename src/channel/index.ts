@@ -115,7 +115,10 @@ export { FeedRouter } from './feedRouter';
 export {
   VerbClient,
   CapabilityError,
+  UnreadableReplyError,
+  isDesktopRefusal,
   isNotGrantedRefusal,
+  isStalePromptRefusal,
   unsavedWorkRefusal,
   type ReadDiffFileListInput,
   type ReadDiffFileContentInput,

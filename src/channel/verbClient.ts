@@ -137,6 +137,28 @@ export class CapabilityError extends Error {
 }
 
 /**
+ * The desktop accepted the request and the phone could not read its reply. Its
+ * own class because the work WAS done, where every other CapabilityError is a
+ * refusal and did nothing: a caller that must not repeat itself has to tell
+ * them apart (`isDesktopRefusal`). The name stays the parent's, which is what
+ * the handled-error door tags and groups by.
+ */
+export class UnreadableReplyError extends CapabilityError {}
+
+/** Whether the desktop turned the request down, so nothing it asked for happened. */
+export function isDesktopRefusal(error: unknown): error is CapabilityError {
+  return error instanceof CapabilityError && !(error instanceof UnreadableReplyError);
+}
+
+/** The desktop's two refusals of an answer to a prompt that is no longer open. It sends no code for them, so this reads the text. */
+const STALE_PROMPT_MESSAGE_PATTERN = /does not match|No permission prompt/i;
+
+/** Whether an answer was refused because its prompt was already resolved: answered on the desktop, or superseded. */
+export function isStalePromptRefusal(error: unknown): boolean {
+  return STALE_PROMPT_MESSAGE_PATTERN.test(error instanceof Error ? error.message : String(error));
+}
+
+/**
  * Whether `error` is the desktop's refusal of a verb this phone's grant does
  * not include (protocol 0.33.0's `not-granted`). It is an answer, not a
  * failure: the person narrowed the phone on the desktop, likely a moment
@@ -252,7 +274,7 @@ export class VerbClient {
   async readProjectList(): Promise<ReadBoardProjectListResponsePayload> {
     const response = await this.requireOk('read-board', {});
     const parsed = this.parsePayload('read-board', response, parseReadBoardResponsePayload);
-    if (!('projects' in parsed)) throw new CapabilityError('read-board', 'Expected a project list, received a board snapshot');
+    if (!('projects' in parsed)) throw new UnreadableReplyError('read-board', 'Expected a project list, received a board snapshot');
     return parsed;
   }
 
@@ -269,7 +291,7 @@ export class VerbClient {
     // elimination - which is what stops the next response shape added to this
     // union from silently passing through here as a snapshot.
     if (!('columns' in parsed)) {
-      throw new CapabilityError('read-board', 'Expected a board snapshot, received a different read-board response');
+      throw new UnreadableReplyError('read-board', 'Expected a board snapshot, received a different read-board response');
     }
     return parsed;
   }
@@ -301,7 +323,7 @@ export class VerbClient {
     // rejects the request outright, so this narrowing only has to catch the
     // shapes a 0.10.0 desktop can legitimately return.
     if (!('archivedTasks' in parsed)) {
-      throw new CapabilityError('read-board', 'Expected an archived page, received a different read-board response');
+      throw new UnreadableReplyError('read-board', 'Expected an archived page, received a different read-board response');
     }
     return parsed;
   }
@@ -314,7 +336,7 @@ export class VerbClient {
       ...(input.scope ? { scope: input.scope } : {}),
     });
     const parsed = this.parsePayload('read-diff', response, parseReadDiffResponsePayload);
-    if (!('files' in parsed)) throw new CapabilityError('read-diff', 'Expected a diff file list, received file content');
+    if (!('files' in parsed)) throw new UnreadableReplyError('read-diff', 'Expected a diff file list, received file content');
     return parsed;
   }
 
@@ -327,7 +349,7 @@ export class VerbClient {
       ...(input.scope ? { scope: input.scope } : {}),
     });
     const parsed = this.parsePayload('read-diff', response, parseReadDiffResponsePayload);
-    if ('files' in parsed) throw new CapabilityError('read-diff', 'Expected file content, received a diff file list');
+    if ('files' in parsed) throw new UnreadableReplyError('read-diff', 'Expected file content, received a diff file list');
     return parsed;
   }
 
@@ -634,11 +656,11 @@ export class VerbClient {
     response: CapabilityResponseMessage,
     parse: (payload: JsonValue) => Parsed,
   ): Parsed {
-    if (response.payload === undefined) throw new CapabilityError(verb, `The ${verb} response carried no payload`);
+    if (response.payload === undefined) throw new UnreadableReplyError(verb, `The ${verb} response carried no payload`);
     try {
       return parse(response.payload);
     } catch (error) {
-      throw new CapabilityError(verb, error instanceof Error ? error.message : String(error));
+      throw new UnreadableReplyError(verb, error instanceof Error ? error.message : String(error));
     }
   }
 }
