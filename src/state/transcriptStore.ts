@@ -45,8 +45,9 @@ export interface TranscriptSessionState {
   /**
    * Set when a delta arrived that this window cannot apply (a gap past the
    * window end, a uuid conflict, a reset signal, or a delta seen before
-   * any window). The screen re-requests the newest window when it sees
-   * this; deltas keep being tracked meanwhile.
+   * any window), or when the window outlived its connection
+   * (`markWindowsBehind`). The screen re-requests the newest window when it
+   * sees this; deltas keep being tracked meanwhile.
    */
   needsTailFetch: boolean;
 }
@@ -58,8 +59,10 @@ interface TranscriptStoreState {
   retainSession: (sessionId: string) => void;
   releaseSession: (sessionId: string) => void;
   shedBackgroundTranscripts: () => void;
+  markWindowsBehind: () => void;
   applyTranscript: (event: TranscriptEvent) => void;
   applyWindow: (sessionId: string, window: TranscriptWindowResponsePayload) => void;
+  applyOlderPage: (sessionId: string, page: TranscriptWindowResponsePayload) => void;
   reset: () => void;
 }
 
@@ -106,7 +109,7 @@ export const useTranscriptStore = create<TranscriptStoreState>((set, get) => ({
    * an OS memory warning - see `src/observability/memoryPressure.ts`.
    *
    * Worth doing even though the cap is only three: a transcript's ENTRY count
-   * is uncapped. `applyWindow`'s older-page branch prepends and never trims,
+   * is uncapped. `applyOlderPage` prepends and never trims,
    * and `applyTranscript` pushes tail entries and never trims, so a long
    * scrolled-back session holds an arbitrary number of entries carrying full
    * tool inputs and results. Three of those is not a small number.
@@ -124,13 +127,13 @@ export const useTranscriptStore = create<TranscriptStoreState>((set, get) => ({
    * away on arrival. The pane stayed blank for the life of the process while
    * the agent went on streaming into a store that was discarding it.
    *
-   * So the entries go and the claim stays. `needsTailFetch` is the existing
-   * self-heal signal `ConversationTab` already watches, so a mounted pane
-   * refetches one BOUNDED window in place of the unbounded scrolled-back
-   * accumulation this exists to release - which is the saving, not a
-   * concession to it. Idempotent: re-running over an already-emptied session
-   * produces the same state, and with one or zero retained sessions it does
-   * nothing.
+   * So the entries go and the claim stays. `needsTailFetch` is the signal
+   * `useTranscriptTail` watches from the pane, not from the feed inside it, so
+   * a mounted pane refetches one BOUNDED window in place of the unbounded
+   * scrolled-back accumulation this exists to release - which is the saving,
+   * not a concession to it. Idempotent: re-running over an already-emptied
+   * session produces the same state, and with one or zero retained sessions it
+   * does nothing.
    */
   shedBackgroundTranscripts: () =>
     set((state) => {
@@ -167,6 +170,30 @@ export const useTranscriptStore = create<TranscriptStoreState>((set, get) => ({
       // object regardless would re-render every transcript consumer for a
       // no-op, several times a session.
       if (!shedAnySession) return state;
+      return { bySessionId };
+    }),
+
+  /**
+   * A new session with the desktop was established, so every window held here
+   * was read on an earlier one and may be missing what happened in between. The
+   * desktop does not say: it counts the transcript as known when a phone
+   * subscribes, and sends only what changes after that. So Chat missed a turn
+   * that ended while the phone was away, and showed the gap only when the next
+   * change exposed it.
+   *
+   * The entries stay on screen, and the read that follows replaces or extends
+   * them (`applyWindow`). Not covered: a change that lands after that read and
+   * before the desktop has this phone subscribed again waits for the next one.
+   */
+  markWindowsBehind: () =>
+    set((state) => {
+      const heldIds = Object.keys(state.bySessionId).filter((sessionId) => {
+        const session = state.bySessionId[sessionId];
+        return session.hasWindow && !session.needsTailFetch;
+      });
+      if (heldIds.length === 0) return state;
+      const bySessionId = { ...state.bySessionId };
+      for (const heldId of heldIds) bySessionId[heldId] = { ...bySessionId[heldId], needsTailFetch: true };
       return { bySessionId };
     }),
 
@@ -256,6 +283,10 @@ export const useTranscriptStore = create<TranscriptStoreState>((set, get) => ({
     });
   },
 
+  /**
+   * The NEWEST window: a first load, or a read again after a reset, a gap, a
+   * shed or a reconnect. A page of history goes through `applyOlderPage`.
+   */
   applyWindow: (sessionId, window) => {
     const state = get();
     if (!state.retainedSessionIds.includes(sessionId)) return;
@@ -264,29 +295,18 @@ export const useTranscriptStore = create<TranscriptStoreState>((set, get) => ({
     const windowEnd = window.startIndex + window.entries.length;
     const previousEnd = previous.startIndex + previous.entries.length;
 
-    // An older-history page that ends exactly where the current window
-    // starts extends it upward; anything else (first load, refetch after a
-    // reset/gap, revision moved) replaces the window wholesale.
-    const isOlderPage = previous.hasWindow && window.revision === previous.revision && windowEnd === previous.startIndex;
+    // A newer window that starts inside the held one, on the same entry, is the
+    // same conversation further on, so the older pages above it stay. Without
+    // them, someone who had scrolled back would lose their place on every
+    // return to the app (`markWindowsBehind`).
+    const overlapPosition = window.startIndex - previous.startIndex;
+    const overlappedEntry = overlapPosition > 0 ? previous.entries[overlapPosition] : undefined;
+    const keepsOlderPages = overlappedEntry !== undefined && overlappedEntry.uuid === window.entries[0]?.uuid;
+    const olderEntries = keepsOlderPages ? previous.entries.slice(0, overlapPosition) : [];
 
-    if (isOlderPage) {
-      set({
-        bySessionId: {
-          ...state.bySessionId,
-          [sessionId]: {
-            ...previous,
-            entries: [...window.entries, ...previous.entries],
-            startIndex: window.startIndex,
-            totalEntries: window.totalEntries,
-          },
-        },
-      });
-      return;
-    }
-
-    // Wholesale window: preserve identity for entries that were already
-    // loaded at the same absolute index so unchanged rows skip re-render.
-    const entries = window.entries.map((entry, position) => {
+    // Otherwise wholesale. Either way, preserve identity for entries that were
+    // already loaded at the same absolute index so unchanged rows skip re-render.
+    const newestEntries = window.entries.map((entry, position) => {
       const absoluteIndex = window.startIndex + position;
       const previousPosition = absoluteIndex - previous.startIndex;
       const previousEntry =
@@ -299,8 +319,8 @@ export const useTranscriptStore = create<TranscriptStoreState>((set, get) => ({
         ...state.bySessionId,
         [sessionId]: {
           hasWindow: true,
-          entries,
-          startIndex: window.startIndex,
+          entries: [...olderEntries, ...newestEntries],
+          startIndex: keepsOlderPages ? previous.startIndex : window.startIndex,
           totalEntries: window.totalEntries,
           revision: window.revision,
           tailRevision: windowEnd > previousEnd || !previous.hasWindow ? previous.tailRevision + 1 : previous.tailRevision,
@@ -309,6 +329,34 @@ export const useTranscriptStore = create<TranscriptStoreState>((set, get) => ({
       },
     });
   },
+
+  /**
+   * A page of history, read by `loadOlderTranscript`: it goes above the held
+   * window when it still ends where that window starts, and is dropped when the
+   * window moved while the page was on its way. The next scroll asks again.
+   *
+   * It says nothing about the newest entries, so `revision`, `totalEntries` and
+   * `needsTailFetch` stay as they were. The two revisions need not match: a
+   * delta can land while the page is on its way, and a window held across a
+   * reconnect is behind (`markWindowsBehind`). Taking such a page for a newer
+   * window left Chat on old history with nothing to correct it.
+   */
+  applyOlderPage: (sessionId, page) =>
+    set((state) => {
+      const held = state.bySessionId[sessionId];
+      if (held === undefined || !held.hasWindow) return state;
+      if (page.entries.length === 0 || page.startIndex + page.entries.length !== held.startIndex) return state;
+      return {
+        bySessionId: {
+          ...state.bySessionId,
+          [sessionId]: {
+            ...held,
+            entries: [...page.entries, ...held.entries],
+            startIndex: page.startIndex,
+          },
+        },
+      };
+    }),
 
   reset: () => set({ bySessionId: {}, retainedSessionIds: [] }),
 }));
@@ -320,6 +368,16 @@ export function selectTranscriptForSession(state: TranscriptStoreState, sessionI
 export function selectHasMoreHistory(state: TranscriptStoreState, sessionId: string): boolean {
   const session = state.bySessionId[sessionId];
   return session ? session.startIndex > 0 : false;
+}
+
+/**
+ * Whether a session on screen has no transcript window it can use, so the newest
+ * one has to be fetched (`useTranscriptTail`). No entry at all counts: that is a
+ * first fetch still on its way, or one that failed. A session nobody retains
+ * needs none, because `applyWindow` would throw the answer away.
+ */
+export function selectNeedsTranscriptTail(state: TranscriptStoreState, sessionId: string): boolean {
+  return state.retainedSessionIds.includes(sessionId) && (state.bySessionId[sessionId]?.needsTailFetch ?? true);
 }
 
 /** Which surface the Chat lens shows for a session. */

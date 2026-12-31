@@ -8,13 +8,11 @@ import { ConversationTab } from '@/screens/task/ConversationTab';
 import { useActivityStore } from '@/state/activityStore';
 import { useTranscriptStore } from '@/state/transcriptStore';
 import { appendChunk, resetTerminalFeed, retainTerminal } from '@/state/terminalFeed';
-import { loadOlderTranscript, loadTranscriptTail } from '@/connection/actions';
-import { useChannelStore } from '@/state/channelStore';
+import { loadOlderTranscript } from '@/connection/actions';
 
 jest.mock('@/connection/actions', () => ({
   sendUserMessage: jest.fn().mockResolvedValue(undefined),
   answerPermissionPrompt: jest.fn().mockResolvedValue(undefined),
-  loadTranscriptTail: jest.fn().mockResolvedValue(undefined),
   loadOlderTranscript: jest.fn().mockResolvedValue(undefined),
 }));
 
@@ -416,6 +414,38 @@ describe('ConversationTab - the end anchor lands after the mount', () => {
   });
 
   /**
+   * The Chat lens has a taller composer than the Terminal lens, so opening Chat
+   * makes a list that has already settled shorter, with no change of content.
+   * On a release build that left the newest message cut off on most opens.
+   */
+  it('scrolls to the end when the list itself gets shorter', async () => {
+    await settleRender();
+
+    await fireEvent(screen.getByTestId('conversation-list'), 'layout', {
+      nativeEvent: { layout: { x: 0, y: 0, width: 400, height: 542 } },
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(32);
+    });
+
+    expect(mockNativeScrollToEnd).toHaveBeenCalledTimes(2);
+    expect(mockNativeScrollToEnd).toHaveBeenLastCalledWith({ animated: false });
+  });
+
+  it('leaves a reader who has dragged where they are when the list gets shorter', async () => {
+    await settleRender();
+    const list = screen.getByTestId('conversation-list');
+
+    await fireEvent(list, 'scrollBeginDrag');
+    await fireEvent(list, 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 400, height: 542 } } });
+    await act(async () => {
+      jest.advanceTimersByTime(32);
+    });
+
+    expect(mockNativeScrollToEnd).not.toHaveBeenCalled();
+  });
+
+  /**
    * Mutation that reddens this: make `jumpToLatest` in ConversationTab.tsx call
    * `scrollFeedToEnd(listRef.current)` directly (imported from
    * '@/components/conversation/scrollFeedToEnd') instead of `anchorToEnd()`.
@@ -637,99 +667,5 @@ describe('ConversationTab - feed error boundary', () => {
 
     expect(screen.queryByTestId('feed-error')).toBeNull();
     expect(screen.getByTestId('conversation-list')).toBeTruthy();
-  });
-});
-
-/**
- * The self-heal's RETRY. A newest-window fetch that failed on an established
- * channel used to wait for the next change of the flag, the channel or the
- * session, none of which a failure causes: on a release build a cold-launch
- * notification tap left Chat on "Loading conversation..." for over a minute.
- * It now retries on a bounded budget (2 s, 5 s, 10 s), and stops the moment
- * the window lands.
- *
- * Mutation that reddens these: drop the retry from the effect's catch.
- */
-describe('ConversationTab - newest-window fetch retry', () => {
-  const tailFetch = loadTranscriptTail as jest.MockedFunction<typeof loadTranscriptTail>;
-
-  async function flushFetches(): Promise<void> {
-    await act(async () => {
-      await Promise.resolve();
-    });
-  }
-
-  async function advance(milliseconds: number): Promise<void> {
-    await act(async () => {
-      jest.advanceTimersByTime(milliseconds);
-    });
-    await flushFetches();
-  }
-
-  beforeEach(async () => {
-    jest.useFakeTimers();
-    seedStores();
-    // A window the store has flagged as unpatchable: the fetch is owed.
-    useTranscriptStore.setState((state) => ({
-      bySessionId: { 'sess-1': { ...state.bySessionId['sess-1'], needsTailFetch: true } },
-    }));
-    await act(() => {
-      useChannelStore.setState({ established: true });
-    });
-    tailFetch.mockReset();
-  });
-
-  afterEach(async () => {
-    await act(() => {
-      useChannelStore.getState().reset();
-    });
-    tailFetch.mockReset();
-    tailFetch.mockResolvedValue(undefined);
-    jest.useRealTimers();
-  });
-
-  it('retries a failed fetch until one lands, then stops', async () => {
-    tailFetch.mockRejectedValueOnce(new Error('capability timeout')).mockRejectedValueOnce(new Error('capability timeout'));
-    tailFetch.mockResolvedValue(undefined);
-    await renderTab();
-    await flushFetches();
-    expect(tailFetch).toHaveBeenCalledTimes(1);
-
-    await advance(2000);
-    expect(tailFetch).toHaveBeenCalledTimes(2);
-    await advance(5000);
-    expect(tailFetch).toHaveBeenCalledTimes(3);
-
-    // The third landed: no more attempts, however long the screen stays up.
-    await advance(30000);
-    expect(tailFetch).toHaveBeenCalledTimes(3);
-  });
-
-  it('gives up after three retries against a desktop that keeps failing', async () => {
-    tailFetch.mockRejectedValue(new Error('refused'));
-    await renderTab();
-    await flushFetches();
-    await advance(2000);
-    await advance(5000);
-    await advance(10000);
-    expect(tailFetch).toHaveBeenCalledTimes(4);
-
-    await advance(60000);
-    expect(tailFetch).toHaveBeenCalledTimes(4);
-  });
-
-  it('drops a pending retry once the window lands some other way', async () => {
-    tailFetch.mockRejectedValue(new Error('capability timeout'));
-    await renderTab();
-    await flushFetches();
-    expect(tailFetch).toHaveBeenCalledTimes(1);
-
-    await act(() => {
-      useTranscriptStore.setState((state) => ({
-        bySessionId: { 'sess-1': { ...state.bySessionId['sess-1'], needsTailFetch: false } },
-      }));
-    });
-    await advance(20000);
-    expect(tailFetch).toHaveBeenCalledTimes(1);
   });
 });

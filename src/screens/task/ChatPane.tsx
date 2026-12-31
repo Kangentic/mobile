@@ -6,13 +6,12 @@ import { getRetentionProbeVariant } from '@/devsupport/retentionProbe';
 import { selectChatLens, useTranscriptStore } from '@/state/transcriptStore';
 import { ConversationTab } from './ConversationTab';
 import { FeedErrorBoundary } from './FeedErrorBoundary';
+import { useTranscriptTail } from './useTranscriptTail';
 
 export interface ChatPaneProps {
   taskId: string;
   sessionId: string | null;
   projectId: string | null;
-  /** The task's agent name (board data), shown as the reading view's caption. Never gates behavior. */
-  agentLabel: string | null;
   /** The no-session line, when the screen has a better one than ConversationTab's default. */
   emptyMessage?: string;
 }
@@ -25,10 +24,13 @@ export interface ChatPaneProps {
  * cleaned live reading view derived from the terminal. One universal mental
  * model: Terminal = exact, Chat = readable.
  */
-export function ChatPane({ taskId, sessionId, projectId, agentLabel, emptyMessage }: ChatPaneProps): React.JSX.Element {
+export function ChatPane({ taskId, sessionId, projectId, emptyMessage }: ChatPaneProps): React.JSX.Element {
   // Shared with SessionScreen, which gates the terminal's clean feed on the
   // same answer. See `selectChatLens` for why they must not be two predicates.
   const chatLens = useTranscriptStore((state) => selectChatLens(state, sessionId));
+  // Here and not in ConversationTab, which is unmounted while the lens is
+  // 'loading': the one state that needs the fetch.
+  useTranscriptTail(sessionId);
 
   // Retention bisect: the floor. Reproduces the "ChatPane not rendered" arm.
   const probeVariant = getRetentionProbeVariant();
@@ -66,7 +68,7 @@ export function ChatPane({ taskId, sessionId, projectId, agentLabel, emptyMessag
   if (chatLens === 'reading-view') {
     return (
       <FeedErrorBoundary key={sessionId} boundary="reading-view-feed">
-        <ReadingViewFeed sessionId={sessionId} agentLabel={agentLabel} />
+        <ReadingViewFeed sessionId={sessionId} />
       </FeedErrorBoundary>
     );
   }

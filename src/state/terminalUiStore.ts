@@ -43,7 +43,7 @@ interface TerminalUiStoreState {
    * A one-shot request to flip the session's lens, raised by deep chat
    * content (the prompt cards' "Answer in terminal" escape hatch - the
    * agent-agnostic path for free-text and exotic prompt options).
-   * SessionScreen consumes and clears it.
+   * The screen that shows the session consumes and clears it.
    */
   requestedModeBySessionId: Record<string, 'terminal' | 'chat'>;
   /**

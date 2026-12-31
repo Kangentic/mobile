@@ -32,6 +32,7 @@ import { SessionInputBar } from '../task/SessionInputBar';
 import type { SessionMode } from '../task/SessionModeToggle';
 import { grantedSessionMode } from '../task/sessionModes';
 import { TerminalTab } from '../task/TerminalTab';
+import { useRequestedLensMode } from '../task/useRequestedLensMode';
 import { commandTerminalTone } from './terminalDisplay';
 
 /**
@@ -69,8 +70,8 @@ function nonEmpty(value: string | undefined): string | null {
 
 /**
  * An open Command Terminal (design changes 4 and 6, decisions C2, E1, F1, G1):
- * the same three lenses as a task's session, Terminal first, Chat as the
- * reading view, and Changes as the PROJECT FOLDER's diff, under a header with
+ * the same three lenses as a task's session, Terminal first, Chat as its
+ * conversation, and Changes as the PROJECT FOLDER's diff, under a header with
  * the terminal's mark and name, the "Command Terminal" pill once the terminal
  * has a name of its own, and the desktop's round Stop.
  *
@@ -225,6 +226,7 @@ export function CommandTerminalScreen(): React.JSX.Element {
   const streamGranted = useGranted('read-stream');
   const diffGranted = useGranted('read-diff');
   const mode = grantedSessionMode(chosenMode, { stream: streamGranted, diff: diffGranted });
+  useRequestedLensMode(boundSessionId, setMode);
   const outputOff = !streamGranted && !diffGranted;
   const terminalInputGranted = useGranted('interactive-terminal');
   const stopGranted = useGranted('command-terminal');
@@ -261,6 +263,7 @@ export function CommandTerminalScreen(): React.JSX.Element {
                 sessionId={boundSessionId}
                 active={mode === 'terminal'}
                 cleanFeedEnabled={chatFallbackActive}
+                readingViewShown={chatFallbackActive && mode === 'chat'}
                 inputEnabled={inputEnabled && terminalInputGranted}
                 emptyMessage=""
               />
@@ -272,9 +275,10 @@ export function CommandTerminalScreen(): React.JSX.Element {
               importantForAccessibility={mode === 'chat' ? 'auto' : 'no-hide-descendants'}
               testID="command-terminal-pane-chat"
             >
-              {/* No task: a Command Terminal has no transcript record, so the
-                  Chat lens settles on the reading view of its live terminal. */}
-              <ChatPane taskId="" sessionId={boundSessionId} projectId={projectId} agentLabel={null} />
+              {/* No task, but the desktop serves the terminal's conversation by
+                  its session. An agent with no transcript, or a desktop that
+                  sends none for a terminal, gets the reading view. */}
+              <ChatPane taskId="" sessionId={boundSessionId} projectId={projectId} />
             </View>
             <View
               style={[styles.pane, mode === 'changes' ? styles.paneVisible : styles.paneHidden]}

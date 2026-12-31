@@ -39,7 +39,8 @@ export interface TerminalPaneProps {
    * WebView stops repainting: live writes are skipped (the terminalFeed ring
    * keeps buffering independently), so a hidden terminal never composites the
    * stream off-screen. On becoming visible again the pane re-seeds from the
-   * ring to catch up.
+   * ring to catch up. The one exception is the text parser, which
+   * readingViewShown keeps fed.
    */
   isActive: boolean;
   /**
@@ -49,6 +50,12 @@ export interface TerminalPaneProps {
    * flip re-inits the terminal with the flag.
    */
   cleanFeedEnabled?: boolean;
+  /**
+   * True while Chat is the visible lens and shows the reading view. Live
+   * output then goes on to the clean feed's parser, and to nothing else: the
+   * terminal itself stays paused (see isActive). Off by default.
+   */
+  readingViewShown?: boolean;
   /**
    * False while the screen's footer is in a state the Terminal lens is never
    * read in (the swap veil's switcher-only phase drops the quick-key row, so
@@ -222,6 +229,7 @@ export function TerminalPane({
   sessionId,
   isActive,
   cleanFeedEnabled = false,
+  readingViewShown = false,
   fitLayoutIsReference = true,
   inputEnabled = true,
 }: TerminalPaneProps): React.JSX.Element {
@@ -294,6 +302,11 @@ export function TerminalPane({
   // Read inside the live-feed listener so pausing takes effect without
   // re-subscribing the feed on every tab switch.
   const isActiveRef = useRef(isActive);
+  const readingViewShownRef = useRef(readingViewShown);
+  // The clean-feed flag of the last render the swap effect ran for, so a flip
+  // posts one init. Only that effect writes it. The lens effect reads it to see
+  // the flip coming and leave the init to it, so it must stay declared above.
+  const previousCleanFeedRef = useRef(cleanFeedEnabled);
   // Font size lives in refs, not state: nothing renders from it (the WebView
   // owns the glyphs), and a re-render per pinch frame would be pure waste.
   const fontSizePxRef = useRef(DEFAULT_TERMINAL_FONT_SIZE_PX);
@@ -721,7 +734,8 @@ export function TerminalPane({
   const flushPendingChunks = useCallback(() => {
     const joinedData = pendingChunksRef.current.join('');
     pendingChunksRef.current = [];
-    if (joinedData.length > 0) postToTerminal({ type: 'write', data: joinedData });
+    if (joinedData.length === 0) return;
+    postToTerminal({ type: isActiveRef.current ? 'write' : 'clean-write', data: joinedData });
   }, [postToTerminal]);
 
   const clearFlushTimer = useCallback(() => {
@@ -745,7 +759,8 @@ export function TerminalPane({
     const unsubscribe = subscribeChunks(sessionId, (event) => {
       // Paused (tab not visible): the ring keeps every byte; drop the render
       // work and re-seed from the ring when the tab becomes visible again.
-      if (!isActiveRef.current) return;
+      // Unless Chat is reading this page's text, which has to stay live.
+      if (!isActiveRef.current && !readingViewShownRef.current) return;
       if (event.kind === 'dims') {
         // The desktop's authoritative grid (snapshot or a desktop refit).
         // Adopt it and re-fit the whole frame to screen - this is READ-ONLY;
@@ -828,15 +843,23 @@ export function TerminalPane({
   // WebView jumps straight to the latest frame it missed while paused. Through
   // the hold: a pane that swapped sessions while hidden must not come back to
   // an empty successor grid.
+  //
+  // The reading view re-seeds the same way when it opens on a page that missed
+  // output (from Changes). From the Terminal lens the page is already current,
+  // and when the parser turns on with it, the clean-feed flip below re-seeds.
   useEffect(() => {
     const wasActive = isActiveRef.current;
+    const wasFed = wasActive || readingViewShownRef.current;
     isActiveRef.current = isActive;
-    if (isActive && !wasActive && terminalReady) {
+    readingViewShownRef.current = readingViewShown;
+    if (!terminalReady) return;
+    const parserFlipped = previousCleanFeedRef.current !== cleanFeedEnabled;
+    if ((isActive && !wasActive) || (readingViewShown && !wasFed && !parserFlipped)) {
       pendingChunksRef.current = [];
       clearFlushTimer();
       postInitOrHold('reactivate');
     }
-  }, [isActive, terminalReady, postInitOrHold, clearFlushTimer]);
+  }, [isActive, readingViewShown, cleanFeedEnabled, terminalReady, postInitOrHold, clearFlushTimer]);
 
   // Coming back from the background can leave the mirror with holes: the
   // WebView survives (no 'ready', so nothing re-inits) but its renderer has
@@ -892,7 +915,6 @@ export function TerminalPane({
   // frame on screen and an empty ring, the deferred init carries the flag
   // when it lands, so the parser still comes up in the right mode.
   const previousSessionIdRef = useRef(sessionId);
-  const previousCleanFeedRef = useRef(cleanFeedEnabled);
   useEffect(() => {
     const sessionChanged = previousSessionIdRef.current !== sessionId;
     const cleanFeedChanged = previousCleanFeedRef.current !== cleanFeedEnabled;

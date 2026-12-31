@@ -281,6 +281,32 @@ describe('CompletedTaskScreen', () => {
     expect(retainCallOrder).toBeLessThan(fetchCallOrder);
   });
 
+  /**
+   * With no ChatPane here, nothing else asks again (task #195).
+   *
+   * Mutation that reddens this: delete the `useTranscriptTail` call from
+   * CompletedTaskScreen.
+   */
+  it('asks for the conversation again when the first fetch fails', async () => {
+    jest.useFakeTimers();
+    try {
+      mockLoadTranscriptTail.mockReset().mockRejectedValue(new Error('timed out'));
+      seedArchived('project-1', taskFixture(), summaryFixture({ sessionId: 'sess-summary-1' }));
+      await renderCompletedTask();
+      await act(async () => {});
+      const callsOnOpen = mockLoadTranscriptTail.mock.calls.length;
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3_000);
+      });
+
+      expect(mockLoadTranscriptTail.mock.calls.length).toBeGreaterThan(callsOnOpen);
+      expect(mockLoadTranscriptTail).toHaveBeenLastCalledWith('sess-summary-1');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('shows the not-found empty state when the task id has no archived match', async () => {
     mockParams = { taskId: 'ghost-task', projectId: 'project-1' };
     await renderCompletedTask();

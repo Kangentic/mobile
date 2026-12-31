@@ -26,11 +26,10 @@ import {
   type ConversationCell,
   type PendingPromptDescriptor,
 } from '@/conversation/transcriptCells';
-import { loadOlderTranscript, loadTranscriptTail } from '@/connection/actions';
+import { loadOlderTranscript } from '@/connection/actions';
 import { getRetentionProbeVariant } from '@/devsupport/retentionProbe';
 import { getBufferedData, subscribeChunks } from '@/state/terminalFeed';
 import { useActivityStore } from '@/state/activityStore';
-import { useChannelStore } from '@/state/channelStore';
 import { useTranscriptStore } from '@/state/transcriptStore';
 import { createLiveTailBuffer, type LiveTailBuffer } from '@/terminal/liveTail';
 import { FeedErrorBoundary } from './FeedErrorBoundary';
@@ -48,14 +47,6 @@ const LIVE_TAIL_FLUSH_INTERVAL_MS = 250;
 const JUMP_TO_LATEST_THRESHOLD_PX = 600;
 /** How close to the top of the loaded window a scroll gets before the next older page is fetched. */
 const PAGE_OLDER_THRESHOLD_PX = 1200;
-/**
- * Waits before each retry of a failed newest-window fetch; the length is the
- * retry budget. Chosen, not measured: past the capability timeout (10 s) a
- * stuck desktop has three more chances over ~17 s, which covers a bootstrap
- * or a rekey without polling a desktop that is genuinely refusing.
- */
-const TAIL_FETCH_RETRY_DELAYS_MS = [2000, 5000, 10000];
-
 // A stable identity (an inline object literal re-triggers FlashList layout
 // every render). `startRenderingFromBottom` is deliberately omitted: on a
 // transcript shorter than the viewport it makes FlashList v2 re-anchor to the
@@ -124,46 +115,8 @@ function ConversationFeed({ sessionId }: { sessionId: string }): React.JSX.Eleme
   const transcript = useTranscriptStore((state) => state.bySessionId[sessionId]);
   const entries = transcript?.entries ?? EMPTY_ENTRIES;
   const tailRevision = transcript?.tailRevision ?? 0;
-  const needsTailFetch = transcript?.needsTailFetch ?? false;
   const hasMoreHistory = (transcript?.startIndex ?? 0) > 0;
-  const established = useChannelStore((state) => state.established);
   const activityEntry = useActivityStore((state) => state.bySessionId[sessionId] ?? null);
-
-  // Self-heal: whenever the store flags that its window is missing or
-  // unpatchable (reset signal, delta gap, delta before any window) and the
-  // channel is up, re-fetch the newest window. openSessionScreen does the
-  // first fetch; this covers reconnects and mid-stream resets.
-  //
-  // A failed fetch RETRIES, a bounded number of times. It used to wait for
-  // the next change of the flag, the channel or the session, and a fetch that
-  // fails on an already-established channel changes none of them. Observed
-  // on a release build (2026-10-03): a cold-launch notification tap opened
-  // Chat before the connection existed, and Chat sat on "Loading
-  // conversation..." for over a minute until the desktop happened to bind a
-  // new session; a failed fetch with no retry is the likely mechanism (read
-  // from this effect, not reproduced on demand). The retries live in this
-  // effect's closure, so a landed window (the flag clears), a dropped channel
-  // or a session swap cancels them through the cleanup.
-  useEffect(() => {
-    if (!needsTailFetch || !established) return;
-    let cancelled = false;
-    let retryTimer: ReturnType<typeof setTimeout> | null = null;
-    const fetchTail = (retryIndex: number): void => {
-      void loadTranscriptTail(sessionId).catch(() => {
-        if (cancelled) return;
-        const retryDelayMs = TAIL_FETCH_RETRY_DELAYS_MS[retryIndex];
-        // Out of retries: the flag stays set, and the next established,
-        // flag or session change starts a fresh budget.
-        if (retryDelayMs === undefined) return;
-        retryTimer = setTimeout(() => fetchTail(retryIndex + 1), retryDelayMs);
-      });
-    };
-    fetchTail(0);
-    return () => {
-      cancelled = true;
-      if (retryTimer !== null) clearTimeout(retryTimer);
-    };
-  }, [needsTailFetch, established, sessionId]);
 
   /**
    * The list opens anchored at the newest message, so it begins life inside
@@ -426,6 +379,19 @@ function ConversationFeed({ sessionId }: { sessionId: string }): React.JSX.Eleme
     scheduleReveal();
   }, [anchorToEnd, cells.length, scheduleReveal]);
 
+  /**
+   * The list's own height moves the end as well, with no change of content. The
+   * feed settles while the Terminal lens is still showing, and opening Chat then
+   * brings a taller composer: measured on a release build, the list went from
+   * 595 to 542 points and the newest message was left cut off under it. FlashList
+   * corrects that itself only when a scroll event came in since its last
+   * correction (`useBoundDetection`), so it did on some opens and not on others.
+   */
+  const onListLayout = useCallback(() => {
+    if (userTookOverScrollRef.current || cells.length === 0) return;
+    anchorToEnd();
+  }, [anchorToEnd, cells.length]);
+
   // Hands the feed back to the anchor. The native scroll aims at the content
   // height as estimated, so it can land short of an unmeasured bottom, and only
   // the anchor corrects that as the size settles. The next drag takes it back.
@@ -455,6 +421,7 @@ function ConversationFeed({ sessionId }: { sessionId: string }): React.JSX.Eleme
         onScrollBeginDrag={onScrollBeginDrag}
         scrollEventThrottle={64}
         onContentSizeChange={onContentSizeChange}
+        onLayout={onListLayout}
         drawDistance={revealed ? RESTING_DRAW_DISTANCE : SETTLING_DRAW_DISTANCE}
         maintainVisibleContentPosition={MAINTAIN_VISIBLE_CONTENT_POSITION}
         // The composer sits on this same screen, so the keyboard is routinely

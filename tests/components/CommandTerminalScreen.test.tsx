@@ -626,8 +626,9 @@ describe('CommandTerminalScreen', () => {
       await renderScreen();
 
       expect(mockTerminalTabProps.current?.active).toBe(true);
-      // A terminal has no task: the chat lens settles on the reading view and
-      // Changes is the PROJECT folder's diff.
+      // A terminal has no task: Chat reads the conversation by session alone
+      // (CommandTerminalScreen.chat.test.tsx), and Changes is the PROJECT
+      // folder's diff.
       expect(mockChatPaneProps.current).toEqual(expect.objectContaining({ taskId: '', sessionId: SESSION_ID, projectId: PROJECT_ID }));
       expect(mockChangesTabProps.current).toEqual(expect.objectContaining({ taskId: null, projectId: PROJECT_ID, isActive: false }));
     });

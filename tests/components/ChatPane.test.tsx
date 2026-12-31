@@ -1,7 +1,11 @@
 import React from 'react';
 import { act, render, screen } from '@testing-library/react-native';
+import type { TranscriptEntryWire } from '@kangentic/protocol';
 import { ThemeProvider } from '@/components';
+import { loadTranscriptTail } from '@/connection/actions';
 import { ChatPane } from '@/screens/task/ChatPane';
+import { useBoardStore } from '@/state/boardStore';
+import { useChannelStore } from '@/state/channelStore';
 import { useReadingViewStore } from '@/state/readingViewStore';
 import { useTranscriptStore } from '@/state/transcriptStore';
 
@@ -81,7 +85,7 @@ function seedTranscript(sessionId: string, totalEntries: number): void {
 function paneElement(sessionId: string | null, emptyMessage?: string): React.ReactElement {
   return (
     <ThemeProvider>
-      <ChatPane taskId="task-1" sessionId={sessionId} projectId="project-1" agentLabel="codex" emptyMessage={emptyMessage} />
+      <ChatPane taskId="task-1" sessionId={sessionId} projectId="project-1" emptyMessage={emptyMessage} />
     </ThemeProvider>
   );
 }
@@ -108,7 +112,7 @@ describe('ChatPane lens selection', () => {
     seedTranscript('sess-1', 1);
     await renderPane('sess-1');
     expect(screen.getByText('Structured entry')).toBeTruthy();
-    expect(screen.queryByTestId('reading-view-caption')).toBeNull();
+    expect(screen.queryByTestId('reading-view')).toBeNull();
   });
 
   it('renders the reading view for a loaded-but-empty transcript', async () => {
@@ -117,8 +121,8 @@ describe('ChatPane lens selection', () => {
       useReadingViewStore.getState().applyCleanLines('sess-1', ['Refactoring invoice.ts'], false);
     });
     await renderPane('sess-1');
-    expect(screen.getByTestId('reading-view-caption')).toBeTruthy();
-    expect(screen.getByText(/codex session/)).toBeTruthy();
+    expect(screen.getByTestId('reading-view')).toBeTruthy();
+    expect(screen.getByText('Refactoring invoice.ts')).toBeTruthy();
   });
 
   /**
@@ -162,7 +166,7 @@ describe('ChatPane lens selection', () => {
       retainedSessionIds: ['sess-1'],
     });
     await renderPane('sess-1');
-    expect(screen.getByTestId('reading-view-caption')).toBeTruthy();
+    expect(screen.getByTestId('reading-view')).toBeTruthy();
     expect(screen.queryByTestId('chat-pane-loading')).toBeNull();
   });
 
@@ -246,10 +250,355 @@ describe('ChatPane lens selection', () => {
       await rerenderPane('sess-2');
 
       expect(screen.queryByTestId('feed-error')).toBeNull();
-      expect(screen.getByTestId('reading-view-caption')).toBeTruthy();
+      expect(screen.getByTestId('reading-view')).toBeTruthy();
     } finally {
       mockReadingViewFailure.error = null;
       consoleError.mockRestore();
     }
+  });
+});
+
+/**
+ * The newest window is fetched again whenever the store has none it can use,
+ * and the fetch belongs to the PANE. It lived in the conversation feed once,
+ * which is unmounted for as long as the pane says "Loading conversation...", so
+ * a `reset` or a first fetch that failed left Chat there for good.
+ *
+ * Seen failing with the effect in ConversationTab: the reset, the failed first
+ * fetch and the dropped window each made no fetch at all.
+ */
+describe('ChatPane - fetching the newest window', () => {
+  const SESSION_ID = 'sess-1';
+  const tailFetch = loadTranscriptTail as jest.MockedFunction<typeof loadTranscriptTail>;
+
+  function userEntry(uuid: string, text: string): TranscriptEntryWire {
+    return { kind: 'user', uuid, ts: 1, text };
+  }
+
+  function landWindow(revision: number, entries: TranscriptEntryWire[]): void {
+    useTranscriptStore.getState().applyWindow(SESSION_ID, { revision, startIndex: 0, totalEntries: entries.length, entries });
+  }
+
+  /** The desktop answers every fetch with this window. */
+  function desktopHolds(revision: number, entries: TranscriptEntryWire[]): void {
+    tailFetch.mockImplementation(async () => landWindow(revision, entries));
+  }
+
+  async function flushFetches(): Promise<void> {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+
+  async function advance(milliseconds: number): Promise<void> {
+    await act(async () => {
+      jest.advanceTimersByTime(milliseconds);
+    });
+    await flushFetches();
+  }
+
+  beforeEach(async () => {
+    jest.useFakeTimers();
+    tailFetch.mockReset();
+    tailFetch.mockResolvedValue(undefined);
+    useTranscriptStore.getState().reset();
+    useReadingViewStore.getState().reset();
+    useBoardStore.getState().reset();
+    await act(() => {
+      useChannelStore.setState({ established: true });
+    });
+    // The screen holds the session from the moment it opens.
+    useTranscriptStore.getState().retainSession(SESSION_ID);
+  });
+
+  afterEach(async () => {
+    await act(() => {
+      useChannelStore.getState().reset();
+      useBoardStore.getState().reset();
+      useTranscriptStore.getState().reset();
+    });
+    tailFetch.mockReset();
+    tailFetch.mockResolvedValue(undefined);
+    jest.useRealTimers();
+  });
+
+  it('shows the conversation again by itself after the desktop resets it', async () => {
+    landWindow(1, [userEntry('u-1', 'Before the reset')]);
+    await renderPane(SESSION_ID);
+    expect(screen.getByText('Before the reset')).toBeTruthy();
+    expect(tailFetch).not.toHaveBeenCalled();
+
+    desktopHolds(3, [userEntry('u-2', 'After the reset')]);
+    await act(() => {
+      useTranscriptStore.getState().applyTranscript({
+        kind: 'transcript',
+        sessionId: SESSION_ID,
+        taskId: 'task-1',
+        payload: { mode: 'reset', revision: 2, totalEntries: 1 },
+      });
+    });
+    await flushFetches();
+
+    expect(screen.queryByTestId('chat-pane-loading')).toBeNull();
+    expect(screen.getByText('After the reset')).toBeTruthy();
+    expect(tailFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('gets past a first fetch that failed', async () => {
+    tailFetch.mockRejectedValueOnce(new Error('capability timeout'));
+    await renderPane(SESSION_ID);
+    await flushFetches();
+    expect(screen.getByTestId('chat-pane-loading')).toBeTruthy();
+
+    desktopHolds(1, [userEntry('u-1', 'Second time lucky')]);
+    await advance(2000);
+
+    expect(screen.queryByTestId('chat-pane-loading')).toBeNull();
+    expect(screen.getByText('Second time lucky')).toBeTruthy();
+  });
+
+  it('refills a window that memory pressure emptied', async () => {
+    landWindow(1, [userEntry('u-1', 'Here first')]);
+    await renderPane(SESSION_ID);
+
+    desktopHolds(1, [userEntry('u-1', 'Here again')]);
+    await act(() => {
+      useTranscriptStore.getState().retainSession('sess-2');
+      useTranscriptStore.getState().shedBackgroundTranscripts();
+    });
+    await flushFetches();
+
+    expect(screen.getByText('Here again')).toBeTruthy();
+  });
+
+  /** A brand new session: the desktop answers with an empty window, then the first message is a delta. */
+  it('goes from the reading view to the conversation on the first message', async () => {
+    desktopHolds(0, []);
+    await renderPane(SESSION_ID);
+    await flushFetches();
+    expect(screen.getByTestId('reading-view')).toBeTruthy();
+
+    await act(() => {
+      useTranscriptStore.getState().applyTranscript({
+        kind: 'transcript',
+        sessionId: SESSION_ID,
+        taskId: 'task-1',
+        payload: { mode: 'delta', revision: 1, totalEntries: 1, upserts: [{ index: 0, entry: userEntry('u-1', 'The first message') }] },
+      });
+    });
+
+    expect(screen.queryByTestId('reading-view')).toBeNull();
+    expect(screen.getByText('The first message')).toBeTruthy();
+  });
+
+  it('waits for the channel, then fetches', async () => {
+    await act(() => {
+      useChannelStore.setState({ established: false });
+    });
+    desktopHolds(1, [userEntry('u-1', 'Connected')]);
+    await renderPane(SESSION_ID);
+    await advance(60000);
+    expect(tailFetch).not.toHaveBeenCalled();
+
+    await act(() => {
+      useChannelStore.setState({ established: true });
+    });
+    await flushFetches();
+    expect(screen.getByText('Connected')).toBeTruthy();
+  });
+
+  /** connectionManager flags what is held at every new session, before it says the session is up. */
+  it('catches up on what it missed while the connection was down', async () => {
+    landWindow(1, [userEntry('u-1', 'Before the drop')]);
+    await renderPane(SESSION_ID);
+    await act(() => {
+      useChannelStore.setState({ established: false });
+    });
+    await flushFetches();
+    expect(tailFetch).not.toHaveBeenCalled();
+
+    let landMissed: () => void = () => {};
+    tailFetch.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          landMissed = () => {
+            landWindow(2, [userEntry('u-1', 'Before the drop'), userEntry('u-2', 'While it was down')]);
+            resolve();
+          };
+        }),
+    );
+    await act(() => {
+      useTranscriptStore.getState().markWindowsBehind();
+      useChannelStore.setState({ established: true });
+    });
+    await flushFetches();
+    expect(tailFetch).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('chat-pane-loading')).toBeNull();
+    expect(screen.getByText('Before the drop')).toBeTruthy();
+
+    await act(async () => landMissed());
+    expect(screen.getByText('While it was down')).toBeTruthy();
+    await advance(30000);
+    expect(tailFetch).toHaveBeenCalledTimes(1);
+  });
+
+  /**
+   * A new terminal, an agent with no transcript or an older desktop: the held
+   * window is empty, and it is flagged at every return to the app like any other.
+   *
+   * Mutation that reddens this: make `selectChatLens` answer 'loading' while
+   * `needsTailFetch` is set.
+   */
+  it('keeps the reading view up across a reconnect, and still catches a first message', async () => {
+    landWindow(0, []);
+    await renderPane(SESSION_ID);
+    expect(screen.getByTestId('reading-view')).toBeTruthy();
+
+    let land: () => void = () => {};
+    tailFetch.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          land = () => {
+            landWindow(1, [userEntry('u-1', 'Sent while it was away')]);
+            resolve();
+          };
+        }),
+    );
+    await act(() => {
+      useChannelStore.setState({ established: false });
+    });
+    await act(() => {
+      useTranscriptStore.getState().markWindowsBehind();
+      useChannelStore.setState({ established: true });
+    });
+    await flushFetches();
+    expect(tailFetch).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('reading-view')).toBeTruthy();
+    expect(screen.queryByTestId('chat-pane-loading')).toBeNull();
+
+    await act(async () => land());
+    expect(screen.queryByTestId('reading-view')).toBeNull();
+    expect(screen.getByText('Sent while it was away')).toBeTruthy();
+  });
+
+  /** Mutation that reddens this: drop the `streamGranted` gate (one fetch and three retries, all refused). */
+  it('asks for nothing on a phone without read-stream', async () => {
+    useBoardStore.setState({ grantedCapabilities: ['read-board'] });
+    await renderPane(SESSION_ID);
+    await advance(60000);
+    expect(tailFetch).not.toHaveBeenCalled();
+  });
+
+  /** Mutation that reddens this: drop the retry from the hook. */
+  it('retries on a bounded budget, then stops once a window lands', async () => {
+    tailFetch.mockRejectedValue(new Error('capability timeout'));
+    await renderPane(SESSION_ID);
+    await flushFetches();
+    expect(tailFetch).toHaveBeenCalledTimes(1);
+
+    await advance(2000);
+    expect(tailFetch).toHaveBeenCalledTimes(2);
+    desktopHolds(1, [userEntry('u-1', 'Landed')]);
+    await advance(5000);
+    expect(tailFetch).toHaveBeenCalledTimes(3);
+    expect(screen.getByText('Landed')).toBeTruthy();
+
+    await advance(30000);
+    expect(tailFetch).toHaveBeenCalledTimes(3);
+  });
+
+  /** Mutation that reddens this: retry only when the fetch rejects. */
+  it('retries an answer that left the store without a window', async () => {
+    await renderPane(SESSION_ID);
+    await flushFetches();
+    expect(tailFetch).toHaveBeenCalledTimes(1);
+
+    await advance(2000);
+    expect(tailFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives up after three retries against a desktop that keeps failing', async () => {
+    tailFetch.mockRejectedValue(new Error('refused'));
+    await renderPane(SESSION_ID);
+    await flushFetches();
+    await advance(2000);
+    await advance(5000);
+    await advance(10000);
+    expect(tailFetch).toHaveBeenCalledTimes(4);
+
+    await advance(60000);
+    expect(tailFetch).toHaveBeenCalledTimes(4);
+  });
+
+  /**
+   * The cleanup has run by the time this fetch fails, so there is no timer for
+   * it to clear: only the check after the await keeps one from being set.
+   *
+   * Mutation that reddens these: delete `cancelled ||` in useTranscriptTail.
+   */
+  it.each(['the channel drops', 'the pane is handed another session', 'the pane unmounts'] as const)(
+    'schedules no retry for a fetch that fails after %s',
+    async (change) => {
+      let failFetch: (reason: Error) => void = () => {};
+      tailFetch.mockImplementationOnce(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            failFetch = reject;
+          }),
+      );
+      const { rerenderPane } = await renderPane(SESSION_ID);
+      const fetchesForFirstSession = (): number => tailFetch.mock.calls.filter(([sessionId]) => sessionId === SESSION_ID).length;
+      expect(fetchesForFirstSession()).toBe(1);
+
+      if (change === 'the channel drops') {
+        await act(() => {
+          useChannelStore.setState({ established: false });
+        });
+      } else if (change === 'the pane is handed another session') {
+        await rerenderPane('sess-2');
+      } else {
+        await act(() => {
+          screen.unmount();
+        });
+      }
+      await act(async () => {
+        failFetch(new Error('capability timeout'));
+      });
+      await flushFetches();
+      await advance(60000);
+
+      expect(fetchesForFirstSession()).toBe(1);
+    },
+  );
+
+  /**
+   * Mutation that reddens this: drop `streamGranted` from the effect's
+   * dependency list.
+   */
+  it('sends the fetch when read-stream is granted again while the pane is open', async () => {
+    useBoardStore.setState({ grantedCapabilities: ['read-board'] });
+    desktopHolds(1, [userEntry('u-1', 'Allowed again')]);
+    await renderPane(SESSION_ID);
+    await flushFetches();
+    expect(tailFetch).not.toHaveBeenCalled();
+
+    await act(() => {
+      useBoardStore.setState({ grantedCapabilities: ['read-board', 'read-stream'] });
+    });
+    await flushFetches();
+
+    expect(tailFetch).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Allowed again')).toBeTruthy();
+  });
+
+  it('drops a pending retry once the window lands some other way', async () => {
+    tailFetch.mockRejectedValue(new Error('capability timeout'));
+    await renderPane(SESSION_ID);
+    await flushFetches();
+    expect(tailFetch).toHaveBeenCalledTimes(1);
+
+    await act(() => landWindow(1, [userEntry('u-1', 'Landed')]));
+    await advance(20000);
+    expect(tailFetch).toHaveBeenCalledTimes(1);
   });
 });

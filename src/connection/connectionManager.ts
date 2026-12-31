@@ -31,6 +31,7 @@ import { useChannelStore } from '@/state/channelStore';
 import { isFullBoardWanted } from '@/state/fullBoardWants';
 import { useSettingsStore } from '@/state/settingsStore';
 import { isTerminalRetained } from '@/state/terminalFeed';
+import { useTranscriptStore } from '@/state/transcriptStore';
 import { bindFeedToStores, createSnapshotSinks, reconcileSessionsFromBoards } from './storeFeed';
 import { runBootstrap } from './bootstrap';
 import { watchGrant } from './grantReconcile';
@@ -318,7 +319,7 @@ async function performOpenConnection(): Promise<void> {
   let mockDesktop: import('./mockDesktop').MockDesktop | null = null;
   if (__DEV__ && process.env.EXPO_PUBLIC_KANGENTIC_MOCK === '1') {
     const { createMockDesktop } = await import('./mockDesktop');
-    mockDesktop = createMockDesktop();
+    mockDesktop = createMockDesktop({ secondTerminalHasNoTranscript: true });
   }
 
   // Dev-only instant pairing (the dev rig's live mode): identity and the
@@ -589,6 +590,8 @@ async function performOpenConnection(): Promise<void> {
   const unsubscribeEstablished = controller.session.onEstablished(() => {
     traceConnection('established');
     establishedEpoch += 1;
+    // Before the channel reads as up, so an open Chat sees both at once.
+    useTranscriptStore.getState().markWindowsBehind();
     useChannelStore.getState().markEstablished();
     restartBootstrap();
     if (demoConnection) return;

@@ -39,10 +39,12 @@ import { resolveMediaType } from '@/attachments/attachmentRules';
 import { createLoopbackPair } from '@/devsupport/loopbackTransport';
 import { StubSessionInitiator } from '@/devsupport/stubDesktopPeer';
 import { boardColumnFixture, boardTaskFixture } from '@/devsupport/desktopFixtures';
+import { lastAssistantText } from '@/conversation/pendingPromptSummary';
 import { hasCheckablePullRequest, pullRequestProblemCount } from '@/lib/pullRequestChecks';
 import { hasSpawnLabel, isDoneRole, isTodoRole } from '@/state/boardStore';
 import { CLAUDE_CAPTURE_SHOTS } from '@/devsupport/claudeCapture';
 import {
+  COMMAND_TERMINAL_RECORDED_ANSWER,
   COMMAND_TERMINAL_RECORDED_NAME,
   COMMAND_TERMINAL_RECORDED_PROMPT,
   COMMAND_TERMINAL_RECORDED_TURN_MS,
@@ -3619,7 +3621,19 @@ export interface CreateMockDesktopOptions {
    * granted. A dev rig's `/grant` command overrides it.
    */
   grantedCapabilities?: readonly CapabilityVerb[];
+  /**
+   * Give each project's SECOND Command Terminal no transcript, so its Chat
+   * falls back to the reading view: a terminal whose agent writes no
+   * conversation the desktop can read, and every terminal on a desktop older
+   * than kangentic #1559. Set by the dev rig, and on in a retention-probe
+   * build, which is how a release build opens the fallback. Omitted, every
+   * terminal has a transcript, as in the shipped demo.
+   */
+  secondTerminalHasNoTranscript?: boolean;
 }
+
+/** The slot `secondTerminalHasNoTranscript` means. */
+const MOCK_TRANSCRIPTLESS_TERMINAL_SLOT = 2;
 
 /**
  * The grant a dev rig's `/grant` command set (task #177), or undefined for
@@ -4017,6 +4031,9 @@ interface MockCommandTerminal {
    * it ends, as the desktop keeps only used conversations.
    */
   firstPrompt: string | null;
+  /** The conversation as the desktop reads it back, or null for a terminal that has none to read. */
+  transcript: TranscriptEntryWire[] | null;
+  transcriptRevision: number;
 }
 
 /**
@@ -4030,6 +4047,19 @@ interface MockEarlierConversation {
   label: string | null;
   firstPrompt: string | null;
   endedAt: string;
+  /** What was said, which a resume opens on. */
+  transcript: TranscriptEntryWire[];
+}
+
+/** One page of a transcript: the newest entries, or the ones before `beforeIndex`. */
+function mockTranscriptWindow(
+  entries: readonly TranscriptEntryWire[],
+  revision: number,
+  page: { beforeIndex?: number; limit?: number },
+): TranscriptWindowResponsePayload {
+  const end = Math.min(page.beforeIndex ?? entries.length, entries.length);
+  const start = Math.max(0, end - (page.limit ?? 60));
+  return { revision, totalEntries: entries.length, startIndex: start, entries: entries.slice(start, end) };
 }
 
 /** A terminal's activity as the desktop reports it, the same in its board listing and its stream snapshot. */
@@ -4275,6 +4305,7 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
    */
   const commandTerminals: MockCommandTerminal[] = [];
   let commandTerminalCounter = 0;
+  const secondTerminalHasNoTranscript = options.secondTerminalHasNoTranscript === true || retentionProbeEnabled();
   /**
    * Files the phone sent (protocol 0.32.0's upload-attachment, task #172), by
    * upload id. Byte counts only: nothing is kept but how many arrived, which
@@ -4401,6 +4432,31 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
     emit({ kind: 'activity', sessionId: terminal.sessionId, taskId: terminal.transientTaskId, payload: { type: 'activity', state, reason } });
   }
 
+  /** appendTranscriptEntry's Command Terminal sibling. Nothing for a terminal that has no transcript. */
+  function appendCommandTerminalEntry(terminal: MockCommandTerminal, entry: TranscriptEntryWire): void {
+    if (terminal.transcript === null) return;
+    terminal.transcript.push(entry);
+    terminal.transcriptRevision += 1;
+    emit({
+      kind: 'transcript',
+      sessionId: terminal.sessionId,
+      taskId: terminal.transientTaskId,
+      payload: {
+        mode: 'delta',
+        revision: terminal.transcriptRevision,
+        totalEntries: terminal.transcript.length,
+        upserts: [{ index: terminal.transcript.length - 1, entry }],
+      },
+    });
+  }
+
+  /** The agent's last message, which the desktop pushes for any session whose conversation it can read. */
+  function emitCommandTerminalPreview(terminal: MockCommandTerminal): void {
+    const text = terminal.transcript === null ? null : lastAssistantText(terminal.transcript);
+    if (text === null) return;
+    emit({ kind: 'activity', sessionId: terminal.sessionId, taskId: terminal.transientTaskId, payload: { type: 'message-preview', text } });
+  }
+
   function writeCommandTerminal(terminal: MockCommandTerminal, data: string): void {
     terminal.scrollback += data;
     emit({ kind: 'terminal', sessionId: terminal.sessionId, taskId: terminal.transientTaskId, payload: { data } });
@@ -4476,6 +4532,8 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
       promptBuffer: '',
       agentSessionId: resumed?.agentSessionId ?? `mock-agent-conversation-${commandTerminalCounter}`,
       firstPrompt: resumed?.firstPrompt ?? null,
+      transcript: secondTerminalHasNoTranscript && slot === MOCK_TRANSCRIPTLESS_TERMINAL_SLOT ? null : [...(resumed?.transcript ?? [])],
+      transcriptRevision: 1,
     };
     if (resumed !== null) {
       const resumedIndex = earlierConversations.indexOf(resumed);
@@ -4514,6 +4572,7 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
         label: terminal.named ? terminal.name : null,
         firstPrompt: terminal.firstPrompt,
         endedAt: new Date().toISOString(),
+        transcript: terminal.transcript ?? [],
       });
     }
     emit({ kind: 'activity', sessionId: terminal.sessionId, taskId: terminal.transientTaskId, payload: { type: 'session-ended', intentional: true } });
@@ -4531,6 +4590,10 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
    * another prompt reads back as that one. That is the price of showing only
    * output a real agent produced: there is no real answer to an arbitrary
    * question, and an authored one is what this replaced.
+   *
+   * The transcript takes the same turn: the prompt as it was typed (a real one
+   * says what was asked, and a send that went unanswered watches for its own
+   * words), then the recorded answer.
    */
   function submitCommandTerminalPrompt(terminal: MockCommandTerminal, line: string): void {
     const prompt = line.trim();
@@ -4540,8 +4603,11 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
       return;
     }
     if (terminal.firstPrompt === null) terminal.firstPrompt = prompt.replace(/\s+/g, ' ');
+    entryCounter += 1;
+    const turnId = `${terminal.sessionId}-turn-${entryCounter}`;
     emitCommandTerminalActivity(terminal, 'thinking');
     showCommandTerminalFrame(terminal, COMMAND_TERMINAL_TURN.submitted);
+    appendCommandTerminalEntry(terminal, { kind: 'user', uuid: `${turnId}-prompt`, ts: Date.now(), text: prompt });
     if (!terminal.named) {
       later(1500, () => {
         if (!commandTerminals.includes(terminal) || terminal.named) return;
@@ -4553,6 +4619,14 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
     later(COMMAND_TERMINAL_RECORDED_TURN_MS, () => {
       if (!commandTerminals.includes(terminal)) return;
       showCommandTerminalFrame(terminal, COMMAND_TERMINAL_TURN.answered);
+      appendCommandTerminalEntry(terminal, {
+        kind: 'assistant',
+        uuid: `${turnId}-answer`,
+        ts: Date.now(),
+        agentName: 'Claude Code',
+        blocks: [{ type: 'text', text: COMMAND_TERMINAL_RECORDED_ANSWER }],
+      });
+      emitCommandTerminalPreview(terminal);
       emitCommandTerminalActivity(terminal, 'idle');
     });
   }
@@ -5750,9 +5824,19 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
         const streamedTerminal = commandTerminals.find((terminal) => terminal.sessionId === payload.sessionId);
         if (streamedTerminal !== undefined) {
           if (payload.action === 'unsubscribe') return ok(request);
-          // No transcript record, as on the desktop: the Chat lens settles on
-          // the reading view of the live terminal.
-          if (payload.action === 'transcript-window') return ok(request, { revision: 0, totalEntries: 0, startIndex: 0, entries: [] });
+          if (payload.action === 'transcript-window') {
+            // No conversation to read: the desktop's own empty answer, which
+            // settles the Chat lens on the reading view of the live terminal.
+            if (streamedTerminal.transcript === null) return ok(request, { revision: 0, totalEntries: 0, startIndex: 0, entries: [] });
+            return ok(
+              request,
+              mockTranscriptWindow(streamedTerminal.transcript, streamedTerminal.transcriptRevision, payload) as unknown as JsonValue,
+            );
+          }
+          // After the response, as for a static session below.
+          later(MOCK_SUBSCRIBE_PREVIEW_DELAY_MS, () => {
+            if (commandTerminals.includes(streamedTerminal)) emitCommandTerminalPreview(streamedTerminal);
+          });
           const terminalSnapshot: ReadStreamResponsePayload = {
             scrollback: (payload.terminal ?? true) ? streamedTerminal.scrollback : '',
             activity: mockCommandTerminalActivity(streamedTerminal),
@@ -5838,15 +5922,7 @@ export function createMockDesktop(options: CreateMockDesktopOptions = {}): MockD
           return failWithCode(request, 'unknown-session', `No such session: ${payload.sessionId}`);
         }
         if (payload.action === 'transcript-window') {
-          const end = Math.min(payload.beforeIndex ?? transcript.length, transcript.length);
-          const start = Math.max(0, end - (payload.limit ?? 60));
-          const window: TranscriptWindowResponsePayload = {
-            revision: transcriptRevision,
-            totalEntries: transcript.length,
-            startIndex: start,
-            entries: transcript.slice(start, end),
-          };
-          return ok(request, window as unknown as JsonValue);
+          return ok(request, mockTranscriptWindow(transcript, transcriptRevision, payload) as unknown as JsonValue);
         }
         streamSubscribed = true;
         startFeed();

@@ -199,6 +199,8 @@ describe('host -> terminal round-trip', () => {
   it('round-trips a write message including control bytes', () => {
     const message: HostToTerminalMessage = { type: 'write', data: 'chunk\r\n\x1b[1mBold\x1b[0m' };
     expect(decodeHostMessage(encodeHostMessage(message))).toEqual(message);
+    const cleanOnly: HostToTerminalMessage = { type: 'clean-write', data: 'chunk\r\n\x1b[1mBold\x1b[0m' };
+    expect(decodeHostMessage(encodeHostMessage(cleanOnly))).toEqual(cleanOnly);
   });
 
   it('round-trips a set-font-size message', () => {
@@ -611,6 +613,7 @@ describe('decodeHostMessage - malformed input', () => {
   it('returns null for write, set-font-size, and resize messages with wrong field types', () => {
     expect(decodeHostMessage('{"type":"write","data":123}')).toBeNull();
     expect(decodeHostMessage('{"type":"write"}')).toBeNull();
+    expect(decodeHostMessage('{"type":"clean-write","data":123}')).toBeNull();
     expect(decodeHostMessage('{"type":"set-font-size","fontSizePx":"12"}')).toBeNull();
     expect(decodeHostMessage('{"type":"resize","cols":48}')).toBeNull();
   });

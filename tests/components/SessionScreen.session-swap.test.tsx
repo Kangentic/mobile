@@ -101,11 +101,13 @@ jest.mock('@/screens/task/TerminalTab', () => {
     // accessibilityState.selected carries cleanFeedEnabled: selectChatLens is
     // the ONE answer both this screen and ChatPane read, so this mock exposes
     // exactly what SessionScreen forwards rather than ignoring it.
-    TerminalTab: (props: { sessionId: string | null; cleanFeedEnabled?: boolean }) =>
+    // accessibilityValue.text carries readingViewShown the same way.
+    TerminalTab: (props: { sessionId: string | null; cleanFeedEnabled?: boolean; readingViewShown?: boolean }) =>
       ReactModule.createElement(View, {
         testID: 'stub-terminal-tab',
         accessibilityLabel: props.sessionId ?? 'none',
         accessibilityState: { selected: props.cleanFeedEnabled === true },
+        accessibilityValue: { text: props.readingViewShown === true ? 'reading-view-shown' : 'reading-view-hidden' },
       }),
   };
 });
@@ -2642,6 +2644,39 @@ describe('SessionScreen terminal clean-feed forwarding', () => {
     await renderSessionScreen();
 
     expect(screen.getByTestId('stub-terminal-tab').props.accessibilityState).toEqual({ selected: true });
+  });
+
+  /** Mutation that reddens this: drop the `mode === 'chat'` half of readingViewShown. */
+  it('says the reading view is shown only while Chat is the lens', async () => {
+    seedTaskWithSession('sess-a');
+    useTranscriptStore.getState().retainSession('sess-a');
+    useTranscriptStore.getState().applyWindow('sess-a', { revision: 1, totalEntries: 0, startIndex: 0, entries: [] });
+    await renderSessionScreen();
+    const readingView = (): unknown => screen.getByTestId('stub-terminal-tab', { includeHiddenElements: true }).props.accessibilityValue;
+    await fireEvent.press(screen.getByTestId('session-mode-terminal'));
+    expect(readingView()).toEqual({ text: 'reading-view-hidden' });
+
+    await fireEvent.press(screen.getByTestId('session-mode-chat'));
+    expect(readingView()).toEqual({ text: 'reading-view-shown' });
+  });
+
+  /** Mutation that reddens this: drop the `chatFallbackActive` half of readingViewShown. */
+  it('does not say the reading view is shown when Chat shows a structured transcript', async () => {
+    seedTaskWithSession('sess-a');
+    useTranscriptStore.getState().retainSession('sess-a');
+    useTranscriptStore.getState().applyWindow('sess-a', {
+      revision: 1,
+      totalEntries: 1,
+      startIndex: 0,
+      entries: [userEntryFixture()],
+    });
+    await renderSessionScreen();
+    await fireEvent.press(screen.getByTestId('session-mode-chat'));
+
+    expect(screen.getByTestId('stub-session-input-bar').props.accessibilityLabel).toBe('chat');
+    expect(screen.getByTestId('stub-terminal-tab', { includeHiddenElements: true }).props.accessibilityValue).toEqual({
+      text: 'reading-view-hidden',
+    });
   });
 
   it('disables the clean feed once the window carries real entries (a structured transcript)', async () => {

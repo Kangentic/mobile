@@ -13,6 +13,7 @@ import { SummaryPane } from './completed/SummaryPane';
 import { useCompletedTaskReport } from './completed/useCompletedTaskReport';
 import { ConversationTab } from './task/ConversationTab';
 import { TaskHeader } from './task/TaskHeader';
+import { useTranscriptTail } from './task/useTranscriptTail';
 
 export function CompletedTaskScreen(): React.JSX.Element {
   const { taskId, projectId } = useLocalSearchParams<{ taskId?: string; projectId?: string }>();
@@ -45,14 +46,13 @@ export function CompletedTaskScreen(): React.JSX.Element {
    * The FIRST transcript fetch, which nothing else will do for a completed
    * task.
    *
-   * ConversationTab self-heals only when the store raises `needsTailFetch`,
-   * and that flag is set by the SUBSCRIBE path - "openSessionScreen does the
-   * first fetch", as its own comment says. A completed task is deliberately
-   * never subscribed: its agent is gone, and read-stream still requires a live
-   * session for every action except the transcript window. So without this the
-   * pane stays blank forever, showing nothing on the screen whose entire
-   * purpose is the conversation. Summary reads the agent's last message from
-   * the same window, so it is fetched whichever segment is showing.
+   * An open session's comes from `openSessionScreen`, and a completed task is
+   * deliberately never subscribed: its agent is gone, and read-stream still
+   * requires a live session for every action except the transcript window.
+   * Sent on EVERY open, not only when `useTranscriptTail` finds no window: a
+   * window kept from the running session can be behind, and with no stream no
+   * delta would ever say so. Summary reads the agent's last message from the
+   * same window, so it is fetched whichever segment is showing.
    */
   const anchorSessionId = found?.summary?.sessionId ?? null;
   useEffect(() => {
@@ -71,6 +71,8 @@ export function CompletedTaskScreen(): React.JSX.Element {
       if (__DEV__) console.warn('[completed-task] transcript unavailable:', error);
     });
   }, [anchorSessionId, streamGranted]);
+  // This screen has no ChatPane, so it asks again itself when that fetch fails.
+  useTranscriptTail(anchorSessionId);
 
   // The stored session slice, not a value derived inside the selector (the
   // same snapshot-caching rule as `archivedByProjectId` above).

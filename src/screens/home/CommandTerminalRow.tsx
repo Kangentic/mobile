@@ -9,7 +9,7 @@ import { cardSessionDisplay, toCardSession } from '@/components/board/cardSessio
 import { ColumnStrip } from '@/components/board/ColumnStrip';
 import { formatActivityLine } from '@/lib/activityLine';
 import { selectWaitingSince, type SessionActivityEntry } from '@/state/activityStore';
-import { COMMAND_TERMINAL_FALLBACK_NAME, selectCommandTerminal, useBoardStore } from '@/state/boardStore';
+import { COMMAND_TERMINAL_FALLBACK_NAME, selectCommandTerminal, useBoardStore, useGranted } from '@/state/boardStore';
 import { commandTerminalTone } from '@/screens/terminals/terminalDisplay';
 import { SectionLandingPulse } from './SectionLandingPulse';
 
@@ -56,7 +56,9 @@ export const CommandTerminalRow = React.memo(function CommandTerminalRow({ entry
   }, [router, entry.sessionId, entry.projectId]);
 
   const pill = useMemo(() => <CommandTerminalPill testID={`${testID}-pill`} />, [testID]);
-  const bodyText = entry.messagePreview ?? formatActivityLine(entry, null);
+  // A phone without read-stream (protocol 0.33.0) shows no last lines, as on both task cards.
+  const streamGranted = useGranted('read-stream');
+  const bodyText = (streamGranted ? entry.messagePreview : null) ?? formatActivityLine(entry, null);
   const footer = cardStatusFooter({ display: sessionDisplay, usage: entry.usage, testID });
 
   return (

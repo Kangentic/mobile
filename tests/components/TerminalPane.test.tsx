@@ -535,9 +535,18 @@ describe('TerminalPane (faithful mirror)', () => {
     webViewMock.__postMessageMock.mockClear();
 
     // A chunk arrives while paused: nothing is posted to the WebView, though
-    // the ring still buffers it.
-    await act(() => appendChunk('sess-1', 'while-hidden'));
-    expect(decodedPosts().some((message) => message?.type === 'write')).toBe(false);
+    // the ring still buffers it. Output goes out in batches, so the wait past
+    // one is what makes "nothing" mean anything.
+    jest.useFakeTimers();
+    try {
+      await act(() => {
+        appendChunk('sess-1', 'while-hidden');
+        jest.advanceTimersByTime(100);
+      });
+      expect(decodedPosts()).toEqual([]);
+    } finally {
+      jest.useRealTimers();
+    }
 
     // Back to active: it re-seeds (init) so the WebView jumps to the latest
     // frame, including what streamed while it was hidden.
@@ -547,6 +556,157 @@ describe('TerminalPane (faithful mirror)', () => {
     if (reseed?.type === 'init') {
       expect(reseed.scrollback).toContain('while-hidden');
     }
+  });
+
+  /**
+   * Chat's reading view is this page's text, read while the terminal is
+   * hidden. The pause above used to stop that too, so a message sent from the
+   * reading view never appeared in it: the text stood still until the reader
+   * went to the Terminal lens and back (task #195, seen on an emulator).
+   */
+  describe('while Chat shows the reading view', () => {
+    async function showLens(result: RenderResult, lens: 'terminal' | 'chat' | 'changes'): Promise<void> {
+      await result.rerender(
+        <ThemeProvider>
+          <TerminalPane
+            sessionId="sess-1"
+            isActive={lens === 'terminal'}
+            cleanFeedEnabled
+            readingViewShown={lens === 'chat'}
+          />
+        </ThemeProvider>,
+      );
+    }
+
+    async function renderOnTerminalLens(): Promise<RenderResult> {
+      retainTerminal('sess-1');
+      setTerminalDimensions('sess-1', { cols: 80, rows: 24 });
+      seedScrollback('sess-1', 'first');
+      const result = await render(
+        <ThemeProvider>
+          <TerminalPane sessionId="sess-1" isActive cleanFeedEnabled />
+        </ThemeProvider>,
+      );
+      await waitFor(() => expect(screen.getByTestId('terminal-webview')).toBeTruthy());
+      await postFromWebView(JSON.stringify({ type: 'ready' }));
+      return result;
+    }
+
+    async function streamChunk(data: string): Promise<void> {
+      await act(async () => {
+        appendChunk('sess-1', data);
+        await jest.advanceTimersByTimeAsync(1_000);
+      });
+    }
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    /**
+     * Mutation that reddens this: restore the listener's bare
+     * `if (!isActiveRef.current) return;`, or post 'write' for both.
+     */
+    it('feeds live output to the text parser only, never to the hidden terminal', async () => {
+      const result = await renderOnTerminalLens();
+      await showLens(result, 'chat');
+      webViewMock.__postMessageMock.mockClear();
+
+      await streamChunk('while-reading');
+
+      expect(decodedPosts()).toEqual([{ type: 'clean-write', data: 'while-reading' }]);
+    });
+
+    /**
+     * The text is laid out on the desktop's grid, so a refit while Chat is
+     * open has to reach the page too.
+     *
+     * Mutation that reddens this: in the listener, return early for every
+     * event but a chunk while the terminal is not the lens.
+     */
+    it('still hands the page a new desktop grid', async () => {
+      const result = await renderOnTerminalLens();
+      await showLens(result, 'chat');
+      webViewMock.__postMessageMock.mockClear();
+
+      await act(() => {
+        setTerminalDimensions('sess-1', { cols: 120, rows: 30 });
+      });
+
+      expect(decodedPosts()).toEqual([{ type: 'resize', cols: 120, rows: 30 }]);
+    });
+
+    /**
+     * A re-subscribe replaces the buffer, and the text has to be read again
+     * from it.
+     *
+     * Mutation that reddens this: the same early return as above.
+     */
+    it('still re-seeds the page when the scrollback is replaced', async () => {
+      const result = await renderOnTerminalLens();
+      await showLens(result, 'chat');
+      webViewMock.__postMessageMock.mockClear();
+
+      await act(() => {
+        seedScrollback('sess-1', 'replaced-while-reading');
+      });
+
+      const posts = decodedPosts();
+      expect(posts.map((message) => message?.type)).toEqual(['init']);
+      const reseed = posts[0];
+      expect(reseed?.type === 'init' ? reseed.scrollback : null).toContain('replaced-while-reading');
+      expect(reseed?.type === 'init' ? reseed.cleanFeed : null).toBe(true);
+    });
+
+    /** Mutation that reddens this: drop the re-seed's `readingViewShown && !wasFed` half. */
+    it('re-seeds when it opens on a page that missed output, and not from the Terminal lens', async () => {
+      const result = await renderOnTerminalLens();
+      webViewMock.__postMessageMock.mockClear();
+      await showLens(result, 'chat');
+      expect(decodedPosts()).toEqual([]);
+
+      await showLens(result, 'changes');
+      await streamChunk('while-on-changes');
+      expect(decodedPosts()).toEqual([]);
+
+      await showLens(result, 'chat');
+      const reseed = decodedPosts().find((message) => message?.type === 'init');
+      expect(reseed?.type === 'init' ? reseed.scrollback : null).toContain('while-on-changes');
+    });
+
+    it('re-seeds the terminal on the way back, since only the text was kept current', async () => {
+      const result = await renderOnTerminalLens();
+      await showLens(result, 'chat');
+      await streamChunk('while-reading');
+      webViewMock.__postMessageMock.mockClear();
+
+      await showLens(result, 'terminal');
+
+      const reseed = decodedPosts().find((message) => message?.type === 'init');
+      expect(reseed?.type === 'init' ? reseed.scrollback : null).toContain('while-reading');
+    });
+
+    /**
+     * The window lands empty while the reader waits on Chat: the parser's flag
+     * and the reading view turn on together, and one init carries both.
+     *
+     * Mutation that reddens this: drop the re-seed's clean-feed-flip check.
+     */
+    it('posts one init when the reading view turns on together with its parser', async () => {
+      retainTerminal('sess-1');
+      setTerminalDimensions('sess-1', { cols: 80, rows: 24 });
+      seedScrollback('sess-1', 'first');
+      const result = await renderPaneAndReady(true);
+      await rerenderPane(result, false);
+      webViewMock.__postMessageMock.mockClear();
+
+      await showLens(result, 'chat');
+
+      expect(decodedPosts().filter((message) => message?.type === 'init')).toHaveLength(1);
+    });
   });
 
   /**

@@ -3,7 +3,7 @@ appId: com.kangentic.mobile
 # Precondition: paired to scripts/stubDesktopPeer.mjs (see open-task-from-triage.yaml).
 # The stub's codex session has NO structured transcript: its chat lens must
 # degrade to the cleaned reading view (derived live from the terminal), with
-# the honest caption and real content lines.
+# real content lines.
 - launchApp
 # 60s: cold boot + channel re-establish after launchApp's force-stop.
 # The Agents feed's section collapse is PERSISTED (settings.collapsedTriageSections),
@@ -40,10 +40,7 @@ appId: com.kangentic.mobile
     id: "session-mode-chat"
 - extendedWaitUntil:
     visible:
-      id: "reading-view-caption"
-    timeout: 15000
-- extendedWaitUntil:
-    visible:
       id: "reading-view-line-0"
     timeout: 15000
-- assertVisible: "codex session (stub)"
+# The view joins its lines into one selectable text, so match inside it.
+- assertVisible: ".*codex session \\(stub\\).*"

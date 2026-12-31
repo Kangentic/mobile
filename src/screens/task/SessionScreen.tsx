@@ -39,6 +39,7 @@ import { SessionInputBar } from './SessionInputBar';
 import { ResumePanel } from './ResumePanel';
 import { QueuedPanel } from './QueuedPanel';
 import { RESUME_FAILED_MESSAGE, useResumeOffer } from './useResumeOffer';
+import { useRequestedLensMode } from './useRequestedLensMode';
 import { useResumeOnOpen } from './useResumeOnOpen';
 import { resumePauseNote } from '@/lib/pausedBy';
 import { startBlockedCopy } from '@/lib/startBlocked';
@@ -837,25 +838,13 @@ export function SessionScreen(): React.JSX.Element {
   const chatFallbackActive = useTranscriptStore(
     (state) => selectChatLens(state, displaySessionId) === 'reading-view',
   );
-  const agentLabel = useBoardStore((state) => findTaskById(state, taskId)?.task.agent ?? null);
 
-  // Deep chat content (the prompt cards' "Answer in terminal" escape
-  // hatch) raises a one-shot mode request through the terminal UI store.
-  // Subscription-callback form: the store is the external system, setState
-  // fires only inside its change callback, and the request is consumed
-  // exactly once. Cards only render inside this mounted screen, so a
-  // pre-mount request cannot exist.
-  useEffect(() => {
-    if (sessionId === null) return;
-    const boundSessionId = sessionId;
-    return useTerminalUiStore.subscribe((state) => {
-      const requested = state.requestedModeBySessionId[boundSessionId];
-      if (requested === undefined) return;
-      useTerminalUiStore.getState().consumeRequestedMode(boundSessionId);
-      setLensAwaitingHydration(false);
-      setMode(requested);
-    });
-  }, [sessionId]);
+  // A prompt card's "Answer in terminal". A deliberate choice, as below.
+  const onLensRequested = useCallback((requested: SessionMode) => {
+    setLensAwaitingHydration(false);
+    setMode(requested);
+  }, []);
+  useRequestedLensMode(sessionId, onLensRequested);
 
   const onModeChange = useCallback(
     (nextMode: SessionMode) => {
@@ -1050,6 +1039,7 @@ export function SessionScreen(): React.JSX.Element {
                 active={mode === 'terminal'}
                 inputEnabled={terminalInputGranted}
                 cleanFeedEnabled={chatFallbackActive}
+                readingViewShown={chatFallbackActive && mode === 'chat'}
                 // The waiting phase and the Resume panel drop the quick-key
                 // row, so the pane is taller than the lens is ever read at:
                 // not a fit height.
@@ -1079,7 +1069,6 @@ export function SessionScreen(): React.JSX.Element {
                 taskId={taskId}
                 sessionId={displaySessionId}
                 projectId={projectId}
-                agentLabel={agentLabel}
                 emptyMessage={pausedComposerLive ? PAUSED_CHAT_MESSAGE : undefined}
               />
             </View>

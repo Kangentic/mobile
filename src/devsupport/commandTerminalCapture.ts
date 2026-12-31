@@ -48,5 +48,23 @@ export const COMMAND_TERMINAL_RECORDED_PROMPT = 'Which routes send a signed-out 
  */
 export const COMMAND_TERMINAL_RECORDED_NAME = 'Identify Routes That Redirect Signed-Out Users to Login';
 
+/**
+ * The recorded answer as the agent wrote it, for the terminal's transcript
+ * (task #195): the words on the answered frame, with the list and code marks
+ * that Claude Code renders away put back. mockDesktopFixtures.test.ts reads
+ * every line of it back off that frame, so a re-recording cannot leave it
+ * behind.
+ */
+export const COMMAND_TERMINAL_RECORDED_ANSWER = [
+  'Two routes do it:',
+  '',
+  '- Checkout (`src/routes/checkout.tsx:7`): any signed-out visitor is redirected.',
+  '- Account (`src/routes/account.tsx:11`): signed-out visitors are redirected when the path starts with `/account`.',
+  '',
+  '`src/auth/guard.ts` would send every route except `/`, `/login` and `/products` to the login page, but nothing imports or calls `guard()`, so it never runs.',
+  '',
+  "Also, `loginRedirect` (`src/auth/login.ts:3`) ignores its `path` argument. After signing in, the user doesn't get sent back to the page they were trying to reach.",
+].join('\n');
+
 /** How long the recorded turn took, as its own answer reports it ("Cogitated for 11s"). */
 export const COMMAND_TERMINAL_RECORDED_TURN_MS = 11_000;

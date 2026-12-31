@@ -54,6 +54,7 @@ import {
 } from '@/connection/mockDesktop';
 import { CLAUDE_CAPTURE_SHOTS } from '@/devsupport/claudeCapture';
 import {
+  COMMAND_TERMINAL_RECORDED_ANSWER,
   COMMAND_TERMINAL_RECORDED_PROMPT,
   COMMAND_TERMINAL_RECORDED_TURN_MS,
   COMMAND_TERMINAL_TURN,
@@ -869,6 +870,19 @@ describe('the Command Terminal frames are one real Claude Code session', () => {
     // that asked a different tail pass, while the mock's name lookup compares
     // the WHOLE prompt and the flow types it verbatim.
     expect(promptShownOn(frame)).toBe(COMMAND_TERMINAL_RECORDED_PROMPT);
+  });
+
+  it("answers in the terminal's transcript with the words on the answered frame, and no others", () => {
+    // The transcript's answer is typed out beside the frame, not generated with
+    // it, so a re-recording would leave Chat saying something the terminal does
+    // not. Compared as words: the frame wraps, and draws Markdown's marks away.
+    const words = (text: string) => text.replace(/`/g, '').replace(/[●•-]/g, ' ').split(/\s+/).filter((word) => word.length > 0).join(' ');
+    const rows = commandTerminalRows.answered;
+    const firstRow = rows.findIndex((row) => row.startsWith('●'));
+    const lastRow = rows.findIndex((row) => /for \d+s · done/.test(row));
+    expect(firstRow, 'the answered frame opens its answer with a bullet').toBeGreaterThanOrEqual(0);
+    expect(lastRow, 'the answered frame reports its own turn length').toBeGreaterThan(firstRow);
+    expect(words(COMMAND_TERMINAL_RECORDED_ANSWER)).toBe(words(rows.slice(firstRow, lastRow).join(' ')));
   });
 
   it('paces the mock turn at the length the recorded answer reports', () => {
