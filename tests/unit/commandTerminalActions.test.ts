@@ -24,7 +24,7 @@ import {
   UNSUPPORTED_VERB_ERROR_CODE,
 } from '@kangentic/protocol';
 import { CapabilityTimeoutError, ChannelDisconnectedError } from '@/channel/capabilityClient';
-import { CapabilityError } from '@/channel/verbClient';
+import { CapabilityError, UnreadableReplyError } from '@/channel/verbClient';
 import {
   commandTerminalStartFailureLine,
   fetchEarlierConversations,
@@ -186,6 +186,13 @@ describe('commandTerminalStartFailureLine', () => {
     expect(commandTerminalStartFailureLine(new CapabilityError('command-terminal', desktopText, AGENT_UNAVAILABLE_ERROR_CODE))).toBe(
       "The desktop couldn't start it.",
     );
+  });
+
+  /** Task #197. Mutation seen failing: `instanceof CapabilityError` in place of `isDesktopRefusal`. */
+  it('falls back to the generic line for a reply it could not read, never showing its text', () => {
+    const unreadable = new UnreadableReplyError('command-terminal', 'command-terminal response is missing "sessionId"');
+
+    expect(commandTerminalStartFailureLine(unreadable)).toBe("The desktop couldn't start it.");
   });
 
   it('falls back to the generic line for an error that is not a refusal at all', () => {

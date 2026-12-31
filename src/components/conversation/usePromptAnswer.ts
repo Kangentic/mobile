@@ -3,6 +3,10 @@ import { trackAnalyticsEvent } from '@/analytics/analytics';
 import type { AnalyticsPromptKind } from '@/analytics/analyticsVocabulary';
 import { isNotGrantedRefusal, isStalePromptRefusal } from '@/channel';
 import { answerPermissionPrompt } from '@/connection/actions';
+import { sendFailureLine } from '@/connection/sendFailureLine';
+
+/** The line for a failure with no words of its own, worded as the question card's failed send. */
+const ANSWER_FAILED_NOTE = 'Could not send. Try again.';
 
 export interface PromptAnswerLifecycle {
   /** True from submit until a retryable failure; stays true after success (the activity feed removes the card). */
@@ -65,7 +69,7 @@ export function usePromptAnswer(sessionId: string, promptId: string, kind: Analy
           }
           setAnswering(false);
           if (isStalePromptRefusal(error)) setAnsweredNote('Already answered on the desktop');
-          else setErrorNote(error instanceof Error ? error.message : String(error));
+          else setErrorNote(sendFailureLine(error, ANSWER_FAILED_NOTE));
         },
       );
     },

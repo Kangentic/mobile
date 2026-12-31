@@ -2,7 +2,7 @@ import React from 'react';
 import { StyleSheet, type StyleProp, type TextStyle } from 'react-native';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { UNKNOWN_SESSION_ERROR_CODE } from '@kangentic/protocol';
-import { CapabilityError, CapabilityTimeoutError } from '@/channel';
+import { CapabilityError, CapabilityTimeoutError, ChannelDisconnectedError, UnreadableReplyError } from '@/channel';
 import { ThemeProvider } from '@/components';
 import { ComposerBar } from '@/components/composer/ComposerBar';
 import { SEND_CHAT_WAIT_MS, SEND_FAILED_NOTE, SEND_UNANSWERED_NOTE } from '@/components/composer/useUnansweredSend';
@@ -136,14 +136,28 @@ describe('ComposerBar', () => {
   });
 
   it('keeps the text and shows an inline error when sending fails, and reports it through the door', async () => {
-    const failure = new Error('Not connected');
+    const failure = new UnreadableReplyError('send-user-message', 'send-user-message response is missing "ok"');
     mockSendUserMessage.mockRejectedValue(failure);
     await renderComposer();
     await fireEvent.changeText(screen.getByTestId('composer-input'), 'hello agent');
     await fireEvent.press(screen.getByTestId('composer-send'));
-    expect(await screen.findByText('Not connected')).toBeTruthy();
+    expect(await screen.findByText(SEND_FAILED_NOTE)).toBeTruthy();
     expect(screen.getByTestId('composer-input').props.value).toBe('hello agent');
     expect(mockReportHandledError).toHaveBeenCalledWith('composer-send', failure);
+  });
+
+  /**
+   * Task #197: a dropped channel's text was written for a log. Mutation seen
+   * failing: `error instanceof Error ? error.message : SEND_FAILED_NOTE`.
+   */
+  it("shows the fixed line, never a dropped channel's own text", async () => {
+    mockSendUserMessage.mockRejectedValue(new ChannelDisconnectedError('Relay socket closed (1006)'));
+    await renderComposer();
+    await fireEvent.changeText(screen.getByTestId('composer-input'), 'hello agent');
+    await fireEvent.press(screen.getByTestId('composer-send'));
+
+    expect(await screen.findByText(SEND_FAILED_NOTE)).toBeTruthy();
+    expect(screen.queryByText(/Relay socket closed/)).toBeNull();
   });
 
   it('says the session ended, and reports nothing, when the desktop refuses with unknown-session', async () => {
@@ -361,7 +375,7 @@ describe('ComposerBar', () => {
       });
 
       it('counts nothing when the send fails', async () => {
-        mockSendUserMessage.mockRejectedValue(new Error('Not connected'));
+        mockSendUserMessage.mockRejectedValue(new ChannelDisconnectedError('Relay socket closed (1006)'));
         await renderComposer();
         await fireEvent.changeText(screen.getByTestId('composer-input'), 'hello agent');
         await fireEvent.press(screen.getByTestId('composer-send'));

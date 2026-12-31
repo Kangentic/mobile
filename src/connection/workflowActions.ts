@@ -1,4 +1,4 @@
-import { CapabilityError, CapabilityTimeoutError, isNotGrantedRefusal } from '@/channel';
+import { CapabilityTimeoutError, isDesktopRefusal, isNotGrantedRefusal } from '@/channel';
 import { selectIsGranted, useBoardStore } from '@/state/boardStore';
 import { useWorkflowStore } from '@/state/workflowStore';
 import { parseWorkflowDetail, parseWorkflowList } from '@/workflow/workflowView';
@@ -93,7 +93,7 @@ export async function controlWorkflow(control: WorkflowControl, homeProjectId: s
     // Narrowed a moment before the tap (protocol 0.33.0): the control dims as
     // the refusal lands, and no line says why.
     if (error instanceof CapabilityTimeoutError || isNotGrantedRefusal(error)) failure = null;
-    else if (error instanceof CapabilityError) {
+    else if (isDesktopRefusal(error)) {
       const refusalText = error.message.trim().slice(0, DESKTOP_REFUSAL_MESSAGE_MAX_LENGTH);
       failure = refusalText.length > 0 ? refusalText : fallback;
     } else failure = fallback;

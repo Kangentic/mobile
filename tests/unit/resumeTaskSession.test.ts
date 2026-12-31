@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BoardTaskWire } from '@kangentic/protocol';
-import { CapabilityError } from '@/channel/verbClient';
+import { CapabilityError, UnreadableReplyError } from '@/channel/verbClient';
 import { RESUME_WAIT_MS, resumeTaskOnOpen, resumeTaskSession } from '@/connection/actions';
 import { boardSnapshotFixture, boardTaskFixture } from '@/devsupport/desktopFixtures';
 import { useBoardStore } from '@/state/boardStore';
@@ -106,6 +106,20 @@ describe('resumeTaskSession', () => {
     const attempt = await resumeTaskSession('task-1', 'project-1');
 
     expect(attempt).toEqual({ phase: 'failed', message: null });
+  });
+
+  /**
+   * Task #197: the desktop did the work, so the text is the phone's own, written
+   * for a log. Mutation seen failing: `instanceof CapabilityError` in place of
+   * `isDesktopRefusal`.
+   */
+  it('fails with no text of its own when the reply cannot be read', async () => {
+    startSession.mockRejectedValue(new UnreadableReplyError('start-session', 'start-session response is missing "outcome"'));
+
+    const attempt = await resumeTaskSession('task-1', 'project-1');
+
+    expect(attempt).toEqual({ phase: 'failed', message: null });
+    expect(useResumeStore.getState().byTaskId['task-1']).toEqual({ phase: 'failed', message: null });
   });
 
   /**

@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react-native';
 import { UNKNOWN_SESSION_ERROR_CODE, NOT_GRANTED_ERROR_CODE, type BoardTaskWire, type CapabilityVerb } from '@kangentic/protocol';
-import { CapabilityError, CapabilityTimeoutError } from '@/channel';
+import { CapabilityError, CapabilityTimeoutError, ChannelDisconnectedError } from '@/channel';
 import { ThemeProvider } from '@/components';
 import { SEND_CHAT_WAIT_MS, SEND_FAILED_NOTE, SEND_UNANSWERED_NOTE } from '@/components/composer/useUnansweredSend';
 import { darkTerminalTheme } from '@/components/theme/tokens';
@@ -375,8 +375,9 @@ describe('FileDiffScreen', () => {
       });
     });
 
+    /** Task #197. Mutation seen failing: the fixed line shown for every error. */
     it('keeps the comment and says why when it did not go, and reports it', async () => {
-      const failure = new Error('No room in the queue');
+      const failure = new CapabilityError('send-user-message', 'No room in the queue');
       jest.mocked(sendUserMessage).mockRejectedValue(failure);
       await renderDiff();
       await tapRow(2);
@@ -385,6 +386,18 @@ describe('FileDiffScreen', () => {
       expect(screen.getByTestId('diff-comment-note')).toHaveTextContent('No room in the queue');
       expect(screen.getByTestId('diff-comment-input').props.value).toBe('Why two?');
       expect(mockReportHandledError).toHaveBeenCalledWith('diff-comment-send', failure);
+    });
+
+    /** Task #197. Mutation seen failing: `error instanceof Error ? error.message : SEND_FAILED_NOTE`. */
+    it("shows the fixed line, never a dropped channel's own text", async () => {
+      jest.mocked(sendUserMessage).mockRejectedValue(new ChannelDisconnectedError('Relay socket closed (1006)'));
+      await renderDiff();
+      await tapRow(2);
+      await writeAndSend('Why two?');
+
+      expect(screen.getByTestId('diff-comment-note')).toHaveTextContent(SEND_FAILED_NOTE);
+      expect(screen.queryByText(/Relay socket closed/)).toBeNull();
+      expect(screen.getByTestId('diff-comment-input').props.value).toBe('Why two?');
     });
 
     it('says a session ended without reporting it', async () => {

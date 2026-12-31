@@ -5,7 +5,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { JsonValue } from '@kangentic/protocol';
-import { CapabilityError, CapabilityTimeoutError } from '@/channel';
+import { CapabilityError, CapabilityTimeoutError, UnreadableReplyError } from '@/channel';
 import { boardSnapshotFixture } from '@/devsupport/desktopFixtures';
 import { useBoardStore } from '@/state/boardStore';
 import { useWorkflowStore } from '@/state/workflowStore';
@@ -169,6 +169,13 @@ describe('controlWorkflow', () => {
     await controlWorkflow('resume', 'project-1', 'workflow-1');
     expect(useWorkflowStore.getState().controlFailuresById['workflow-1']).toBe(WORKFLOW_RESUME_FAILED_MESSAGE);
     boardToolWrite.mockRejectedValueOnce(new Error('Not connected'));
+    await controlWorkflow('pause', 'project-1', 'workflow-1');
+    expect(useWorkflowStore.getState().controlFailuresById['workflow-1']).toBe(WORKFLOW_PAUSE_FAILED_MESSAGE);
+  });
+
+  /** Task #197. Mutation seen failing: `error instanceof Error` in place of `isDesktopRefusal`. */
+  it('shows its fixed line for a reply it could not read, never the log text', async () => {
+    boardToolWrite.mockRejectedValueOnce(new UnreadableReplyError('board-tool-write', 'board-tool response is missing "result"'));
     await controlWorkflow('pause', 'project-1', 'workflow-1');
     expect(useWorkflowStore.getState().controlFailuresById['workflow-1']).toBe(WORKFLOW_PAUSE_FAILED_MESSAGE);
   });

@@ -10,6 +10,7 @@ import { NO_SESSION_ATTACH, sessionDraftKey, type SessionAttach } from '@/attach
 import { sendUserMessage } from '@/connection/actions';
 import { clearSentAttachments, isExpiredUploadRefusal, refreshExpiredAttachments } from '@/connection/attachmentActions';
 import { noteTypedInTerminal } from '@/connection/questionActions';
+import { sendFailureLine } from '@/connection/sendFailureLine';
 import { getRetentionProbeVariant } from '@/devsupport/retentionProbe';
 import { reportHandledError } from '@/observability/crashReporting';
 import { selectDraftBlocksSubmit, selectReadyUploadIds, useAttachmentStore } from '@/state/attachmentStore';
@@ -201,7 +202,7 @@ export function ComposerBar({ sessionId, attach = NO_SESSION_ATTACH }: ComposerB
           // Over the files it carried: the reason in a few words, as a chip
           // says it. Over anything else: the desktop's own sentence.
           const fileReason = error instanceof CapabilityError ? uploadRefusalCopy(error.code) : null;
-          setNote({ text: fileReason ?? (error instanceof Error ? error.message : SEND_FAILED_NOTE), color: 'danger' });
+          setNote({ text: fileReason ?? sendFailureLine(error, SEND_FAILED_NOTE), color: 'danger' });
           if (isExpiredUploadRefusal(error)) {
             // The desktop no longer holds a chip's file (it restarted, or the
             // file sat past its day): send those again; the person taps Send
