@@ -67,6 +67,19 @@ describe('buildUnifiedDiffLines', () => {
       { kind: 'add', text: 'c', oldLineNumber: null, newLineNumber: 2 },
     ]);
   });
+
+  it('splits a CRLF file into lines that keep their carriage return', () => {
+    // A Windows desktop sends whole files with CRLF endings, and jsdiff 10 rewrote the tokenizer
+    // that splits them. A token that swallowed or split the pair would misnumber every line.
+    const lines = buildUnifiedDiffLines('a\r\nb\r\n', 'a\r\nc\r\n');
+
+    expect(lines).toEqual([
+      { kind: 'hunk-header', text: '@@ -1,2 +1,2 @@', oldLineNumber: null, newLineNumber: null },
+      { kind: 'context', text: 'a\r', oldLineNumber: 1, newLineNumber: 1 },
+      { kind: 'remove', text: 'b\r', oldLineNumber: 2, newLineNumber: null },
+      { kind: 'add', text: 'c\r', oldLineNumber: null, newLineNumber: 2 },
+    ]);
+  });
 });
 
 describe('maxLineLength', () => {
