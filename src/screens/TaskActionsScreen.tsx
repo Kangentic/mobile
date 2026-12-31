@@ -8,7 +8,7 @@ import type { UnsavedWorkRefusalPayload } from '@kangentic/protocol';
 import { ArtifactPlatformLogo, Icon, SheetActionRow, Stack, Text, useTheme, type TextColorRole } from '@/components';
 import { prStateSummary } from '@/components/board/prChipPresentation';
 import { UnsavedWorkAsk } from '@/components/board/UnsavedWorkAsk';
-import { CapabilityError, CapabilityTimeoutError, isNotGrantedRefusal, unsavedWorkRefusal } from '@/channel';
+import { CapabilityTimeoutError, taskActionFailureLine, unsavedWorkRefusal } from '@/channel';
 import {
   PAUSE_WAIT_MS,
   archiveTask,
@@ -56,16 +56,6 @@ export const PAUSE_UNCONFIRMED_MESSAGE = 'Desktop has not confirmed the pause ye
  */
 export const AUTOMATIONS_PAUSE_FAILED_MESSAGE = "Couldn't pause automations - check the connection";
 export const AUTOMATIONS_RESUME_FAILED_MESSAGE = "Couldn't resume automations - check the connection";
-
-/**
- * The line a failed action leaves in the sheet, or null for none: a refusal
- * coded `not-granted` (protocol 0.33.0) means the phone was narrowed a moment
- * before the tap, and the row dims as the refusal lands with no line saying why.
- */
-function messageForActionError(error: unknown, fallback: string): string | null {
-  if (isNotGrantedRefusal(error)) return null;
-  return error instanceof CapabilityError ? error.message : error instanceof Error ? error.message : fallback;
-}
 
 /**
  * The long-press hub for a task card, as a native form sheet route: the full
@@ -212,8 +202,10 @@ export function TaskActionsScreen(): React.JSX.Element {
       return;
     }
     setErrorMessage(null);
+    // The OS link opener's own reason, not the desktop's, so this row does not
+    // follow `taskActionFailureLine`.
     void Linking.openURL(prUrl).catch((error: unknown) =>
-      setErrorMessage(messageForActionError(error, 'Could not open the pull request')),
+      setErrorMessage(error instanceof Error ? error.message : 'Could not open the pull request'),
     );
   }, [prUrl]);
 
@@ -346,7 +338,8 @@ export function TaskActionsScreen(): React.JSX.Element {
    * `update_task`, which never restarts the session. The card changes at once
    * and the sheet closes once the desktop accepts; a refusal or a lost
    * connection puts the card back and stays in the sheet with the reason,
-   * where the desktop would raise a toast.
+   * where the desktop would raise a toast. No answer closes the sheet too: the
+   * switch most likely landed, and the next board decides (task #197).
    */
   const onToggleAutomations = useCallback(() => {
     if (!taskId || !projectId) {
@@ -363,9 +356,15 @@ export function TaskActionsScreen(): React.JSX.Element {
       .then(() => closeIfStillOpen())
       .catch((error: unknown) => {
         reportHandledError('task-automations', error);
+        if (error instanceof CapabilityTimeoutError) {
+          // The write target stays held, so the row keeps its label as the
+          // sheet closes.
+          closeIfStillOpen();
+          return;
+        }
         setAutomationsWriteTarget(null);
         setErrorMessage(
-          messageForActionError(error, pauseRequested ? AUTOMATIONS_PAUSE_FAILED_MESSAGE : AUTOMATIONS_RESUME_FAILED_MESSAGE),
+          taskActionFailureLine(error, pauseRequested ? AUTOMATIONS_PAUSE_FAILED_MESSAGE : AUTOMATIONS_RESUME_FAILED_MESSAGE),
         );
       });
   }, [taskId, projectId, tapPausesAutomations, resumeOffer.offered, closeIfStillOpen]);
@@ -424,7 +423,14 @@ export function TaskActionsScreen(): React.JSX.Element {
             return;
           }
           reportHandledError('task-archive', error);
-          setErrorMessage(messageForActionError(error, 'Archive failed - check the connection'));
+          if (error instanceof CapabilityTimeoutError) {
+            // Not a failure (task #197): the desktop may have archived it with
+            // only the answer lost. The card stays put until the next board
+            // says, and archiving it again asks again if there is work to lose.
+            closeIfStillOpen();
+            return;
+          }
+          setErrorMessage(taskActionFailureLine(error, 'Archive failed - check the connection'));
         })
         .finally(() => setActionInFlight(false));
     },
@@ -472,7 +478,7 @@ export function TaskActionsScreen(): React.JSX.Element {
           closeIfStillOpen();
           return;
         }
-        setErrorMessage(messageForActionError(error, 'Delete failed - check the connection'));
+        setErrorMessage(taskActionFailureLine(error, 'Delete failed - check the connection'));
       })
       .finally(() => setActionInFlight(false));
   }, [taskId, projectId, closeIfStillOpen]);

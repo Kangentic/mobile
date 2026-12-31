@@ -170,6 +170,19 @@ export function isNotGrantedRefusal(error: unknown): error is CapabilityError {
 }
 
 /**
+ * The line a failed task action shows, or null for none. One rule for every
+ * task screen (task #197): the desktop's own sentence when it refused, else the
+ * action's fixed `fallback`. An error the phone made itself (a timeout, a
+ * dropped channel, a reply it could not read) carries text written for a log,
+ * and a blank refusal says nothing, so both show the fallback. Resume and Pause
+ * follow the same rule in their own actions, which also cap the sentence.
+ */
+export function taskActionFailureLine(error: unknown, fallback: string): string | null {
+  if (isNotGrantedRefusal(error)) return null;
+  return isDesktopRefusal(error) && error.message.trim().length > 0 ? error.message : fallback;
+}
+
+/**
  * What a move would delete, when `error` is the desktop's refusal to make it
  * without asking (protocol 0.34.0's `unsaved-work`), or null for any other
  * error. Counts this build cannot read come back as both zero, which is also

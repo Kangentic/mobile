@@ -7,17 +7,18 @@
  * every component test, so this is the only place the real write runs.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CapabilityError } from '@/channel';
+import { CapabilityError, CapabilityTimeoutError } from '@/channel';
 import { updateTaskFields } from '@/connection/actions';
 import { useBoardStore } from '@/state/boardStore';
 import { boardSnapshotFixture, boardTaskFixture } from '@/devsupport/desktopFixtures';
 
-const { boardToolWrite } = vi.hoisted(() => ({
+const { boardToolWrite, refreshBoard } = vi.hoisted(() => ({
   boardToolWrite: vi.fn(),
+  refreshBoard: vi.fn(),
 }));
 
 vi.mock('@/connection/connectionManager', () => ({
-  getActiveConnection: vi.fn(() => null),
+  getActiveConnection: vi.fn(() => ({ subscriptions: { refreshBoard } })),
   requireSubscriptions: vi.fn(),
   requireVerbClient: () => ({ boardToolWrite }),
 }));
@@ -46,6 +47,7 @@ function automationsDisabledOfTask(): boolean | null | undefined {
 
 afterEach(() => {
   boardToolWrite.mockReset();
+  refreshBoard.mockReset();
   useBoardStore.getState().reset();
 });
 
@@ -87,6 +89,23 @@ describe('updateTaskFields: priority and labels', () => {
 
     await expect(updateTaskFields({ projectId: 'project-1', taskId: 'task-1', priority: 1, labels: ['ui'] })).rejects.toBe(refusal);
     expect(row()).toEqual({ priority: 2, labels: ['api'] });
+  });
+
+  /**
+   * Task #197: Edit's form stays open on a timeout, so its card goes back to
+   * what the desktop last said, and the board is read again in case it landed.
+   * Mutation seen failing: every timeout committed, as the switch's is.
+   */
+  it('puts both back when the desktop never answers, and reads the board again', async () => {
+    seedPicked();
+    const timeout = new CapabilityTimeoutError('board-tool-write');
+    boardToolWrite.mockRejectedValue(timeout);
+
+    await expect(updateTaskFields({ projectId: 'project-1', taskId: 'task-1', priority: 1, labels: ['ui'] })).rejects.toBe(timeout);
+
+    expect(row()).toEqual({ priority: 2, labels: ['api'] });
+    expect(useBoardStore.getState().pendingEdits).toEqual([]);
+    expect(refreshBoard).toHaveBeenCalledWith('project-1');
   });
 
   it('names neither when only the title changed', async () => {
@@ -136,6 +155,33 @@ describe('updateTaskFields: the automations switch', () => {
 
     expect(automationsDisabledOfTask()).toBe(false);
     expect(useBoardStore.getState().pendingEdits).toEqual([]);
+    expect(refreshBoard).not.toHaveBeenCalled();
+  });
+
+  /**
+   * Task #197: the desktop writes the row before it answers, so a switch with
+   * no answer most likely landed. Both directions, because resuming writes the
+   * falsy value. Seen failing against the code before it: the flip was rolled
+   * back, with no read. Mutation seen failing: the edit left pending, which hid
+   * the board that said otherwise.
+   */
+  it.each([
+    ['a pause', false],
+    ['a resume', true],
+  ])('keeps the flip when %s gets no answer, and lets the next board decide', async (_label, heldBefore) => {
+    seedBoard(heldBefore);
+    const timeout = new CapabilityTimeoutError('board-tool-write');
+    boardToolWrite.mockRejectedValue(timeout);
+
+    await expect(updateTaskFields({ projectId: 'project-1', taskId: 'task-1', automationsDisabled: !heldBefore })).rejects.toBe(timeout);
+
+    expect(automationsDisabledOfTask()).toBe(!heldBefore);
+    expect(refreshBoard).toHaveBeenCalledTimes(1);
+    expect(refreshBoard).toHaveBeenCalledWith('project-1');
+
+    // The desktop never got it: its board puts the card back.
+    seedBoard(heldBefore);
+    expect(automationsDisabledOfTask()).toBe(heldBefore);
   });
 
   // Resume automations is `false`, the falsy value. A truthy check anywhere on

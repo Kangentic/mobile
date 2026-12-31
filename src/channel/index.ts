@@ -119,6 +119,7 @@ export {
   isDesktopRefusal,
   isNotGrantedRefusal,
   isStalePromptRefusal,
+  taskActionFailureLine,
   unsavedWorkRefusal,
   type ReadDiffFileListInput,
   type ReadDiffFileContentInput,

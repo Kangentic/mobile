@@ -5,7 +5,7 @@ import { Button, Screen, Text } from '@/components';
 import { AttachmentChipRow } from '@/components/composer/AttachmentChipRow';
 import { TaskSheetConfirmRow } from '@/components/composer/TaskSheetAttachButton';
 import { useTaskSheetAttachments } from '@/components/composer/useTaskSheetAttachments';
-import { CapabilityError, isNotGrantedRefusal } from '@/channel';
+import { CapabilityError, isNotGrantedRefusal, taskActionFailureLine } from '@/channel';
 import { uploadRefusalCopy } from '@/attachments/attachmentRules';
 import { editTaskDraftKey } from '@/attachments/attachmentTargets';
 import { updateTaskFields } from '@/connection/actions';
@@ -115,8 +115,10 @@ function EditTaskForm({ task }: { task: BoardTaskWire }): React.JSX.Element {
         submitFailed(error);
         // Narrowed a moment before the tap: Save dims as the refusal lands.
         if (isNotGrantedRefusal(error)) return;
+        // A timeout stays open like any failure, where Move and Archive close:
+        // if the save never arrived, closing would lose what was typed.
         const fileReason = error instanceof CapabilityError ? uploadRefusalCopy(error.code) : null;
-        setErrorMessage(fileReason ?? (error instanceof Error ? error.message : 'Edit failed - check the connection'));
+        setErrorMessage(fileReason ?? taskActionFailureLine(error, 'Edit failed - check the connection'));
       })
       .finally(() => setSaveInFlight(false));
   }, [

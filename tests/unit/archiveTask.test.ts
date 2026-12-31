@@ -8,13 +8,15 @@
  * component test, so this is the only place the real lookup runs.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CapabilityError, CapabilityTimeoutError, unsavedWorkRefusal } from '@/channel';
+import { CapabilityError, CapabilityTimeoutError, ChannelDisconnectedError, unsavedWorkRefusal } from '@/channel';
 import { archiveTask, deleteTaskFromBoard, moveTaskOptimistic } from '@/connection/actions';
 import { selectArchived, useBoardStore } from '@/state/boardStore';
 import { boardColumnFixture, boardSnapshotFixture, boardTaskFixture } from '@/devsupport/desktopFixtures';
+import { flushMicrotasks } from '../helpers/async';
 
-const { moveTask, boardToolWrite, refreshBoard } = vi.hoisted(() => ({
+const { moveTask, boardToolWrite, refreshBoard, readBoardArchived } = vi.hoisted(() => ({
   moveTask: vi.fn(),
+  readBoardArchived: vi.fn(),
   boardToolWrite: vi.fn(),
   refreshBoard: vi.fn(),
 }));
@@ -22,7 +24,7 @@ const { moveTask, boardToolWrite, refreshBoard } = vi.hoisted(() => ({
 vi.mock('@/connection/connectionManager', () => ({
   getActiveConnection: vi.fn(() => ({ subscriptions: { refreshBoard } })),
   requireSubscriptions: vi.fn(),
-  requireVerbClient: () => ({ moveTask, boardToolWrite }),
+  requireVerbClient: () => ({ moveTask, boardToolWrite, readBoardArchived }),
 }));
 vi.mock('@/connection/bootstrap', () => ({ runBootstrap: vi.fn() }));
 // actions.ts reaches the crash-reporting door, whose Sentry import reads native modules at load.
@@ -58,6 +60,7 @@ afterEach(() => {
   moveTask.mockReset();
   boardToolWrite.mockReset();
   refreshBoard.mockReset();
+  readBoardArchived.mockReset();
   useBoardStore.getState().reset();
 });
 
@@ -103,6 +106,83 @@ describe('a finished task leaving Done', () => {
     ).rejects.toThrow('refused');
 
     expect(archivedIds()).toEqual(['task-9']);
+  });
+
+  /** The archive as the desktop answers a read of Done. */
+  function archivePage(taskIds: readonly string[]) {
+    return {
+      projectId: 'project-1',
+      archivedTasks: taskIds.map((id) => boardTaskFixture({ id, swimlane_id: 'lane-done', archived_at: '2026-12-01T10:00:00.000Z' })),
+      archivedTotalCount: taskIds.length,
+      summariesByTaskId: {},
+    };
+  }
+
+  function moveOutOfDone(): Promise<void> {
+    return moveTaskOptimistic({ projectId: 'project-1', taskId: 'task-9', targetSwimlaneId: 'lane-old-sprint', targetPosition: 0 });
+  }
+
+  /**
+   * Task #197: unlike a delete, the row is not taken out on the timeout itself.
+   * A board read does not carry the archive, so a row removed for a move that
+   * never landed would be on neither until Done is read again.
+   *
+   * Mutations seen failing: the timeout calling `removeArchivedTask`, and the
+   * read awaited with no `catch`.
+   */
+  it('stays in the archive when the move gets no answer and Done cannot be read, and the timeout is what rejects', async () => {
+    seedArchive();
+    const timeout = new CapabilityTimeoutError('move-task');
+    moveTask.mockRejectedValueOnce(timeout);
+    readBoardArchived.mockRejectedValueOnce(new ChannelDisconnectedError('Relay socket closed (1006)'));
+
+    await expect(moveOutOfDone()).rejects.toBe(timeout);
+    await flushMicrotasks();
+
+    expect(readBoardArchived).toHaveBeenCalledTimes(1);
+    expect(archivedIds()).toEqual(['task-9']);
+    expect(refreshBoard).toHaveBeenCalledWith('project-1');
+  });
+
+  /** Mutation seen failing: the timeout branch without its `loadArchivedTasks` line. */
+  it('reads Done again when the move gets no answer, and a page without the task takes the row off', async () => {
+    seedArchive();
+    const timeout = new CapabilityTimeoutError('move-task');
+    moveTask.mockRejectedValueOnce(timeout);
+    readBoardArchived.mockResolvedValueOnce(archivePage([]));
+
+    await expect(moveOutOfDone()).rejects.toBe(timeout);
+    await flushMicrotasks();
+
+    expect(readBoardArchived).toHaveBeenCalledWith('project-1', { limit: 25, offset: 0 });
+    expect(archivedIds()).toEqual([]);
+    expect(selectArchived(useBoardStore.getState(), 'project-1').totalCount).toBe(0);
+  });
+
+  /** The move never landed. Mutation seen failing: the row removed once the read answers. */
+  it('keeps the row when the page read after no answer still holds the task', async () => {
+    seedArchive();
+    moveTask.mockRejectedValueOnce(new CapabilityTimeoutError('move-task'));
+    readBoardArchived.mockResolvedValueOnce(archivePage(['task-9', 'task-8']));
+
+    await expect(moveOutOfDone()).rejects.toThrow(CapabilityTimeoutError);
+    await flushMicrotasks();
+
+    expect(archivedIds()).toEqual(['task-9', 'task-8']);
+  });
+
+  /** Mutation seen failing: the read made without the `leavesArchive()` check. */
+  it('reads no archive when a live task\'s move gets no answer', async () => {
+    seedArchive();
+    moveTask.mockRejectedValueOnce(new CapabilityTimeoutError('move-task'));
+
+    await expect(
+      moveTaskOptimistic({ projectId: 'project-1', taskId: 'task-1', targetSwimlaneId: 'lane-old-sprint', targetPosition: 0 }),
+    ).rejects.toThrow(CapabilityTimeoutError);
+    await flushMicrotasks();
+
+    expect(refreshBoard).toHaveBeenCalledWith('project-1');
+    expect(readBoardArchived).not.toHaveBeenCalled();
   });
 
   /** An archive read can land mid-move and already hold the task just archived. */
@@ -268,6 +348,78 @@ describe('a move the desktop may refuse over unsaved work', () => {
     expect(moveTask).toHaveBeenCalledTimes(1);
     expect(cardColumn()).toBe('lane-doing');
     expect(columns.filter((column) => column !== 'lane-doing')).toEqual([]);
+  });
+
+  /**
+   * Task #197: the desktop answers a move once the row is written, so one with
+   * no answer most likely landed. The card stays in its new column, the board
+   * is read again, and that board decides.
+   */
+  describe('and never answers', () => {
+    /** The board the desktop sends if the move never landed, or was refused. */
+    function readBoardWithCardIn(columnId: string): void {
+      useBoardStore.getState().applyBoardSnapshot(
+        boardSnapshotFixture({
+          projectId: 'project-1',
+          columns: COLUMNS_WITH_DOING,
+          tasks: [boardTaskFixture({ id: 'task-1', swimlane_id: columnId, position: 0 })],
+        }),
+      );
+    }
+
+    /** Seen failing against the code before it: the card rolled back to 'lane-doing', with no read. */
+    it('keeps the card in its new column, reads the board again and still throws the timeout', async () => {
+      const timeout = new CapabilityTimeoutError('move-task');
+      moveTask.mockRejectedValueOnce(timeout);
+
+      await expect(move('lane-review')).rejects.toBe(timeout);
+
+      expect(cardColumn()).toBe('lane-review');
+      expect(refreshBoard).toHaveBeenCalledTimes(1);
+      expect(refreshBoard).toHaveBeenCalledWith('project-1');
+    });
+
+    /** Mutation seen failing: the timeout leaving its move pending, which every snapshot re-applies. */
+    it('puts the card back when the next board still has it in its old column', async () => {
+      moveTask.mockRejectedValueOnce(new CapabilityTimeoutError('move-task'));
+      await expect(move('lane-review')).rejects.toThrow(CapabilityTimeoutError);
+      expect(useBoardStore.getState().pendingMoves).toEqual([]);
+
+      readBoardWithCardIn('lane-doing');
+      expect(cardColumn()).toBe('lane-doing');
+    });
+
+    /**
+     * The lost answer may have been the unsaved-work refusal, with nothing
+     * moved, so the card waits for the board. Mutation seen failing: the
+     * timeout calling `moveCard()` for these two.
+     */
+    it.each(['lane-todo', 'lane-done'])('leaves the card where it is for a move into %s, and lets the board say', async (columnId) => {
+      const columns: string[] = [];
+      const unsubscribe = useBoardStore.subscribe(() => columns.push(cardColumn()));
+      const timeout = new CapabilityTimeoutError('move-task');
+      moveTask.mockRejectedValueOnce(timeout);
+
+      await expect(move(columnId)).rejects.toBe(timeout);
+      unsubscribe();
+
+      expect(columns.filter((column) => column !== 'lane-doing')).toEqual([]);
+      expect(cardColumn()).toBe('lane-doing');
+      expect(refreshBoard).toHaveBeenCalledWith('project-1');
+
+      readBoardWithCardIn(columnId);
+      expect(cardColumn()).toBe(columnId);
+    });
+
+    /** A dropped channel is still a failure. Mutation seen failing: the branch taking every plain Error. */
+    it('rolls the card back when the connection drops, and does not read the board again', async () => {
+      moveTask.mockRejectedValueOnce(new ChannelDisconnectedError('Relay socket closed (1006)'));
+
+      await expect(move('lane-review')).rejects.toThrow(ChannelDisconnectedError);
+
+      expect(cardColumn()).toBe('lane-doing');
+      expect(refreshBoard).not.toHaveBeenCalled();
+    });
   });
 
   /** Done keeps the branch, so commits alone are nothing to ask about. */

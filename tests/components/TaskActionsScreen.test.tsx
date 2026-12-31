@@ -5,7 +5,7 @@ import type { BoardTaskWire, BoardTaskWorkflowWire, CapabilityVerb } from '@kang
 import { ThemeProvider } from '@/components';
 import { darkTerminalTheme } from '@/components/theme/tokens';
 import { Ban, Columns3Cog } from 'lucide-react-native';
-import { CapabilityError, CapabilityTimeoutError } from '@/channel';
+import { CapabilityError, CapabilityTimeoutError, ChannelDisconnectedError } from '@/channel';
 import {
   AUTOMATIONS_PAUSE_FAILED_MESSAGE,
   AUTOMATIONS_RESUME_FAILED_MESSAGE,
@@ -721,8 +721,9 @@ describe('TaskActionsScreen', () => {
 
     it('keeps the sheet open with the reason when the OS refuses to open the pull request', async () => {
       // The `.catch` on `Linking.openURL` had no test at all - the mock was a
-      // permanent `mockResolvedValue(true)`, never made to reject. Mirrors the
-      // archive-failure test below for the same handler shape.
+      // permanent `mockResolvedValue(true)`, never made to reject. This row keeps
+      // a plain Error's text, unlike the rows that ask the desktop: the reason
+      // is the OS link opener's (task #197).
       seedBoard({ withDoneColumn: true, task: linkedPr });
       mockOpenURL.mockRejectedValueOnce(new Error('No app can handle this link'));
       await renderTaskActions();
@@ -1558,6 +1559,89 @@ describe('TaskActionsScreen', () => {
       expect(mockBack).not.toHaveBeenCalled();
       expect(mockReportHandledError).toHaveBeenCalledWith('task-automations', 'no reason');
     });
+
+    /**
+     * Task #197. Seen failing against the code before it: the sheet stayed open
+     * on the timeout, showing `Capability request "board-tool-write" timed out`.
+     * Mutation seen failing: clearing the write target before the close, which
+     * relabelled the row.
+     */
+    it.each([
+      ['pausing', false, 'Pause automations'],
+      ['resuming', true, 'Resume automations'],
+    ])('closes when %s gets no answer, with the tapped label kept, and still reports it', async (_label, automationsDisabled, rowLabel) => {
+      seedBoard({ withDoneColumn: true, task: { automations_disabled: automationsDisabled } });
+      const timeout = new CapabilityTimeoutError('board-tool-write');
+      // What the real action leaves on a timeout: the flip, which the next board decides.
+      mockUpdateTaskFields.mockImplementationOnce(() => {
+        patchTaskRow({ automations_disabled: !automationsDisabled });
+        return Promise.reject(timeout);
+      });
+      await renderTaskActions();
+
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId(AUTOMATIONS_ROW));
+      });
+
+      expect(mockBack).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId('task-action-error')).toBeNull();
+      expect(screen.queryByText(/timed out/)).toBeNull();
+      // The row must not relabel itself as the sheet slides away.
+      expect(screen.getByTestId(AUTOMATIONS_ROW)).toHaveTextContent(rowLabel);
+      expect(mockReportHandledError).toHaveBeenCalledTimes(1);
+      expect(mockReportHandledError).toHaveBeenCalledWith('task-automations', timeout);
+    });
+  });
+
+  /**
+   * Task #197: one rule for a failure's text. The desktop's own sentence is
+   * shown; an error the phone made itself was written for a log, so its action's
+   * fixed line is shown instead. Seen failing against the code before it: each
+   * row showed "Relay socket closed (1006)".
+   */
+  describe('a lost connection', () => {
+    const LOG_TEXT = 'Relay socket closed (1006)';
+
+    async function press(testID: string): Promise<void> {
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId(testID));
+      });
+    }
+
+    it('shows Archive\'s fixed line, and stays open', async () => {
+      mockArchiveTask.mockRejectedValueOnce(new ChannelDisconnectedError(LOG_TEXT));
+      await renderTaskActions();
+      await press('task-action-archive');
+
+      expect(screen.getByTestId('task-action-error')).toHaveTextContent('Archive failed - check the connection');
+      expect(screen.queryByText(LOG_TEXT)).toBeNull();
+      expect(mockBack).not.toHaveBeenCalled();
+    });
+
+    it('shows Delete\'s fixed line in the question, and stays open', async () => {
+      mockDeleteTaskFromBoard.mockRejectedValueOnce(new ChannelDisconnectedError(LOG_TEXT));
+      await renderTaskActions();
+      await press('task-action-delete');
+      await press('task-action-delete-confirm');
+
+      expect(screen.getByTestId('task-action-delete-ask-error')).toHaveTextContent('Delete failed - check the connection');
+      expect(screen.queryByText(LOG_TEXT)).toBeNull();
+      expect(mockBack).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['pause', false, AUTOMATIONS_PAUSE_FAILED_MESSAGE],
+      ['resume', true, AUTOMATIONS_RESUME_FAILED_MESSAGE],
+    ])('shows the fixed line for a failed automations %s, and stays open', async (_label, automationsDisabled, expectedLine) => {
+      seedBoard({ withDoneColumn: true, task: { automations_disabled: automationsDisabled } });
+      mockUpdateTaskFields.mockRejectedValueOnce(new ChannelDisconnectedError(LOG_TEXT));
+      await renderTaskActions();
+      await press('task-action-automations');
+
+      expect(screen.getByTestId('task-action-error')).toHaveTextContent(expectedLine);
+      expect(screen.queryByText(LOG_TEXT)).toBeNull();
+      expect(mockBack).not.toHaveBeenCalled();
+    });
   });
 
   it('titles itself with the task and offers the full lifecycle', async () => {
@@ -1642,6 +1726,72 @@ describe('TaskActionsScreen', () => {
       resolveArchive();
     });
 
+    expect(mockBack).not.toHaveBeenCalled();
+  });
+
+  /**
+   * Task #197: an archive with no answer is not shown as a failure. The board is
+   * read again and says where the card is. Seen failing against the code before
+   * it: the sheet stayed open on `Capability request "move-task" timed out`.
+   */
+  it('closes the sheet when the archive gets no answer, showing no line, and still reports it', async () => {
+    const timeout = new CapabilityTimeoutError('move-task');
+    mockArchiveTask.mockRejectedValueOnce(timeout);
+    await renderTaskActions();
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('task-action-archive'));
+    });
+
+    expect(mockBack).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('task-action-error')).toBeNull();
+    expect(screen.queryByText(/timed out/)).toBeNull();
+    expect(mockReportHandledError).toHaveBeenCalledTimes(1);
+    expect(mockReportHandledError).toHaveBeenCalledWith('task-archive', timeout);
+  });
+
+  /** The timeout's close goes through closeIfStillOpen too. Mutation seen failing: a bare `router.back()` in that branch. */
+  it('does not pop a screen underneath when the sheet is dismissed before an unanswered archive times out', async () => {
+    let rejectArchive: (error: Error) => void = () => undefined;
+    mockArchiveTask.mockReturnValueOnce(
+      new Promise<void>((_resolve, reject) => {
+        rejectArchive = reject;
+      }),
+    );
+    const { unmount } = await renderTaskActions();
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('task-action-archive'));
+    });
+
+    await unmount();
+    await act(async () => {
+      rejectArchive(new CapabilityTimeoutError('move-task'));
+    });
+
+    expect(mockBack).not.toHaveBeenCalled();
+  });
+
+  /** Task #197, the switch's counterpart of the archive's. Mutation seen failing: a bare `router.back()` in that branch. */
+  it('does not pop a screen underneath when the sheet is dismissed before an unanswered automations switch times out', async () => {
+    seedBoard({ withDoneColumn: true, task: { automations_disabled: false } });
+    let rejectSwitch: (error: Error) => void = () => undefined;
+    mockUpdateTaskFields.mockReturnValueOnce(
+      new Promise<void>((_resolve, reject) => {
+        rejectSwitch = reject;
+      }),
+    );
+    const { unmount } = await renderTaskActions();
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('task-action-automations'));
+    });
+    expect(mockUpdateTaskFields).toHaveBeenCalledTimes(1);
+
+    const timeout = new CapabilityTimeoutError('board-tool-write');
+    await unmount();
+    await act(async () => {
+      rejectSwitch(timeout);
+    });
+
+    expect(mockReportHandledError).toHaveBeenCalledWith('task-automations', timeout);
     expect(mockBack).not.toHaveBeenCalled();
   });
 
@@ -1807,8 +1957,8 @@ describe('TaskActionsScreen', () => {
     expect(screen.getByTestId('task-action-delete-cancel').props.accessibilityState.disabled).toBe(true);
   });
 
-  it('keeps the question up with the reason when the delete fails, and reports it', async () => {
-    const failure = new Error('The desktop refused');
+  it('keeps the question up with the reason when the desktop refuses the delete, and reports it', async () => {
+    const failure = new CapabilityError('board-tool-write', 'The desktop refused');
     mockDeleteTaskFromBoard.mockRejectedValueOnce(failure);
     await renderTaskActions();
 
@@ -2055,8 +2205,8 @@ describe('TaskActionsScreen', () => {
     });
   });
 
-  it('keeps the sheet open with the reason when an action fails, and reports it', async () => {
-    const failure = new Error('The desktop refused');
+  it('keeps the sheet open with the reason when the desktop refuses an archive, and reports it', async () => {
+    const failure = new CapabilityError('move-task', 'The desktop refused');
     mockArchiveTask.mockRejectedValueOnce(failure);
     await renderTaskActions();
     await act(async () => {

@@ -6,7 +6,7 @@ import type { UnsavedWorkRefusalPayload } from '@kangentic/protocol';
 import { trackAnalyticsEvent } from '@/analytics/analytics';
 import { Badge, Button, Icon, Row, SheetScrollerSlot, Stack, Text, sheetRowSurface, useTheme } from '@/components';
 import { UnsavedWorkAsk } from '@/components/board/UnsavedWorkAsk';
-import { CapabilityError, isNotGrantedRefusal, unsavedWorkRefusal } from '@/channel';
+import { CapabilityTimeoutError, isNotGrantedRefusal, taskActionFailureLine, unsavedWorkRefusal } from '@/channel';
 import { moveTaskOptimistic } from '@/connection/actions';
 import { reportHandledError } from '@/observability/crashReporting';
 import {
@@ -154,7 +154,18 @@ export function MoveTaskScreen(): React.JSX.Element {
             return;
           }
           reportHandledError('task-move', error);
-          setErrorMessage(error instanceof CapabilityError ? error.message : 'Move failed - check the connection');
+          if (error instanceof CapabilityTimeoutError) {
+            // Not a failure (task #197): the move most likely landed with only
+            // the answer lost, and the next board decides. So the sheet closes
+            // as a move with its answer does, uncounted, since nothing
+            // confirmed it. Into To Do or Done the lost answer may instead have
+            // been the unsaved-work refusal: the card has not moved, and moving
+            // it again asks.
+            triggerHaptic('taskMoved');
+            if (mountedRef.current) router.back();
+            return;
+          }
+          setErrorMessage(taskActionFailureLine(error, 'Move failed - check the connection'));
         })
         .finally(() => setMoveInFlight(false));
     },
