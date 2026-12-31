@@ -36,7 +36,7 @@ const config: ExpoConfig = {
   name: 'Kangentic',
   slug: 'mobile',
   owner: 'kangentic',
-  version: '1.12.0',
+  version: '1.13.0',
   orientation: 'portrait',
   scheme: ['kangentic-pair', 'kangentic'],
   userInterfaceStyle: 'dark',
@@ -382,7 +382,18 @@ const config: ExpoConfig = {
     // a delete or message whose answer was lost no longer reads as failed (task
     // #188), and closing the relay socket detaches its handlers (task #191). No
     // App Privacy change.
-    buildNumber: '33',
+    //
+    // 34 is the v1.13.0 release cut 2026-12-31, for an App Store submission. 33
+    // is spent, tagged ios-b33, and 1.12.0 is live. Native dependencies moved
+    // (task #196): Expo's SDK 58.1.5 list, @sentry/react-native 8.41.0,
+    // react-native-pager-view 10.0.4 and react-native-gesture-handler 3.5.2.
+    // Board swipes and terminal gestures on them have not been seen on a
+    // physical iPhone. The rest is cross-platform: Chat answers every question
+    // of a round and the Board stays drawn after a reconnect (task #194), Chat
+    // can show a Command Terminal's conversation once a desktop release sends
+    // it (task #195), and every failed action reads as one plain sentence (task
+    // #197). No App Privacy change.
+    buildNumber: '34',
     infoPlist: {
       // US export-compliance declaration. `false` asserts the app uses only
       // EXEMPT encryption, which is what App Store Connect stops asking about.
@@ -733,13 +744,21 @@ const config: ExpoConfig = {
     // Android-only; it is the cross-platform list on ios.buildNumber's 33
     // above. No Data safety change.
     //
+    // 31 is the v1.13.0 release cut 2026-12-31, going to the PRODUCTION track as
+    // a full release. 30 is spent, tagged android-vc30. Android-only: the
+    // expo-task-manager patch now carries only the keepalive guard, because
+    // 58.0.16 ships the sEvents lock (Sentry MOBILE-M) upstream, and Sentry can
+    // record Android 17's own not-responding warning as a breadcrumb. The rest
+    // is the cross-platform list on ios.buildNumber's 34 above. No Data safety
+    // change.
+    //
     // Keep this list current on the way OUT of a release, not the way in. The
     // iOS half of this file carried a stale "1 and 2 are spent, hence 3" note
     // into 2026-07-28 and cost a failed release run, because build 3 had in
     // fact already been uploaded. scripts/checkPlayVersionCode.mjs catches a
     // duplicate, but only in the submit job, which is after the ~25 minute
     // build AND after the approval gate.
-    versionCode: 30,
+    versionCode: 31,
     adaptiveIcon: {
       foregroundImage: './assets/brand/adaptive-icon-foreground.png',
       backgroundImage: './assets/brand/adaptive-icon-background.png',
