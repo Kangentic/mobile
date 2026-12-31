@@ -5502,6 +5502,79 @@ the six opens. Total PSS read 139 MB at rest and 261 MB after the opens, against
   next release re-captures it.
 - Any phone, and any CPU or frame cost. Nothing here measured either.
 
+### Dependency upgrade, 2026-12-30 (task #196)
+
+Task #196 took Expo's SDK 58 drift (`expo-task-manager` 58.0.17 among it, with a smaller patch),
+`@sentry/react-native` 8.41.0, `react-native-pager-view` 10.0.4, `react-native-gesture-handler`
+3.5.2, `diff` 10.0.1, `lucide-react-native` 1.97.0, `zustand` 5.1.1, five dev tools and a lockfile
+refresh, and removed `katex`. Every device reading below comes from two local x86_64 release builds
+of the refreshed branch (`2ae9d7bd`) on a throwaway `pixel_7` AVD (API 36, `default` image): **build
+A** carried an uncommitted timing probe and a loopback Sentry DSN that reports nowhere, and **build
+B** was the clean tree. Both read versionName 1.12.0 and versionCode 30.
+
+**`diff` 10 on Hermes (measured, build A).** jsdiff 10 splits lines with a new regular expression,
+and the worry was that it would scan quadratically on Hermes. It does not. The probe ran jsdiff 9.0.0
+and 10.0.1 side by side in one process, on a file with one changed line, 15 rounds per size after a
+warm-up round. Medians in milliseconds, with the range:
+
+| Lines | Tokenizer, 9.0.0 | Tokenizer, 10.0.1 | Whole diff, 9.0.0 | Whole diff, 10.0.1 |
+|---|---|---|---|---|
+| 2000 | 1.53 (1.45-1.73) | 0.65 (0.53-1.11) | 3.99 (3.73-4.94) | 2.45 (2.20-3.05) |
+| 4000 | 3.13 (2.95-3.78) | 1.13 (1.04-1.74) | 8.05 (7.41-10.47) | 5.19 (4.35-6.60) |
+| 8000 | 6.55 (5.97-7.34) | 2.50 (2.23-4.07) | 16.69 (15.76-18.99) | 10.94 (10.22-16.20) |
+
+Each doubling of the lines roughly doubles the time on both versions, and 10.0.1 has the lower median at
+every size (at 8000 lines the whole-diff ranges overlap). That covers small edits to a large file; a
+file rewritten from end to end was not timed.
+
+**Sentry starts under R8 (seen, build A).** With a DSN set, `RNSentry` logged its start, both native
+libraries loaded, and `adb logcat -b crash` stayed empty. `mapping.txt` keeps
+`addBeforeDestroyListener` and `removeBeforeDestroyListener` under their own names and holds
+`SentryReactNativeHostHandler.captureCrashAndWaitForDisk`, the code behind #7212. No event was
+delivered, so this shows the SDK starting and not a crash being reported.
+
+**The smaller task-manager patch reaches the build (read from build A's output).**
+`:expo-task-manager:compileReleaseJavaWithJavac` ran, so `buildFromSource` still compiles the patched
+`TaskService.java` and does not fall back to the prebuilt AAR. What it does at run time needs a push.
+
+**Icons (compared, not rendered).** The 74 lucide icons `src/` imports have the same drawing data in the
+published 1.91.0 and 1.97.0 packages, so no screen or store frame changes for them.
+
+**The other ABIs compile (read from the build's output).** The same tree then built for `arm64-v8a`,
+`armeabi-v7a` and `x86`, gesture-handler 3.5.2's CMake change included. No arm64 build was launched.
+
+**Launch (measured, once, build B).** One cold `am start -W` read 801 ms with the crash buffer empty,
+and the demo pairing completed. One launch with no control is not a startup time. The buffer was read
+again after the checks below and stayed empty.
+
+**Board on pager-view 10.0.4 (seen, build B).** A scratchpad Maestro flow asserted the selected chip
+after each gesture, and a screen recording showed the pages:
+
+- A plain swipe lands on the next column and stays there, four times out of four.
+- A short slow drag moves the page and goes back to the column it started on, chip unchanged, twice
+  out of two.
+- A chip tap from Testing to To Do, four columns away, slides past the columns between and lands.
+- The chip of the next column highlights while the page is still sliding. That is 10.0.4's earlier
+  `onPageSelected` on Android, and a visible change from 10.0.3.
+
+**Terminal on gesture-handler 3.5.2 (seen, build B).** The terminal drew, a two-finger pinch
+(replayed as raw touch events) zoomed it, a one-finger drag panned it, and the fit button returned a
+frame pixel-identical to the one before the pinch. Text typed on the keyboard echoed at the cursor.
+This is also the WebView without Sentry's wrapper. A file diff opened from Changes and drew its lines.
+
+**Not proven here.**
+
+- iOS, none of it: the simulator compile, a pinch, pan and fit on the terminal, and Board swipes on a
+  device.
+- The crash-test readback at 8.41.0 on either platform (`build-android.yml` and `build-ios.yml` with
+  `crash_test=true`), which is also the only run of the 6.30.0 Gradle plugin's mapping upload. Until
+  Android's shows #7212 working, keep the advice to relaunch once before calling a missing native
+  crash a failure.
+- A push to a killed Android app, and two pushes close together to a backgrounded one, on
+  `expo-task-manager` 58.0.17 with the smaller patch.
+- `app.anr`: it needs Android 17, and this AVD runs 16.
+- Any phone, and any CPU, frame or memory cost.
+
 ## Credential inventory
 
 Every credential this project uses, where it lives, and what happens if it is lost. No values here,
