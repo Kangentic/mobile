@@ -1,8 +1,8 @@
 import React from 'react';
 import { Keyboard, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import type { BoardTaskWire } from '@kangentic/protocol';
-import { CapabilityError, CapabilityTimeoutError } from '@/channel';
+import { UPLOAD_LIMIT_ERROR_CODE, type BoardTaskWire } from '@kangentic/protocol';
+import { CapabilityError, CapabilityTimeoutError, UnreadableReplyError } from '@/channel';
 import { ThemeProvider } from '@/components';
 import { CreateTaskScreen } from '@/screens/CreateTaskScreen';
 import { useAttachmentStore, type PickedAttachment } from '@/state/attachmentStore';
@@ -293,6 +293,40 @@ describe('CreateTaskScreen', () => {
     expect(mockReportHandledError).toHaveBeenCalledWith('create-task', failure);
     expect(mockTrackAnalyticsEvent).not.toHaveBeenCalled();
     expect(mockRefreshProjectBoard).not.toHaveBeenCalled();
+  });
+
+  /**
+   * Task #197: what a failed Create says. Only text written for a person is
+   * shown, and a refusal over the files says so in a few words.
+   *
+   * Mutations seen failing: `error instanceof CapabilityError ? error.message`
+   * in place of `taskActionFailureLine` (the unreadable reply), the fixed line
+   * for every error (the refusal), and dropping `fileReason ??` (the files).
+   */
+  it.each([
+    [
+      'the fixed line for a reply it could not read',
+      new UnreadableReplyError('board-tool-write', 'board-tool response is missing "result"'),
+      'Create failed - check the connection',
+    ],
+    ["the desktop's sentence for a refusal", new CapabilityError('board-tool-write', 'No column named Doing.'), 'No column named Doing.'],
+    [
+      'the short file reason for a refusal over the upload limit',
+      new CapabilityError('board-tool-write', 'A task takes at most ten attachments.', UPLOAD_LIMIT_ERROR_CODE),
+      'Too many files',
+    ],
+  ])('shows %s, and stays open', async (_label, failure, expectedLine) => {
+    mockCreateTask.mockRejectedValueOnce(failure);
+    await renderCreateTaskScreen();
+
+    await fireEvent.changeText(screen.getByTestId('create-task-title'), 'New feature');
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('create-task-confirm'));
+    });
+
+    expect(screen.getByText(expectedLine)).toBeTruthy();
+    if (expectedLine !== failure.message) expect(screen.queryByText(failure.message)).toBeNull();
+    expect(mockBack).not.toHaveBeenCalled();
   });
 
   /**

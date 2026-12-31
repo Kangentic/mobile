@@ -8,7 +8,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CapabilityTimeoutError } from '@/channel/capabilityClient';
-import { CapabilityError } from '@/channel/verbClient';
+import { CapabilityError, UnreadableReplyError } from '@/channel/verbClient';
 import { pauseTaskSession } from '@/connection/actions';
 
 const { pauseSession, getActiveConnection, requireSubscriptions, runBootstrap } = vi.hoisted(() => ({
@@ -104,6 +104,22 @@ describe('pauseTaskSession', () => {
     pauseSession.mockRejectedValue(new CapabilityError('pause-session', '   '));
 
     await expect(pauseTaskSession('task-1', 'project-1')).resolves.toEqual({ kind: 'refused', message: null });
+  });
+
+  /**
+   * Task #197: the desktop took the pause and only its reply was unreadable, so
+   * the board is re-read and the log text stays off the sheet.
+   *
+   * Mutations seen failing: the inner `isDesktopRefusal` as `instanceof
+   * CapabilityError` (the log text shown), and the outer `instanceof
+   * CapabilityError` as `isDesktopRefusal` (no re-read).
+   */
+  it('refuses with no text and re-reads the board when the reply cannot be read', async () => {
+    establishedConnection();
+    pauseSession.mockRejectedValue(new UnreadableReplyError('pause-session', 'pause-session response is missing "ok"'));
+
+    await expect(pauseTaskSession('task-1', 'project-1')).resolves.toEqual({ kind: 'refused', message: null });
+    expect(runBootstrap).toHaveBeenCalledTimes(1);
   });
 
   /**

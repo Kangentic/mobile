@@ -3,7 +3,7 @@ import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import type { CapabilityVerb } from '@kangentic/protocol';
 import * as Haptics from 'expo-haptics';
-import { CapabilityError } from '@/channel';
+import { CapabilityError, ChannelDisconnectedError } from '@/channel';
 import { ThemeProvider } from '@/components';
 import { useBoardStore } from '@/state/boardStore';
 import { PermissionPromptCard } from '@/components/conversation/PermissionPromptCard';
@@ -74,10 +74,10 @@ describe('PermissionPromptCard', () => {
     });
 
     it('counts nothing when the answer fails', async () => {
-      mockAnswerPermissionPrompt.mockRejectedValue(new Error('Relay unreachable'));
+      mockAnswerPermissionPrompt.mockRejectedValue(new ChannelDisconnectedError('Relay socket closed (1006)'));
       await renderCard();
       await fireEvent.press(screen.getByTestId('permission-approve'));
-      await waitFor(() => expect(screen.getByText('Relay unreachable')).toBeTruthy());
+      await waitFor(() => expect(screen.getByText('Could not send. Try again.')).toBeTruthy());
       expect(mockTrackAnalyticsEvent).not.toHaveBeenCalled();
     });
 
@@ -245,11 +245,25 @@ describe('PermissionPromptCard', () => {
     expect(screen.getByTestId('permission-deny').props.accessibilityState.disabled).toBe(true);
   });
 
-  it('re-enables and shows the message on any other error', async () => {
-    mockAnswerPermissionPrompt.mockRejectedValue(new Error('Relay unreachable'));
+  /**
+   * Task #197: the phone's own errors were written for a log. Mutation seen
+   * failing: `setErrorNote(error instanceof Error ? error.message : ...)`.
+   */
+  it('re-enables and shows the fixed line, never the log text, on any other error', async () => {
+    mockAnswerPermissionPrompt.mockRejectedValue(new ChannelDisconnectedError('Relay socket closed (1006)'));
     await renderCard();
     await fireEvent.press(screen.getByTestId('permission-approve'));
-    expect(await screen.findByText('Relay unreachable')).toBeTruthy();
+    expect(await screen.findByText('Could not send. Try again.')).toBeTruthy();
+    expect(screen.queryByText(/Relay socket closed/)).toBeNull();
+    expect(screen.getByTestId('permission-approve').props.accessibilityState.disabled).toBe(false);
+  });
+
+  /** Mutation seen failing: the fixed line shown for every error. */
+  it("still shows a desktop refusal's sentence, and re-enables", async () => {
+    mockAnswerPermissionPrompt.mockRejectedValue(new CapabilityError('answer-permission-prompt', 'The session is compacting.'));
+    await renderCard();
+    await fireEvent.press(screen.getByTestId('permission-approve'));
+    expect(await screen.findByText('The session is compacting.')).toBeTruthy();
     expect(screen.getByTestId('permission-approve').props.accessibilityState.disabled).toBe(false);
   });
 

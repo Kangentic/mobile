@@ -7,6 +7,7 @@ import { IconButton, Row, Text, TextField, useTheme } from '@/components';
 import { SEND_FAILED_NOTE, useUnansweredSend, type SendNote, type UnansweredSendRecord } from '@/components/composer/useUnansweredSend';
 import { sendUserMessage } from '@/connection/actions';
 import { noteTypedInTerminal } from '@/connection/questionActions';
+import { sendFailureLine } from '@/connection/sendFailureLine';
 import { reportHandledError } from '@/observability/crashReporting';
 import { useGranted } from '@/state/boardStore';
 import { useChannelStore } from '@/state/channelStore';
@@ -110,7 +111,7 @@ export function DiffCommentBar({ title, sessionId, buildMessage, onMoveUp, onMov
         }
         if (isNotGrantedRefusal(error)) return;
         reportHandledError('diff-comment-send', error);
-        setNote({ text: error instanceof Error ? error.message : SEND_FAILED_NOTE, color: 'danger' });
+        setNote({ text: sendFailureLine(error, SEND_FAILED_NOTE), color: 'danger' });
       })
       .finally(() => setSending(false));
   };
