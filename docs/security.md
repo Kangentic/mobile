@@ -197,11 +197,12 @@ token now never leaves the QR. Its 128 bits are sized to defeat blind enumeratio
 a rendezvous label has to do.
 
 **A slot derivation is a wire-breaking change.** The slot is a zero-negotiation value, so peers
-computing it differently never meet, and the symptom is a hang until the relay's park timeout
-rather than an error. `PROTOCOL_VERSION` is therefore bumped whenever a derivation changes (v3
-introduced the derived pairing slot), and `validateScannedQr` compares it before anything
-dials, turning that hang into an explicit `version-incompatible` result at QR-scan time. The
-message names neither side as the stale one, because a bump leaves a current phone ahead of an
+computing it differently never meet, and nothing they see names the cause. On the session slot, a
+paired phone parks and redials as if the desktop were off. On the pairing slot, the ceremony ends
+on the phone's own 20 s timeout. `PROTOCOL_VERSION` is therefore bumped whenever a derivation
+changes (v3 introduced the derived pairing slot), and `validateScannedQr` compares it before a
+pairing dials, turning that wait into an explicit `version-incompatible` result at QR-scan time.
+The message names neither side as the stale one, because a bump leaves a current phone ahead of an
 old desktop and an un-updated phone behind a current one, and the phone cannot tell which it is.
 
 Because the version is also bound into the KK **session** prologue, such a bump takes every

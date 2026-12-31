@@ -107,6 +107,11 @@ export class PairingMachine {
         // (4000), "this slot already has two peers" (4409) and "nobody joined
         // in time" (4408) are one symptom with three unrelated causes, and
         // without the code a bug report cannot tell them apart.
+        //
+        // 4408 is NOT the pairing timeout. The relay sends it only to a socket
+        // still waiting for a peer, once its PARK_TIMEOUT_MS has passed, so an
+        // absent desktop ends at this machine's own timer (armTimeout) and 4408
+        // gets here only from a relay that parks for less than that.
         const closeCode = relayCloseCodeOf(this.transport);
         const detail = closeCode === null ? '' : ` (relay code ${closeCode})`;
         this.fail('desktop-absent', `The pairing connection dropped. Rescan the code to pair again.${detail}`);
