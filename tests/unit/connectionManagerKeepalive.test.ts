@@ -662,7 +662,7 @@ describe('connectionManager background keepalive ceiling', () => {
   /**
    * The rekey backstop above has a gap this one closes: it needs the desktop to
    * still be there. Close the laptop and no rekey ever arrives again, while the
-   * phone's transport drops and retries on its own backoff forever with the
+   * phone's transport drops, redials and parks on an empty slot with the
    * foreground service still up. That is the most likely real shape of MOBILE-3
    * - an overnight stretch with nothing left driving the ceiling but the timer
    * that demonstrably did not fire.
