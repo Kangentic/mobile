@@ -25,6 +25,7 @@ interface RecordedPaneProps {
   sessionId: string;
   isActive: boolean;
   cleanFeedEnabled?: boolean;
+  readingViewShown?: boolean;
   fitLayoutIsReference?: boolean;
   inputEnabled?: boolean;
 }
@@ -88,6 +89,21 @@ describe('TerminalTab', () => {
       await renderTab({ cleanFeedEnabled: true, fitLayoutIsReference: false });
       expect(mockPaneProps.current?.cleanFeedEnabled).toBe(true);
       expect(mockPaneProps.current?.fitLayoutIsReference).toBe(false);
+    });
+
+    /**
+     * Both screen suites stub this tab, so a dropped prop would leave Chat's
+     * reading view standing still with every screen test green.
+     *
+     * Mutation that reddens this: remove `readingViewShown={...}` from the pane.
+     */
+    it('tells the pane when Chat is reading its text, and by default that it is not', async () => {
+      await renderTab();
+      expect(mockPaneProps.current?.readingViewShown).toBe(false);
+
+      await screen.unmount();
+      await renderTab({ active: false, readingViewShown: true });
+      expect(mockPaneProps.current?.readingViewShown).toBe(true);
     });
   });
 

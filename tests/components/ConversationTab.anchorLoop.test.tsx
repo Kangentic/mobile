@@ -40,7 +40,6 @@ import { useTranscriptStore } from '@/state/transcriptStore';
 jest.mock('@/connection/actions', () => ({
   sendUserMessage: jest.fn().mockResolvedValue(undefined),
   answerPermissionPrompt: jest.fn().mockResolvedValue(undefined),
-  loadTranscriptTail: jest.fn().mockResolvedValue(undefined),
   loadOlderTranscript: jest.fn().mockResolvedValue(undefined),
 }));
 
