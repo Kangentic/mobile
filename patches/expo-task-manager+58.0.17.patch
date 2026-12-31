@@ -1,0 +1,23 @@
+diff --git a/node_modules/expo-task-manager/android/src/main/java/expo/modules/taskmanager/TaskService.java b/node_modules/expo-task-manager/android/src/main/java/expo/modules/taskmanager/TaskService.java
+index 864edc6..362536f 100644
+--- a/node_modules/expo-task-manager/android/src/main/java/expo/modules/taskmanager/TaskService.java
++++ b/node_modules/expo-task-manager/android/src/main/java/expo/modules/taskmanager/TaskService.java
+@@ -885,6 +885,18 @@ public class TaskService implements SingletonModule, TaskServiceInterface {
+     // Run on UI thread to match startTask and ensure sHeadlessTaskIds
+     // is only accessed from the UI thread.
+     UiThreadUtil.runOnUiThread(() -> {
++      // A new batch may have gone live after this finish was posted. That batch's start runnable
++      // can run before this one, find this keepalive still running and keep it, so ending it here
++      // would leave the batch's events with no keepalive and let JS timers pause under them.
++      // Events are live, so the keepalive is now that batch's to finish.
++      boolean eventsLive;
++      synchronized (sEvents) {
++        eventsLive = sEvents.containsKey(appScopeKey);
++      }
++      if (eventsLive) {
++        return;
++      }
++
+       Integer taskId = sHeadlessTaskIds.remove(appScopeKey);
+       if (taskId == null) return;
+ 

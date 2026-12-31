@@ -1,28 +1,31 @@
 /**
- * Pins the fix `patches/expo-task-manager+<version>.patch` carries in TaskService.java, and the
- * upstream release that made its other fix unnecessary.
+ * Pins the one fix `patches/expo-task-manager+<version>.patch` still carries in TaskService.java,
+ * and the two upstream releases that made its other fixes unnecessary.
  *
  * 1. The null `HeadlessAppLoader` guard in `executeTask` (a push to a KILLED app). Upstream ships
- *    it as expo/expo#54355 since 58.0.15, so its hunk was dropped on 2026-12-04. What is pinned now
- *    is that the lockfile installs 58.0.15 or later (the last block below).
+ *    it as expo/expo#54355 since 58.0.15, so its hunk was dropped on 2026-12-04.
  * 2. The `synchronized (sEvents)` lock (Sentry MOBILE-M: a push to a backgrounded but WARM app).
- *    `executeTask` ran on a Firebase worker and read `sEvents` twice, `notifyTaskFinished` ran on
- *    the expo-modules AsyncFunction queue and could empty and unmap the list between those reads,
- *    and `appEvents.add()` then threw a NullPointerException that killed the process. This fix
- *    has NO upstream equivalent, so the patch file outlived hunk 1.
+ *    `executeTask` read `sEvents` twice on a Firebase worker while the finish could unmap the list
+ *    between those reads, and `appEvents.add()` threw a NullPointerException that killed the
+ *    process. Upstream ships the lock as expo/expo#45029 since 58.0.16, so those hunks were dropped
+ *    on 2026-12-30.
+ * 3. STILL OURS: the finish runnable in `maybeFinishHeadlessTask` re-reads `sEvents` and leaves the
+ *    keepalive alone when a new batch went live after the finish was posted. Upstream 58.0.17 ends
+ *    the keepalive without looking (read from source, not reproduced).
  *
- * Nothing else would notice either fix going missing. Prebuild and every JS tier pass without
- * them, the APK builds, and the crash only comes back on a real device under real pushes. The
- * likeliest way to lose fix 2 is a well-meant cleanup: 58.0.15 carrying #54355 makes the patch
- * LOOK obsolete, and deleting the file takes the lock with it.
+ * Nothing else would notice any of the three going missing. Prebuild and every JS tier pass without
+ * them, the APK builds, and the failure only shows on a real device under real pushes. For 1 and 2
+ * the way to lose them is an OLDER package: the one small hunk left could still apply to a release
+ * without the lock, and MOBILE-M would come back with every check green. So the lockfile's version is
+ * held to both floors (the last block below).
  *
- * So this reads the committed patch, not node_modules (which a worktree may share with a checkout
- * whose patch is older), and checks the patched code each hunk produces: the single read, the one
- * critical section per check-then-act, the keepalive finish that leaves a live batch alone, and
- * that every `sEvents` / `sTaskCallbacks` access is inside the lock. A hand-regenerated hunk that
- * drops any of those fails here by name. Seen failing first, per regression-tests-fail-first.md:
- * against the hunk-1-only patch, with the double read restored inside the lock, and with only the
- * finish runnable's early return deleted.
+ * Semver alone is not enough past SDK 58: 59.0.0 lacks the lock and 59.0.1 added it. Moving to that
+ * SDK means reading TaskService.java again, not trusting the floor here.
+ *
+ * This reads the committed patch, not node_modules (which a worktree may share with a checkout whose
+ * patch is older), and checks the patched code the hunk produces. Seen failing first, per
+ * regression-tests-fail-first.md: with only the finish runnable's early return deleted, and with the
+ * lock's floor set above the locked version.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -37,16 +40,6 @@ const TASK_SERVICE_PATH =
 const LOCK_OPENER_SOURCE = String.raw`synchronized\s*\(\s*sEvents\s*\)\s*\{`;
 /** An access to one of the two maps the lock guards. */
 const GUARDED_ACCESS = /\b(?:sEvents|sTaskCallbacks)\./;
-
-/**
- * Guarded accesses in the PRISTINE TaskService.java of the patched version, counted by hand:
- * sEvents at notifyTaskFinished's get, remove and delayed containsKey, executeTask's two gets and
- * put, the loadApp failure remove, and invokeStartHeadlessTask's containsKey; sTaskCallbacks at
- * executeTask's put and notifyTaskFinished's remove. If a re-pin moves to a version with more, recount and widen the hunks: an
- * access outside every hunk is one this file cannot see.
- */
-const PRISTINE_SEVENTS_ACCESSES = 8;
-const PRISTINE_STASKCALLBACKS_ACCESSES = 2;
 
 interface PatchHunk {
   header: string;
@@ -69,8 +62,8 @@ function readTaskManagerPatch(): string {
   if (patchFiles.length !== 1) {
     throw new Error(
       `expected exactly one patches/expo-task-manager+<version>.patch, found ${patchFiles.length}. ` +
-        'Its sEvents lock (Sentry MOBILE-M) has no upstream fix, so the patch must not be deleted ' +
-        'even though the null-loader guard is upstream since 58.0.15.'
+        'It carries the keepalive guard in maybeFinishHeadlessTask, which upstream does not have, so it must ' +
+        'not be deleted even though the sEvents lock (58.0.16) and the null-loader guard (58.0.15) are upstream.'
     );
   }
   return fs.readFileSync(path.join(PATCHES_DIRECTORY, patchFiles[0]), 'utf8');
@@ -174,10 +167,6 @@ function probeLockState(sourceLines: string[], probe: RegExp): ProbeMatch[] {
   return matches;
 }
 
-function countMatches(sourceLines: string[], probe: RegExp): number {
-  return probeLockState(sourceLines, probe).length;
-}
-
 function findHunk(hunks: PatchHunk[], description: string, predicate: (hunk: PatchHunk) => boolean): PatchHunk {
   const hunk = hunks.find(predicate);
   if (hunk === undefined) throw new Error(`no TaskService.java hunk ${description}`);
@@ -204,49 +193,7 @@ describe('probeLockState (the scanner the patch checks rely on)', () => {
   });
 });
 
-describe('expo-task-manager patch: the sEvents lock (Sentry MOBILE-M)', () => {
-  it('reads sEvents once in executeTask, and creates, puts and adds in that one critical section', () => {
-    const hunk = findHunk(loadHunks(), 'rewrites executeTask\'s sEvents block', (candidate) =>
-      candidate.oldSide.some((line) => line.includes('isFirstEvent'))
-    );
-    const singleRead = /\bsEvents\.get\(appScopeKey\)/;
-    // The pristine block read the map twice; that second read is what returned null.
-    expect(countMatches(hunk.oldSide, singleRead)).toBe(2);
-
-    const reads = probeLockState(hunk.newSide, singleRead);
-    expect(reads, 'executeTask must read sEvents exactly once').toHaveLength(1);
-    const lockBlock = reads[0].lockBlock;
-    expect(lockBlock, 'the read must be inside synchronized (sEvents)').not.toBeNull();
-    for (const step of [/\bsEvents\.put\(appScopeKey/, /\bappEvents\.add\(eventId\)/, /\bsTaskCallbacks\.put\(/]) {
-      expect(
-        probeLockState(hunk.newSide, step).map((match) => match.lockBlock),
-        `${step.source} must be in the same critical section as the read`
-      ).toEqual([lockBlock]);
-    }
-    // Every event is tracked, not only a batch's first: inside the if, a later event would be
-    // missing from the list, and an earlier finish would end the keepalive under it.
-    expect(
-      hunk.newSide.map(javaCode).join(' '),
-      'appEvents.add must follow the if (isFirstEvent) block, not sit inside it'
-    ).toMatch(/if\s*\(\s*isFirstEvent\s*\)\s*\{[^{}]*\}\s*appEvents\.add\(eventId\)\s*;/);
-  });
-
-  it('runs notifyTaskFinished\'s get, empty check and unmap as one critical section', () => {
-    const hunk = findHunk(loadHunks(), 'rewrites notifyTaskFinished', (candidate) =>
-      candidate.newSide.some((line) => line.includes('public void notifyTaskFinished('))
-    );
-    const reads = probeLockState(hunk.newSide, /\bsEvents\.get\(appScopeKey\)/);
-    expect(reads).toHaveLength(1);
-    const lockBlock = reads[0].lockBlock;
-    expect(lockBlock).not.toBeNull();
-    for (const step of [/\bappEvents\.isEmpty\(\)/, /\bsEvents\.remove\(appScopeKey\)/, /\bsTaskCallbacks\.remove\(eventId\)/]) {
-      expect(
-        probeLockState(hunk.newSide, step).map((match) => match.lockBlock),
-        `${step.source} must be in the same critical section as the read`
-      ).toEqual([lockBlock]);
-    }
-  });
-
+describe('expo-task-manager patch: the keepalive finish leaves a live batch alone', () => {
   it('leaves the keepalive running when a new batch is live by the time the finish runnable runs', () => {
     const hunk = findHunk(loadHunks(), 'in maybeFinishHeadlessTask\'s runnable', (candidate) =>
       candidate.newSide.some((line) => line.includes('sHeadlessTaskIds.remove(appScopeKey)'))
@@ -266,65 +213,17 @@ describe('expo-task-manager patch: the sEvents lock (Sentry MOBILE-M)', () => {
       .match(/(\w+)\s*=\s*sEvents\.containsKey\(appScopeKey\)/);
     expect(assignment, 'the live check is stored in a variable').not.toBeNull();
     const liveVariable = assignment?.[1] ?? '';
-    // Order-independence (property c): a finish posted for batch N can run AFTER batch N+1 has
+    // Order-independence: a finish posted for batch N can run AFTER batch N+1 has
     // started, and ending the keepalive then would leave N+1 with none.
     expect(beforeKeepalive.map(javaCode).join(' ')).toMatch(
       new RegExp(String.raw`if\s*\(\s*${liveVariable}\s*\)\s*\{?\s*return\s*;`)
     );
   });
 
-  it('sets notifyTaskFinished\'s batchFinished beside the unmap and finishes the keepalive after the lock', () => {
-    const hunk = findHunk(loadHunks(), 'rewrites notifyTaskFinished', (candidate) =>
-      candidate.newSide.some((line) => line.includes('public void notifyTaskFinished('))
-    );
-    const unmaps = probeLockState(hunk.newSide, /\bsEvents\.remove\(appScopeKey\)/);
-    expect(unmaps).toHaveLength(1);
-    expect(unmaps[0].lockBlock).not.toBeNull();
-    expect(
-      probeLockState(hunk.newSide, /\bbatchFinished\s*=\s*true\s*;/).map((match) => match.lockBlock),
-      'batchFinished = true must be set in the same critical section as the unmap'
-    ).toEqual([unmaps[0].lockBlock]);
-
-    const gate = probeLockState(hunk.newSide, /\bif\s*\(\s*batchFinished\s*\)/);
-    expect(gate, 'the finish must be gated on if (batchFinished), not its negation').toHaveLength(1);
-    expect(gate[0].lockBlock, 'the batchFinished gate runs after the lock is released').toBeNull();
-    // The gated block is what ends the JS-timer keepalive and invalidates the app record.
-    expect(hunk.newSide.map(javaCode).join(' ')).toMatch(
-      /if\s*\(\s*batchFinished\s*\)\s*\{\s*maybeFinishHeadlessTask\(appScopeKey\)/
-    );
-    for (const call of [/\bmaybeFinishHeadlessTask\(/, /\bhandler\.postDelayed\(/]) {
-      const calls = probeLockState(hunk.newSide, call);
-      expect(calls, `${call.source} is called`).not.toHaveLength(0);
-      expect(
-        calls.map((match) => match.lockBlock),
-        `${call.source} must run outside every lock block`
-      ).toEqual(calls.map(() => null));
-    }
-  });
-
-  it('derives executeTask\'s isFirstEvent from the one read, inside that read\'s critical section', () => {
-    const hunk = findHunk(loadHunks(), 'rewrites executeTask\'s sEvents block', (candidate) =>
-      candidate.oldSide.some((line) => line.includes('isFirstEvent'))
-    );
-    const reads = probeLockState(hunk.newSide, /\bsEvents\.get\(appScopeKey\)/);
-    expect(reads).toHaveLength(1);
-    expect(reads[0].lockBlock).not.toBeNull();
-    expect(
-      probeLockState(hunk.newSide, /\bisFirstEvent\s*=\s*appEvents\s*==\s*null\s*;/).map((match) => match.lockBlock),
-      'isFirstEvent must be computed from the same read, in the same critical section'
-    ).toEqual([reads[0].lockBlock]);
-    // This hunk ends at the lock's closing brace, so the `if (isFirstEvent)` that guards
-    // maybeStartHeadlessTask is unchanged context outside every hunk and cannot be seen here.
-    expect(
-      probeLockState(hunk.newSide, /\bmaybeStartHeadlessTask\(/).filter((match) => match.lockBlock !== null),
-      'a headless start must never run inside the lock'
-    ).toEqual([]);
-  });
-
   it('calls nothing that leaves the class while holding the lock (no lock cycle)', () => {
-    // A denylist, not an allowlist: the lock bodies are tiny, and an allowlist of Java map and
-    // list operations would fail on every harmless local-variable edit. A denylist only fails on
-    // the thing the comment at sEvents promises never happens.
+    // A denylist, not an allowlist: the lock body is tiny, and an allowlist of Java map and list
+    // operations would fail on every harmless local-variable edit. A denylist only fails on a call
+    // out of the class under the lock, which could join a lock cycle.
     const leavesTheClass =
       /\b(?:Log\.|maybeFinishHeadlessTask\(|maybeStartHeadlessTask\(|invalidateAppRecord\(|loadApp\(|onFinished\(|postDelayed\(|runOnUiThread\(|new Handler\(|mTasksAndEventsRepository\.|executeTaskWithBody\()/;
     const calledUnderLock = loadHunks().flatMap((hunk) =>
@@ -347,16 +246,15 @@ describe('expo-task-manager patch: the sEvents lock (Sentry MOBILE-M)', () => {
     );
     expect(unlocked).toEqual([]);
   });
-
-  it('finds in its hunks all the guarded accesses hand-counted in the pinned pristine file', () => {
-    const oldSide = loadHunks().flatMap((hunk) => hunk.oldSide);
-    expect(countMatches(oldSide, /\bsEvents\./)).toBe(PRISTINE_SEVENTS_ACCESSES);
-    expect(countMatches(oldSide, /\bsTaskCallbacks\./)).toBe(PRISTINE_STASKCALLBACKS_ACCESSES);
-  });
 });
 
 /** The first expo-task-manager release that guards a null app loader itself (expo/expo#54355). */
 const FIRST_VERSION_WITH_UPSTREAM_GUARD: readonly [number, number, number] = [58, 0, 15];
+/**
+ * The first SDK 58 release that puts every sEvents access under a lock itself (expo/expo#45029).
+ * 59.0.0 lacks it and 59.0.1 has it, so this floor speaks for the 58 line only.
+ */
+const FIRST_VERSION_WITH_UPSTREAM_LOCK: readonly [number, number, number] = [58, 0, 16];
 
 function lockedTaskManagerVersion(): string {
   const lockfile = JSON.parse(fs.readFileSync(path.join(REPOSITORY_ROOT, 'package-lock.json'), 'utf8')) as {
@@ -384,8 +282,8 @@ function isAtLeast(version: string, minimum: readonly [number, number, number]):
 describe('expo-task-manager: the null HeadlessAppLoader guard comes from upstream', () => {
   // The patch carried this guard (a push to a KILLED app) until 58.0.15, which ships it as
   // expo/expo#54355, so the hunk was dropped on 2026-12-04. That is safe only while the lockfile
-  // installs 58.0.15 or later. On an older version the lock hunks could still apply cleanly, and
-  // the killed-app crash would come back with every check green.
+  // installs 58.0.15 or later. On an older version the hunk that is left could still apply cleanly,
+  // and the killed-app crash would come back with every check green.
   it('compares versions by major, minor and patch', () => {
     expect(isAtLeast('58.0.14', FIRST_VERSION_WITH_UPSTREAM_GUARD)).toBe(false);
     expect(isAtLeast('57.9.99', FIRST_VERSION_WITH_UPSTREAM_GUARD)).toBe(false);
@@ -405,6 +303,19 @@ describe('expo-task-manager: the null HeadlessAppLoader guard comes from upstrea
     expect(
       isAtLeast(version, FIRST_VERSION_WITH_UPSTREAM_GUARD),
       `package-lock.json installs expo-task-manager ${version}, older than the first release with expo/expo#54355`
+    ).toBe(true);
+  });
+});
+
+describe('expo-task-manager: the sEvents lock (Sentry MOBILE-M) comes from upstream', () => {
+  // The patch carried this lock (two close pushes to a WARM app) until 58.0.16, which ships it as
+  // expo/expo#45029, so those hunks were dropped on 2026-12-30. The hunk that is left applies to an
+  // unlocked version just as well, so only this floor stops the crash returning unseen.
+  it('locks a version that carries the lock, so the patch need not', () => {
+    const version = lockedTaskManagerVersion();
+    expect(
+      isAtLeast(version, FIRST_VERSION_WITH_UPSTREAM_LOCK),
+      `package-lock.json installs expo-task-manager ${version}, older than the first release with expo/expo#45029`
     ).toBe(true);
   });
 });

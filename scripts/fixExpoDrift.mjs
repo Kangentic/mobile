@@ -56,12 +56,12 @@ const REPOSITORY_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)
 
 const PATCH_HINT =
   'A patch no longer applies to the version Expo now expects. Check every call site it guards before anything ships. ' +
-  'For expo-task-manager that is the synchronized (sEvents) lock in TaskService.java: executeTask, notifyTaskFinished, ' +
-  'the loadApp failure path and the keepalive runnables (Sentry MOBILE-M). Upstream has no fix for it, so keep every ' +
-  'site; drop only the lines of a fix upstream shipped, never a whole hunk that also carries a lock site, as the null ' +
-  'HeadlessAppLoader guard was dropped once 58.0.15 shipped expo/expo#54355 while its hunk\'s loadApp failure lock ' +
-  'stayed (see the patches/ note in CLAUDE.md). Regenerate the rest against the new version, name the file after ' +
-  'that version, and commit both with the lockfile.';
+  'For expo-task-manager that is one site: the finish runnable in TaskService.java\'s maybeFinishHeadlessTask, which ' +
+  're-reads sEvents and leaves the keepalive to a batch that went live after the finish was posted. Upstream had no fix ' +
+  'for it in 58.0.17. The sEvents lock (Sentry MOBILE-M, 58.0.16) and the null HeadlessAppLoader guard (58.0.15) are ' +
+  'upstream, so do not bring them back. Drop only the lines of a fix upstream shipped (see the patches/ note in ' +
+  'CLAUDE.md). Regenerate the rest against the new version, name the file after that version, and commit both with ' +
+  'the lockfile.';
 
 /**
  * @typedef {{ name: string, file: string, patchedVersion: string, resolved: string | null }} StalePatch

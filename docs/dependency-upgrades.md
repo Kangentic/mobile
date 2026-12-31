@@ -108,13 +108,16 @@ with typescript-eslint blocks the `typescript` group and not typescript-eslint's
 
 ## Patches
 
-`patches/expo-task-manager+58.0.15.patch` names the version it was cut against, and patch-package
+`patches/expo-task-manager+58.0.17.patch` names the version it was cut against, and patch-package
 only warns when the installed version differs, then drops the patch the day a hunk stops applying.
-It carries one fix to `TaskService.java`, the `sEvents` lock (Sentry MOBILE-M), which upstream does
-not have. It carried a second, the null `HeadlessAppLoader` guard, until 58.0.15 shipped it as
-expo/expo#54355. Upstream status is checked per fix: upstream fixing one call site removes that
-fix's lines, never the whole patch, and its hunk only when the hunk carries nothing else (the
-guard's hunk also locked the `loadApp` failure path, and that lock stayed); see `CLAUDE.md`'s
+It carries one hunk for `TaskService.java`, the keepalive guard in `maybeFinishHeadlessTask`, which
+upstream does not have. It carried two more fixes until upstream shipped them: the null
+`HeadlessAppLoader` guard (58.0.15, expo/expo#54355) and the `sEvents` lock (58.0.16,
+expo/expo#45029, Sentry MOBILE-M). Upstream status is checked per fix: upstream fixing one call site
+removes that fix's lines, never the whole patch, and its hunk only when the hunk carries nothing else
+(the loader guard's hunk also locked the `loadApp` failure path, and that lock stayed until upstream
+had it). Each dropped fix leaves a version floor in `tests/unit/expoTaskManagerPatch.test.ts`, because
+what is left of a patch can still apply to an older release that has neither; see `CLAUDE.md`'s
 `patches/` note and the developer guide's push troubleshooting.
 CI's `node_modules` cache key hashes `patches/**`, so a rename belongs in the same commit as the
 lockfile. The inventory reports `stalePatches` whenever the lockfile and a patch name disagree, a
