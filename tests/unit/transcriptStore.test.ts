@@ -221,6 +221,26 @@ describe('transcriptStore', () => {
     expect(useTranscriptStore.getState().bySessionId).toBe(state.bySessionId);
   });
 
+  /**
+   * A delta can land between the reconnect and the read it calls for. It says
+   * nothing about what changed while the phone was away, so the read is still
+   * owed: a cleared flag would also call off `useTranscriptTail`'s retries.
+   *
+   * Mutation that reddens this: set `needsTailFetch: gap` in applyTranscript.
+   */
+  it('still owes the fresh read after a delta that applies cleanly to a window held across a reconnect', () => {
+    const { retainSession, applyWindow, applyTranscript, markWindowsBehind } = useTranscriptStore.getState();
+    retainSession('sess-1');
+    applyWindow('sess-1', windowPayload(4, 2, 0, [userEntryFixture({ uuid: 'u-0' }), assistantEntryFixture({ uuid: 'a-1' })]));
+    markWindowsBehind();
+
+    applyTranscript(deltaEvent('sess-1', 9, 3, [{ index: 2, entry: userEntryFixture({ uuid: 'u-2' }) }]));
+
+    const session = useTranscriptStore.getState().bySessionId['sess-1'];
+    expect(session.entries.map((entry) => entry.uuid)).toEqual(['u-0', 'a-1', 'u-2']);
+    expect(session.needsTailFetch).toBe(true);
+  });
+
   /** Someone who scrolled back, left the app and returned must still be where they were. */
   it('keeps the older pages above a newer window that overlaps them', () => {
     const { retainSession, applyWindow, applyOlderPage } = useTranscriptStore.getState();
