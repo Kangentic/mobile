@@ -1,6 +1,6 @@
 ---
-description: Merge an already-green PR (rebase merge, delete branch) and fast-forward the local main checkout. This is the Merge column skill. It assumes the Testing column (/pull-request) already drove the PR to green. Not for creating a PR (use /pull-request) or a direct quick-push (use /merge-back).
-allowed-tools: Read, Glob, Grep, Edit, Write, Bash(git:*), Bash(npm:*), Bash(gh:*), Agent, mcp__kangentic__kangentic_get_current_task, mcp__kangentic__kangentic_link_pr
+description: Merge an already-green PR (rebase merge, delete branch), fast-forward the local main checkout, and reinstall its packages when the lockfile moved. This is the Merge column skill. It assumes the Testing column (/pull-request) already drove the PR to green. Not for creating a PR (use /pull-request) or a direct quick-push (use /merge-back).
+allowed-tools: Read, Glob, Grep, Edit, Write, Bash(git:*), Bash(npm:*), Bash(gh:*), Bash(find * -newer */node_modules/.package-lock.json), Bash(find * -maxdepth 2 -name node_modules -type l), PowerShell(Get-CimInstance Win32_Process *), Agent, mcp__kangentic__kangentic_get_current_task, mcp__kangentic__kangentic_link_pr
 ---
 
 # Merge Pull Request
@@ -54,7 +54,7 @@ All git commands run from the **current working directory** - never `cd <path> &
      `<taskId>` and no board refresh.
    - Step 3's realign runs on local `main` itself. The rebase drops the merged bump by patch-id,
      which leaves `git status -sb` reading `## main...origin/main`, so Step 4 has nothing left
-     to fast-forward.
+     to fast-forward. Its package refresh still runs.
    - Print no outcome line: nothing on the board reads this turn.
 2. Get the current branch: `git rev-parse --abbrev-ref HEAD`. If `HEAD` (detached), warn and
    stop.
@@ -197,7 +197,8 @@ background refresh timer.
 
 ## Step 4 - Pull back into the local main checkout
 
-1. Fast-forward it: `git -C <projectRoot> pull --ff-only`. If it succeeds, done.
+1. Fast-forward it: `git -C <projectRoot> pull --ff-only`. If it succeeds, go to "Refresh main's
+   packages" below.
 2. If it fails, diagnose rather than soft-warn:
    a. `git -C <projectRoot> status -sb` for ahead/behind counts.
    b. Behind only (ahead 0) but ff still failed: uncommitted changes in the working tree. Report
@@ -208,12 +209,42 @@ background refresh timer.
    (`git -C <projectRoot> rebase origin/<sourceBranch>`), or push if the user wants those commits
    upstream. On conflict, abort cleanly and report manual steps.
 
+### Refresh main's packages
+
+The pull updates the lockfile, not `node_modules`, and a new worktree starts with its
+`node_modules` linked to main's. So after a merge that moves dependencies, main and every new
+worktree would run the old packages (found after #196). Once the main checkout is current:
+
+1. **Is an install needed?**
+   `find <projectRoot>/package-lock.json <projectRoot>/patches -newer <projectRoot>/node_modules/.package-lock.json`
+   No output means main's packages are current: skip the rest. Any path printed, or an error that
+   the `node_modules` file does not exist, means install. It compares against the last install, not
+   this merge's diff, so it also catches one an earlier merge held off.
+2. **Is anything using them?** Hold off if either prints something:
+   - `find <projectRoot>/.kangentic/worktrees -maxdepth 2 -name node_modules -type l` lists the
+     worktrees linked to main's packages (it sees Windows junctions). Ignore this task's own
+     worktree.
+   - Processes running from them, through the PowerShell tool, with backslashes in `<projectRoot>`.
+     A worktree's own processes do not match:
+     `Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='java.exe'" | Where-Object { ($_.CommandLine -replace '/', '\') -like '*<projectRoot>\node_modules\*' } | Select-Object ProcessId, CommandLine | Format-List`
+
+   Never stop a process to clear the way. Report what is using them and the command in item 3.
+3. **Install:** `npm --prefix <projectRoot> ci`, in the foreground with the Bash `timeout` at
+   600000 (it took 3 minutes on 2026-12-30, past the 2 minute default, and a killed install leaves
+   `node_modules` half removed). Never a bare `npm ci`: that installs into this worktree.
+4. **If it fails** (`EBUSY` means a process the check cannot see holds a file, such as a Gradle
+   daemon), do not retry in a loop. Report that main's `node_modules` may be incomplete, with the
+   command to run again.
+
+Neither a held-off nor a failed install withholds the outcome line: the PR has merged, and the
+next merge's check in item 1 finds the install still owed.
+
 ## Step 5 - Report
 
 Summarize: PR URL and the branch merged; the source branch and commit count landed; branch
 cleanup status (remote PR head deleted, local worktree branch realigned); local `main` checkout
-status. Then, only when "Outcome line" below allows it, the last line of the message, alone:
-`PR: merged`. On the board that moves the task to Done, which triggers worktree cleanup. Outside
+status; main's packages (installed, already current, held off and why, or failed). Then, only when
+"Outcome line" below allows it, the last line of the message, alone: `PR: merged`. On the board that moves the task to Done, which triggers worktree cleanup. Outside
 the Merge column nothing reads the line, so remind the user to move the task to Done.
 
 ## Outcome line
@@ -232,7 +263,8 @@ they drift):
     aborted on a conflict, leaves work or commits in the worktree that Done would remove.
   - Step 4 fast-forwarded the main checkout. When Step 4 stops to report, or offers to reconcile
     the ahead case, print no line. The row checks again at every turn end until it runs, so the
-    turn that finishes the reconciliation ends on `PR: merged` instead.
+    turn that finishes the reconciliation ends on `PR: merged` instead. The package refresh is not
+    part of this condition, but let its install exit before printing the line.
 - Every other stop prints no outcome line, and the card waits in Merge for a person: the main repo
   and detached-HEAD pre-flight stops, a failed `gh auth status`, no PR resolved in Step 0, a
   stored PR that merged without this worktree's commits (Step 0, item 5), a Step 2 rebase that
