@@ -1,6 +1,6 @@
 ---
 description: Direct quick-push escape hatch - commit, rebase, and push straight to the source branch, bypassing the PR gate. Use only when the user explicitly asks to push, land, or merge back a quick change. The normal flow is the board (Testing -> /pull-request, Merge -> /merge-pull-request). NOT for a plain local commit (use /commit for that).
-allowed-tools: Read, Glob, Grep, Edit, Write, Bash(git:*), Bash(npm:*), Agent
+allowed-tools: Read, Glob, Grep, Edit, Write, Bash(git:*), Bash(npm:*), Bash(find * -newer */node_modules/.package-lock.json), Bash(find * -maxdepth 2 -name node_modules -type l), PowerShell(Get-CimInstance Win32_Process *), Agent
 argument-hint: [commit message]
 ---
 
@@ -89,7 +89,7 @@ the user they can clean up the worktree by moving the task to Done on the board.
 Skip entirely in main repo mode. The project root always has the source branch checked out;
 keep it in sync.
 
-1. Fast-forward it: `git -C <projectRoot> pull --ff-only`. If it succeeds, done.
+1. Fast-forward it: `git -C <projectRoot> pull --ff-only`. If it succeeds, go to item 4.
 2. If it fails, diagnose rather than soft-warn:
    a. `git -C <projectRoot> status -sb` for ahead/behind counts.
    b. Behind only but ff failed: uncommitted changes; report and stop, do not stash or discard.
@@ -98,6 +98,11 @@ keep it in sync.
 3. Offer to reconcile the ahead case (never silently): rebase
    (`git -C <projectRoot> rebase origin/<sourceBranch>`), or push if the user wants those commits
    on the source branch. On conflict, abort cleanly and report manual steps.
+4. Once the checkout is current, follow "Refresh main's packages" in
+   `.claude/skills/merge-pull-request/SKILL.md` (Step 4), which reinstalls them when the lockfile
+   moved and nothing is using them. Step 0's `npm ci` covered this worktree only. Add the result to
+   the report: installed, already current, held off and why, or failed. The push has landed either
+   way.
 
 **Prevention:** the local source-branch checkout should only ever fast-forward. Do not commit
 directly to it; use a worktree or feature branch.

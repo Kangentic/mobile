@@ -213,7 +213,8 @@ background refresh timer.
 
 The pull updates the lockfile, not `node_modules`, and a new worktree starts with its
 `node_modules` linked to main's. So after a merge that moves dependencies, main and every new
-worktree would run the old packages (found after #196). Once the main checkout is current:
+worktree would run the old packages (found after #196). `/merge-back` Step 6 follows this section
+too, so keep its heading. Once the main checkout is current:
 
 1. **Is an install needed?**
    `find <projectRoot>/package-lock.json <projectRoot>/patches -newer <projectRoot>/node_modules/.package-lock.json`
@@ -230,8 +231,8 @@ worktree would run the old packages (found after #196). Once the main checkout i
 
    Never stop a process to clear the way. Report what is using them and the command in item 3.
 3. **Install:** `npm --prefix <projectRoot> ci`, in the foreground with the Bash `timeout` at
-   600000 (it took 3 minutes on 2026-12-30, past the 2 minute default, and a killed install leaves
-   `node_modules` half removed). Never a bare `npm ci`: that installs into this worktree.
+   600000 (it took 3 to 5 minutes on 2026-12-30, past the 2 minute default, and a killed install
+   leaves `node_modules` half removed). Never a bare `npm ci`: that installs into this worktree.
 4. **If it fails** (`EBUSY` means a process the check cannot see holds a file, such as a Gradle
    daemon), do not retry in a loop. Report that main's `node_modules` may be incomplete, with the
    command to run again.
