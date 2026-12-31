@@ -5367,6 +5367,8 @@ describe('generated xterm.html', () => {
     /** How many times a branch dropped a pressed link (links.js releaseLinkPress). */
     releaseLinkPressCallCount: () => number;
     refitTriggers: () => unknown[];
+    /** What reached the reading view's parser. */
+    cleanFeedWrites: () => unknown[];
     pinchActive: () => boolean;
     historyDragAnchorY: () => number | null;
     historyDragAxis: () => string | null;
@@ -5423,6 +5425,7 @@ describe('generated xterm.html', () => {
     const softReinitCalls: unknown[] = [];
     const createTerminalCalls: unknown[] = [];
     const refitTriggers: unknown[] = [];
+    const cleanFeedWrites: unknown[] = [];
     let terminalDisposeCallCount = 0;
     let stopHistoryFlingCallCount = 0;
     let releaseLinkPressCallCount = 0;
@@ -5509,7 +5512,7 @@ describe('generated xterm.html', () => {
       (message: unknown) => createTerminalCalls.push(message),
       initCounts,
       () => undefined,
-      () => undefined,
+      (data: unknown) => cleanFeedWrites.push(data),
       () => undefined,
       () => {
         stopHistoryFlingCallCount += 1;
@@ -5541,6 +5544,7 @@ describe('generated xterm.html', () => {
       stopHistoryFlingCallCount: () => stopHistoryFlingCallCount,
       releaseLinkPressCallCount: () => releaseLinkPressCallCount,
       refitTriggers: () => refitTriggers,
+      cleanFeedWrites: () => cleanFeedWrites,
       pinchActive: built.pinchActive,
       historyDragAnchorY: built.historyDragAnchorY,
       historyDragAxis: built.historyDragAxis,
@@ -5716,6 +5720,27 @@ describe('generated xterm.html', () => {
       harness.onHostMessage(JSON.stringify({ type: 'pinch', active: true }));
 
       expect(harness.releaseLinkPressCallCount()).toBe(1);
+    });
+  });
+
+  describe('dispatch.js onHostMessage - output for the reading view', () => {
+    /**
+     * Chat's reading view reads this page while the terminal is hidden.
+     *
+     * Mutation that reddens this: write a 'clean-write' to the terminal too.
+     */
+    it('gives a clean-write to the text parser and leaves the hidden terminal alone', () => {
+      const terminalWrites: unknown[] = [];
+      const harness = buildDispatchHarness({
+        terminal: { write: (data: unknown) => terminalWrites.push(data) },
+        cleanFeedEnabled: true,
+      });
+
+      harness.onHostMessage(JSON.stringify({ type: 'write', data: 'shown' }));
+      harness.onHostMessage(JSON.stringify({ type: 'clean-write', data: 'hidden' }));
+
+      expect(terminalWrites).toEqual(['shown']);
+      expect(harness.cleanFeedWrites()).toEqual(['shown', 'hidden']);
     });
   });
 

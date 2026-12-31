@@ -39,7 +39,7 @@ export function ThinkingCell({ cell }: ThinkingCellProps): React.JSX.Element {
         </Text>
       </Pressable>
       {expanded ? (
-        <Text variant="caption" color="secondary">
+        <Text variant="caption" color="secondary" selectable>
           {cell.text}
         </Text>
       ) : null}

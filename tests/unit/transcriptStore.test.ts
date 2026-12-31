@@ -1,6 +1,6 @@
 /**
  * transcriptStore: windowed transcript state (protocol v2). Windows load
- * via applyWindow (newest first, older pages prepend), live deltas upsert
+ * via applyWindow, older pages prepend via applyOlderPage, live deltas upsert
  * into or append after the window, resets and gaps flag a tail re-fetch,
  * identity is preserved for unchanged entries (FlashList row memoization
  * depends on it), non-retained sessions drop payloads, and retention is a
@@ -8,7 +8,13 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { TranscriptEventPayload, TranscriptUpsertWire, TranscriptWindowResponsePayload } from '@kangentic/protocol';
-import { selectChatLens, selectHasMoreHistory, selectSentMessageShown, useTranscriptStore } from '@/state/transcriptStore';
+import {
+  selectChatLens,
+  selectHasMoreHistory,
+  selectNeedsTranscriptTail,
+  selectSentMessageShown,
+  useTranscriptStore,
+} from '@/state/transcriptStore';
 import { assistantEntryFixture, userEntryFixture } from '@/devsupport/desktopFixtures';
 
 function deltaEvent(sessionId: string, revision: number, totalEntries: number, upserts: TranscriptUpsertWire[]): { kind: 'transcript'; sessionId: string; taskId: string; payload: TranscriptEventPayload } {
@@ -163,19 +169,14 @@ describe('transcriptStore', () => {
   });
 
   /**
-   * The analogous case in applyWindow's older-page check: a post-reset
-   * refetch can legitimately land at the SAME revision the reset itself
-   * carried (nothing changed in between), with an empty window ending at
-   * startIndex 0 - the one shape where a reset's revision and its
-   * `previous.hasWindow: false` diverge from the old `revision === -1`
-   * reading of "has no window". If `isOlderPage`'s guard regressed from
-   * `previous.hasWindow` to a revision-sentinel check, this reads as an
-   * older-page PREPEND onto a window that never existed, which skips the
-   * wholesale-replace branch and leaves hasWindow/needsTailFetch exactly as
-   * the reset left them - the screen would stay stuck thinking it still
-   * needs a tail fetch forever, despite a window having just landed.
+   * A post-reset refetch can legitimately land at the SAME revision the reset
+   * itself carried (nothing changed in between), as an empty window at index 0.
+   * It is still the newest window. When applyWindow told an older page by its
+   * shape, this one looked like a page above a window that never existed, and
+   * hasWindow/needsTailFetch stayed as the reset left them: the screen would
+   * have waited for a window forever, with one having just landed.
    */
-  it('a post-reset window fetch at the reset\'s own revision replaces the window wholesale, not an older-page prepend', () => {
+  it('a post-reset window fetch at the reset\'s own revision is the window, whatever its shape', () => {
     const { retainSession, applyTranscript, applyWindow } = useTranscriptStore.getState();
     retainSession('sess-1');
     applyTranscript({ kind: 'transcript', sessionId: 'sess-1', taskId: 'task-1', payload: { mode: 'reset', revision: 5, totalEntries: 0 } });
@@ -188,18 +189,70 @@ describe('transcriptStore', () => {
   });
 
   it('prepends an older contiguous page without touching tailRevision', () => {
-    const { retainSession, applyWindow } = useTranscriptStore.getState();
+    const { retainSession, applyWindow, applyOlderPage } = useTranscriptStore.getState();
     retainSession('sess-1');
     applyWindow('sess-1', windowPayload(4, 10, 8, [userEntryFixture({ uuid: 'u-8' }), userEntryFixture({ uuid: 'u-9' })]));
     const before = useTranscriptStore.getState().bySessionId['sess-1'];
 
-    applyWindow('sess-1', windowPayload(4, 10, 6, [userEntryFixture({ uuid: 'u-6' }), userEntryFixture({ uuid: 'u-7' })]));
+    applyOlderPage('sess-1', windowPayload(4, 10, 6, [userEntryFixture({ uuid: 'u-6' }), userEntryFixture({ uuid: 'u-7' })]));
 
     const session = useTranscriptStore.getState().bySessionId['sess-1'];
     expect(session.entries.map((entry) => entry.uuid)).toEqual(['u-6', 'u-7', 'u-8', 'u-9']);
     expect(session.startIndex).toBe(6);
     expect(session.tailRevision).toBe(before.tailRevision);
     expect(session.entries[2]).toBe(before.entries[0]);
+  });
+
+  it('flags every held window for a fresh read without dropping it, and nothing else', () => {
+    const { retainSession, applyWindow, markWindowsBehind } = useTranscriptStore.getState();
+    retainSession('sess-1');
+    retainSession('sess-2');
+    applyWindow('sess-1', windowPayload(4, 1, 0, [userEntryFixture({ uuid: 'u-0' })]));
+    const before = useTranscriptStore.getState().bySessionId['sess-1'];
+
+    markWindowsBehind();
+
+    const state = useTranscriptStore.getState();
+    expect(state.bySessionId['sess-1']).toEqual({ ...before, needsTailFetch: true });
+    expect(state.bySessionId['sess-2']).toBeUndefined();
+
+    // Nothing left to flag: no new object, so no consumer re-renders.
+    markWindowsBehind();
+    expect(useTranscriptStore.getState().bySessionId).toBe(state.bySessionId);
+  });
+
+  /** Someone who scrolled back, left the app and returned must still be where they were. */
+  it('keeps the older pages above a newer window that overlaps them', () => {
+    const { retainSession, applyWindow, applyOlderPage } = useTranscriptStore.getState();
+    retainSession('sess-1');
+    applyWindow('sess-1', windowPayload(4, 6, 4, [userEntryFixture({ uuid: 'u-4' }), userEntryFixture({ uuid: 'u-5' })]));
+    applyOlderPage('sess-1', windowPayload(4, 6, 2, [userEntryFixture({ uuid: 'u-2' }), userEntryFixture({ uuid: 'u-3' })]));
+    const before = useTranscriptStore.getState().bySessionId['sess-1'];
+
+    applyWindow('sess-1', windowPayload(9, 7, 5, [userEntryFixture({ uuid: 'u-5' }), userEntryFixture({ uuid: 'u-6' })]));
+
+    const session = useTranscriptStore.getState().bySessionId['sess-1'];
+    expect(session.entries.map((entry) => entry.uuid)).toEqual(['u-2', 'u-3', 'u-4', 'u-5', 'u-6']);
+    expect(session.startIndex).toBe(2);
+    expect(session.revision).toBe(9);
+    expect(session.tailRevision).toBe(before.tailRevision + 1);
+    expect(session.entries[0]).toBe(before.entries[0]);
+    expect(session.needsTailFetch).toBe(false);
+  });
+
+  it('drops the older pages when the newer window is another conversation, or leaves a hole', () => {
+    const { retainSession, applyWindow } = useTranscriptStore.getState();
+    retainSession('sess-1');
+    applyWindow('sess-1', windowPayload(4, 3, 0, [userEntryFixture({ uuid: 'u-0' }), userEntryFixture({ uuid: 'u-1' }), userEntryFixture({ uuid: 'u-2' })]));
+
+    // The same position, another entry: a `/clear` while the phone was away.
+    applyWindow('sess-1', windowPayload(9, 3, 1, [userEntryFixture({ uuid: 'other-1' }), userEntryFixture({ uuid: 'other-2' })]));
+    expect(useTranscriptStore.getState().bySessionId['sess-1'].entries.map((entry) => entry.uuid)).toEqual(['other-1', 'other-2']);
+    expect(useTranscriptStore.getState().bySessionId['sess-1'].startIndex).toBe(1);
+
+    applyWindow('sess-1', windowPayload(12, 90, 80, [userEntryFixture({ uuid: 'other-80' })]));
+    expect(useTranscriptStore.getState().bySessionId['sess-1'].entries.map((entry) => entry.uuid)).toEqual(['other-80']);
+    expect(useTranscriptStore.getState().bySessionId['sess-1'].startIndex).toBe(80);
   });
 
   it('evicts the least recently retained session past the cap of 3', () => {
@@ -227,6 +280,34 @@ describe('transcriptStore', () => {
     const state = useTranscriptStore.getState();
     expect(state.retainedSessionIds).toEqual([]);
     expect(state.bySessionId['sess-1']).toBeUndefined();
+  });
+});
+
+describe('selectNeedsTranscriptTail', () => {
+  beforeEach(() => {
+    useTranscriptStore.getState().reset();
+  });
+
+  /**
+   * `applyWindow` throws away a window for a session nobody retains, so asking
+   * for one would be asked again for good.
+   *
+   * Mutation that reddens this: drop the retention check.
+   */
+  it('asks for no window for a session that is not retained', () => {
+    expect(selectNeedsTranscriptTail(useTranscriptStore.getState(), 'sess-1')).toBe(false);
+
+    useTranscriptStore.getState().retainSession('sess-1');
+    useTranscriptStore.getState().releaseSession('sess-1');
+    expect(selectNeedsTranscriptTail(useTranscriptStore.getState(), 'sess-1')).toBe(false);
+  });
+
+  it('asks for one for a retained session with none, until it lands', () => {
+    useTranscriptStore.getState().retainSession('sess-1');
+    expect(selectNeedsTranscriptTail(useTranscriptStore.getState(), 'sess-1')).toBe(true);
+
+    useTranscriptStore.getState().applyWindow('sess-1', windowPayload(1, 0, 0, []));
+    expect(selectNeedsTranscriptTail(useTranscriptStore.getState(), 'sess-1')).toBe(false);
   });
 });
 

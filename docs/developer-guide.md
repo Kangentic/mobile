@@ -297,6 +297,10 @@ real desktop only hits on a model switch, a pause or a failure, and live in
 | `/link-stream still`, `/link-stream scroll`, `/link-stream off` | any session, **retention-probe builds only** | Replaces the codex session's terminal with the link-scan probe's stream (`src/devsupport/terminalLinkStream.ts`, task #147): a write every 16 ms, faster than the pane's 32 ms batch, with https links on screen in every shape the finder joins. `still` holds eight links while the bottom rows repaint; `scroll` streams lines with about one in four carrying a link, so every link moves on every write. `off` puts the codex TUI back. An open codex terminal switches at once; a closed one starts the stream when it opens. Anywhere else, the shipped demo included, it is an ordinary message. |
 | `/grant view`, `/grant full`, `/grant custom:<verb>,<verb>` | any session, **dev builds only** | What the desktop's Edit phone dialog sets (protocol 0.33.0, task #177): View only, Full control, or the named verbs (`/grant custom:` grants nothing). The snapshot then carries `grantedCapabilities` with the four offered flags set from it, every other verb is refused `not-granted`, a lost verb's feed goes quiet, and a `grant-changed` goes to both projects. Use it to see the dimmed controls without a desktop. It outlives a reconnect, as a desktop's saved grant does, so backgrounding the app keeps it; `/grant view` leaves no composer to type `/grant full` into, so reload the bundle to get Full control back. In the shipped demo it is an ordinary message. |
 
+A project's SECOND Command Terminal has no transcript under `dev:mock`, and on the demo in a
+retention-probe build, so its Chat falls back to the reading view. Every other terminal, and all of
+them in the shipped demo, has one: start two to see both (`secondTerminalHasNoTranscript`, task #195).
+
 The two Resume arms are one-shot, and the fake desktop's state (including a pause and a link
 stream) resets on every launch.
 
@@ -3510,10 +3514,11 @@ that per-session state is bounded and cleaned up, with one real exception. All *
   `releaseSession` no-ops for one. So a shed that also revoked retention could not be undone by
   refetching - the answer was thrown away on arrival. It bit the screen lower in the navigation
   stack, which is still MOUNTED: `openSessionScreen` is a mount effect rather than a focus effect,
-  so it never re-ran, and `ConversationTab`'s self-heal reads `needsTailFetch` as false once the
-  entry is gone. The pane stayed blank for the life of the process while the agent went on
+  so it never re-ran, and the pane's self-heal needs the session retained to refetch it. The pane
+  stayed blank for the life of the process while the agent went on
   streaming into a store that was discarding it. `shedBackgroundTranscripts` therefore clears
-  `entries` and sets `needsTailFetch`, which is the signal the self-heal already watches.
+  `entries` and sets `needsTailFetch`, which is the signal the self-heal (`useTranscriptTail`, called
+  by `ChatPane` since task #195) already watches.
 
   **When that refetch actually costs a round trip, read out of the source and not measured:** the
   self-heal is gated on `established` as well as `needsTailFetch`, and the two possible
@@ -3524,9 +3529,9 @@ that per-session state is bounded and cleaned up, with one real exception. All *
   count as FOREGROUND to Android, so `TRIM_MEMORY_UI_HIDDEN` / `_BACKGROUND` are never delivered
   and no shed fires in the first place (the same quirk the memory-pressure module documents for
   `am send-trim-memory`). What the refetch buys in exchange is that the restored window is ONE
-  bounded window rather than the unbounded scrolled-back accumulation `applyWindow`'s older-page
-  branch builds up. No number here is measured; the A/B that would produce one is the Android
-  release-build procedure above.
+  bounded window rather than the unbounded scrolled-back accumulation `applyOlderPage` builds up.
+  No number here is measured; the A/B that would produce one is the Android release-build procedure
+  above.
 - **The ARCHIVE was the one unbounded structure, and it is now capped.**
   `boardStore.archivedByProjectId` appended each page the user scrolled and was cleared only by a
   full `reset()`, so every archive opened stayed for the life of the process. **Measured** against
@@ -4249,7 +4254,19 @@ All tests passed with each of these broken:
   scrolled to the old bottom and no later change came to correct it. `useFeedEndAnchor` scrolls
   again on the next frame unless the reader has dragged by then, and the same shelf then opened on
   Approve, on the dev client. That the next frame is late enough is inferred from that run, not
-  read from source. Not measured on a release build, and whether iOS does it is not known.
+  read from source. Whether iOS does it is not known.
+- The list's own height moves the end too, and no content-size change reports it (task #195). On a
+  release build (emulator, 1080x2340, a real desktop's conversation of 70 short tool results and a
+  one-word reply) Chat opened with the reply cut off under the composer on 7 of 9 opens. Logged on
+  a release build: the feed settles at its end behind the Terminal lens, then the tap on Chat brings a
+  taller composer, and the list goes from 595 to 542 points with the content unchanged at 3386.
+  FlashList corrects a changed window itself only while its `pendingAutoscrollToBottom` is set, which
+  a scroll event sets and one correction clears (`useBoundDetection`, read from source), so some opens
+  landed and others did not. Both feeds now anchor on the list's `onLayout` as well. A first attempt
+  anchored once more when the content size went quiet, on the theory that the next frame above was too
+  early. It ran two seconds before the tap that moves the end, and 4 of the next 9 opens were still
+  short. No count of opens with the `onLayout` anchor in place is recorded here, and none for the
+  reading view on either side of it: its half is inferred from the transcript feed's.
 
 **Known limit, kept on purpose.** The band is only measured before the first reveal. A window that
 lands later re-anchors at the resting distance, so the first drag there can still snap. That covers

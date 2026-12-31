@@ -1,12 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  RefreshControl,
-  View,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
-} from 'react-native';
+import { RefreshControl, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { FlashList, type FlashListRef } from '@shopify/flash-list';
+import { FlashList } from '@shopify/flash-list';
 import type { BoardTaskWire } from '@kangentic/protocol';
 import {
   AppHeader,
@@ -24,6 +19,7 @@ import { agentStatusKindFor, type AgentStatusKind } from '@/components/AgentStat
 import { TaskCard } from '@/components/board/TaskCard';
 import { cardSessionDisplay, toCardSession } from '@/components/board/cardSessionDisplay';
 import { buildJourneyTrack } from '@/components/board/columnTrack';
+import { useScreenFocusActive } from '@/components/motion/ScreenMotion';
 import { workflowStripLabel } from '@/workflow/workflowState';
 import {
   FEED_SECTION_ORDER,
@@ -105,8 +101,44 @@ function fallbackTask(entry: SessionActivityEntry): BoardTaskWire {
 }
 
 type TriageListRow =
-  | { kind: 'section-header'; section: FeedSection; title: string; count: number; alwaysOpen: boolean }
+  | { kind: 'section-header'; key: string; section: FeedSection; title: string; count: number; alwaysOpen: boolean }
   | FeedRow;
+
+/**
+ * The key of whichever header leads the feed, so the row at the top is the same
+ * row to FlashList whatever section it names.
+ *
+ * FlashList holds the first visible row in place, and shifts its own idea of the
+ * offset by however far that row moved whenever the row COUNT changes. Keyed by
+ * section, a feed at the top saw its lead header pushed down each time Idle
+ * appeared above Active: FlashList moved down with it, the screen pinned the
+ * list back to 0, and FlashList was left believing an offset the list was not
+ * at. It then drew the rows for that place, and the ones really on screen were
+ * an empty gap until a refresh (task #195). The row that leads never leaves 0,
+ * so nothing shifts and there is nothing to pin: new rows appear at the top.
+ *
+ * It is also why the feed opens on what needs you while its rows are still
+ * arriving, which is what the pin was for.
+ *
+ * One jump is left, and accepted. When the section above empties, the next
+ * header takes this key over, so if that header was the first visible row
+ * FlashList finds the row it was holding at the top and the content moves up
+ * under the reader once. Read from the code, not seen on a device.
+ */
+const LEAD_HEADER_KEY = 'section-lead';
+
+/**
+ * Holding the first visible row in place, while the feed is on screen and while
+ * it is not. Constants, because FlashList memoises on the identity.
+ *
+ * Off behind another tab or a pushed route: Android detaches those views
+ * (react-native-screens), and a detached scroll view does not follow
+ * FlashList's corrections (`ReactScrollView.onDetachedFromWindow`, read at RN
+ * 0.88), so every agent that came or went back there moved FlashList's offset
+ * and not the list's.
+ */
+const HOLD_POSITION = { disabled: false } as const;
+const DO_NOT_HOLD_POSITION = { disabled: true } as const;
 
 /** The four store slices `selectFeedSections` reads, from outside React (the snippet warm-up's effect). */
 function currentFeedSources(): FeedSectionSources {
@@ -180,7 +212,14 @@ export function TriageHomeScreen(): React.JSX.Element {
       const alwaysOpen = title === loneTitle;
       if (!emittedTitles.has(title)) {
         emittedTitles.add(title);
-        listRows.push({ kind: 'section-header', section: section.section, title, count: countByTitle.get(title) ?? 0, alwaysOpen });
+        listRows.push({
+          kind: 'section-header',
+          key: listRows.length === 0 ? LEAD_HEADER_KEY : `section-${section.section}`,
+          section: section.section,
+          title,
+          count: countByTitle.get(title) ?? 0,
+          alwaysOpen,
+        });
       }
       // The header row always renders (so it stays tappable to re-expand,
       // except the lone section's, which is held open and never collapses);
@@ -339,7 +378,8 @@ export function TriageHomeScreen(): React.JSX.Element {
       if (hiddenTitles.includes(FEED_SECTION_TITLES[sectionKind])) continue;
       for (const row of section.rows) {
         // A task row has no session, so there is nothing to peek; a Command
-        // Terminal has no transcript, and its card reads the activity line.
+        // Terminal's card reads only what the desktop pushes: its agent's last
+        // message, else the activity line.
         if (row.kind !== 'session') continue;
         const entry = row.entry;
         if (warmedSessionIdsRef.current.has(entry.sessionId)) continue;
@@ -390,41 +430,43 @@ export function TriageHomeScreen(): React.JSX.Element {
     [router],
   );
 
+  const onScreen = useScreenFocusActive();
 
-  /**
-   * The feed leads with what needs the user: Needs You, then Idle, then the
-   * agents that are still working. Rows arrive incrementally as the snapshot
-   * lands, and FlashList v2 enables maintainVisibleContentPosition by
-   * default, so it holds whatever row it first anchored while higher-priority
-   * rows insert ABOVE it - with 8+ agents the feed opened parked at the
-   * bottom, showing the working sessions and hiding the ones waiting on you.
-   * Pin to the top until the user scrolls, then leave them alone.
-   */
-  const listRef = useRef<FlashListRef<TriageListRow>>(null);
-  /**
-   * Whether the list is currently resting at the top, recomputed from the
-   * scroll offset rather than latched the first time the user drags.
-   *
-   * A one-way latch would be safe only by accident: it happens to protect a
-   * user who has scrolled, but it makes "at the top" a one-time event, and
-   * anything that remounted the screen would re-arm it under someone who had
-   * deliberately scrolled away. Reading the position instead makes the rule
-   * exact and self-correcting - at the top, new rows keep you at the top;
-   * scrolled away, nothing moves you; scroll back up and pinning resumes.
-   *
-   * It is the same contract the conversation feed gets from
-   * maintainVisibleContentPosition's autoscrollToBottomThreshold, on the
-   * opposite edge: pinned while you sit at the edge, released the moment you
-   * leave it.
-   */
-  const restingAtTopRef = useRef(true);
-  const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    restingAtTopRef.current = event.nativeEvent.contentOffset.y <= TOP_ANCHOR_TOLERANCE_PX;
-  }, []);
-  const onContentSizeChange = useCallback(() => {
-    if (!restingAtTopRef.current) return;
-    listRef.current?.scrollToOffset({ offset: 0, animated: false });
-  }, []);
+  // Stable, because FlashList redraws every mounted row when this changes
+  // (its `ViewHolder` memo compares it), and this screen renders again for
+  // more than its rows: a pull to refresh, or losing and gaining the focus.
+  const horizontalInset = theme.spacing.md;
+  const rowGap = theme.spacing.sm;
+  const renderItem = useCallback(
+    ({ item }: { item: TriageListRow }) =>
+      item.kind === 'section-header' ? (
+        <SectionHeader
+          title={item.title}
+          // Keyed by the TITLE the user sees, not the underlying section.
+          // "Idle" is shared by needs-you and idle, and which of the two
+          // leads changes as a prompt arrives or resolves - so a
+          // section-keyed id silently renames itself mid-session, which is
+          // exactly the kind of moving selector an E2E flow cannot hold.
+          // The collapse state is title-keyed for the same reason.
+          testID={`section-header-${item.title.toLowerCase()}`}
+          count={item.count}
+          alwaysOpen={item.alwaysOpen}
+          collapsed={collapsedTriageSections.includes(item.title)}
+          onToggle={() => void useSettingsStore.getState().toggleTriageSectionCollapsed(item.title)}
+        />
+      ) : (
+        <View style={{ paddingHorizontal: horizontalInset, paddingBottom: rowGap }}>
+          {item.kind === 'session' ? (
+            <ActivityRow entry={item.entry} onLongPressTask={onLongPressTask} />
+          ) : item.kind === 'terminal' ? (
+            <CommandTerminalRow entry={item.entry} />
+          ) : (
+            <SessionlessTaskRow task={item.task} projectId={item.projectId} onLongPressTask={onLongPressTask} />
+          )}
+        </View>
+      ),
+    [collapsedTriageSections, horizontalInset, onLongPressTask, rowGap],
+  );
 
   if (pairedState === 'unpaired') {
     return (
@@ -487,12 +529,16 @@ export function TriageHomeScreen(): React.JSX.Element {
           renders no view of its own, so the list's layout is unchanged. */}
       <NowTickProvider enabled={anySessionWaiting}>
         <FlashList<TriageListRow>
-          ref={listRef}
           testID="triage-home-list"
           data={rows}
-          onScroll={onScroll}
-          scrollEventThrottle={64}
-          onContentSizeChange={onContentSizeChange}
+          maintainVisibleContentPosition={onScreen ? HOLD_POSITION : DO_NOT_HOLD_POSITION}
+          // Android drops a scroll event that comes sooner than this after the
+          // last one, unless this is 16 or less, and sends nothing in its place
+          // (`ReactScrollViewHelper.emitScrollEvent`, read at RN 0.88). At 64 a
+          // fast scroll could end on a dropped one, and FlashList went on
+          // drawing the rows for the place before it. No measurement of what
+          // the extra events cost a scroll is recorded.
+          scrollEventThrottle={16}
           refreshControl={
             // tintColor styles iOS; colors + progressBackgroundColor style
             // Android (stock is a white circle, jarring on the warm theme).
@@ -504,36 +550,9 @@ export function TriageHomeScreen(): React.JSX.Element {
               progressBackgroundColor={theme.colors.surfaceOverlay}
             />
           }
-          keyExtractor={(row) => (row.kind === 'section-header' ? `section-${row.section}` : feedRowKey(row))}
+          keyExtractor={(row) => (row.kind === 'section-header' ? row.key : feedRowKey(row))}
           getItemType={(row) => row.kind}
-          renderItem={({ item }) =>
-            item.kind === 'section-header' ? (
-              <SectionHeader
-                title={item.title}
-                // Keyed by the TITLE the user sees, not the underlying section.
-                // "Idle" is shared by needs-you and idle, and which of the two
-                // leads changes as a prompt arrives or resolves - so a
-                // section-keyed id silently renames itself mid-session, which is
-                // exactly the kind of moving selector an E2E flow cannot hold.
-                // The collapse state is title-keyed for the same reason.
-                testID={`section-header-${item.title.toLowerCase()}`}
-                count={item.count}
-                alwaysOpen={item.alwaysOpen}
-                collapsed={collapsedTriageSections.includes(item.title)}
-                onToggle={() => void useSettingsStore.getState().toggleTriageSectionCollapsed(item.title)}
-              />
-            ) : (
-              <View style={{ paddingHorizontal: theme.spacing.md, paddingBottom: theme.spacing.sm }}>
-                {item.kind === 'session' ? (
-                  <ActivityRow entry={item.entry} onLongPressTask={onLongPressTask} />
-                ) : item.kind === 'terminal' ? (
-                  <CommandTerminalRow entry={item.entry} />
-                ) : (
-                  <SessionlessTaskRow task={item.task} projectId={item.projectId} onLongPressTask={onLongPressTask} />
-                )}
-              </View>
-            )
-          }
+          renderItem={renderItem}
         />
       </NowTickProvider>
     </Screen>
@@ -572,14 +591,6 @@ const SNIPPET_LINES = 2;
  * normal path reveals as soon as the last board lands.
  */
 const FEED_REVEAL_DEADLINE_MS = 2500;
-
-/**
- * How far from offset 0 still counts as "resting at the top" for the feed's
- * anchor. Small on purpose: enough to absorb overscroll bounce and rounding,
- * not enough to grab someone who has deliberately scrolled down a little.
- */
-const TOP_ANCHOR_TOLERANCE_PX = 8;
-
 
 /** How long a row waits before retrying a failed snippet peek. */
 const SNIPPET_PEEK_RETRY_MS = 6000;

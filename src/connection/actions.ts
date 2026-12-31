@@ -101,6 +101,7 @@ function assertTerminalInputOpen(sessionId: string): void {
  */
 export async function sendUserMessage(sessionId: string, text: string, uploadIds: readonly string[] = []): Promise<void> {
   assertTerminalInputOpen(sessionId);
+  useReadingViewStore.getState().noteMessageSent(sessionId);
   await requireVerbClient().sendUserMessage(sessionId, text, uploadIds);
 }
 
@@ -867,15 +868,15 @@ const TRANSCRIPT_INITIAL_WINDOW = 60;
 const TRANSCRIPT_PAGE_SIZE = 60;
 
 /**
- * Fetches the newest transcript window for a retained session - the
- * screen-open bootstrap and the self-heal path whenever the store flags
- * `needsTailFetch` (reset signal, delta gap, delta before any window).
+ * Fetches the newest transcript window for a retained session: when a screen
+ * opens it, and whenever `useTranscriptTail` finds the store without one it
+ * can use (that hook lists the reasons).
  */
 const tailFetchesInFlight = new Map<string, Promise<void>>();
 
 export async function loadTranscriptTail(sessionId: string): Promise<void> {
-  // openSessionScreen fires one of these, and the screen's needsTailFetch
-  // self-heal effect mounts while it is still in flight and fires a second.
+  // openSessionScreen fires one of these, and the pane's useTranscriptTail
+  // sees no window while it is still in flight and fires a second.
   // Both resolved with the same window and each applied it wholesale, so the
   // feed's cell identity was replaced twice mid-layout for no gain.
   const inFlight = tailFetchesInFlight.get(sessionId);
@@ -899,7 +900,7 @@ export async function loadOlderTranscript(sessionId: string): Promise<void> {
     beforeIndex: session.startIndex,
     limit: TRANSCRIPT_PAGE_SIZE,
   });
-  useTranscriptStore.getState().applyWindow(sessionId, window);
+  useTranscriptStore.getState().applyOlderPage(sessionId, window);
 }
 
 /**
@@ -927,8 +928,8 @@ export function openSessionScreen(sessionId: string): void {
   // terminal seeds itself from, now carrying terminal: true.
   connection?.subscriptions.refreshStream(sessionId);
   void loadTranscriptTail(sessionId).catch(() => {
-    // Not connected yet or a transient failure: the store keeps
-    // needsTailFetch set, and the screen retries when it sees the flag.
+    // Not connected yet or a transient failure: the store still has no window
+    // it can use, and the pane's useTranscriptTail asks again.
   });
 }
 

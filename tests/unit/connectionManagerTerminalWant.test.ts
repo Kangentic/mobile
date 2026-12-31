@@ -226,6 +226,32 @@ describe('a mounted session screen across a connection rebuild', () => {
     expect(streamSubscribesFor(rebuiltRequests, SESSION_ID).at(-1)?.terminal).toBe(true);
   });
 
+  /**
+   * The desktop counts a transcript as already known when a phone subscribes,
+   * and sends only what changes after. A turn that ended while the phone was
+   * away was missing from Chat until the next one: seen on a release build with
+   * a real desktop, where the terminal had the answer and Chat did not.
+   */
+  it('marks the conversation it holds for a fresh read, and keeps it on screen meanwhile', async () => {
+    const onAppStateChange = await startAndEstablish();
+    const { retainSession, applyWindow } = useTranscriptStore.getState();
+    retainSession(SESSION_ID);
+    applyWindow(SESSION_ID, { revision: 1, startIndex: 0, totalEntries: 1, entries: [{ kind: 'user', uuid: 'user-1', ts: 1, text: 'Before' }] });
+    expect(useTranscriptStore.getState().bySessionId[SESSION_ID].needsTailFetch).toBe(false);
+
+    const firstStub = currentStub();
+    onAppStateChange('background');
+    onAppStateChange('active');
+    await waitUntil(() => useChannelStore.getState().established && mockDesktopSeam.stub !== firstStub, {
+      label: 'the rebuilt session established',
+    });
+
+    const held = useTranscriptStore.getState().bySessionId[SESSION_ID];
+    expect(held.needsTailFetch).toBe(true);
+    expect(held.hasWindow).toBe(true);
+    expect(held.entries).toHaveLength(1);
+  });
+
   it('asks for live PTY bytes for a screen opened before any connection existed', async () => {
     const { getActiveConnection } = await import('@/connection/connectionManager');
     const { openSessionScreen } = await import('@/connection/actions');

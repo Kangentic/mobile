@@ -34,6 +34,10 @@
         terminal.write(message.data, afterWriteFlushed);
         cleanFeedWrite(message.data);
       }
+    } else if (message.type === 'clean-write') {
+      // Chat is showing the reading view: its parser alone gets the output.
+      // The hidden grid goes stale; the init on the way back replays the ring.
+      cleanFeedWrite(message.data);
     } else if (message.type === 'set-font-size') {
       if (typeof message.fontSizePx === 'number') applyFontSize(message.fontSizePx);
     } else if (message.type === 'refit') {

@@ -218,6 +218,28 @@ describe('CommandTerminalRow', () => {
       expect(screen.getByTestId(`${ROW}-snippet`)).toHaveTextContent('Running Bash');
     });
 
+    /**
+     * As both task cards do (protocol 0.33.0). The preview can outlive the grant:
+     * it was pushed while the phone still had read-stream.
+     *
+     * Mutation that reddens this: drop the `streamGranted` check.
+     */
+    it('shows none of the agent\'s words on a phone without read-stream', async () => {
+      snapshotTerminal({ activity: { state: 'thinking', reason: { kind: 'tool', pendingCount: 1, currentTool: 'Bash' } } });
+      await act(() => {
+        useActivityStore.getState().applyActivityEvent({
+          kind: 'activity',
+          sessionId: SESSION_ID,
+          taskId: '',
+          payload: { type: 'message-preview', text: 'Reading the failing spec before I change it.' },
+        });
+      });
+      useBoardStore.setState({ grantedCapabilities: ['read-board'] });
+      await renderRow();
+
+      expect(screen.getByTestId(`${ROW}-snippet`)).toHaveTextContent('Running Bash');
+    });
+
     it('reads "Starting..." for a terminal the desktop has not classified yet', async () => {
       useActivityStore.getState().registerCommandTerminal(SESSION_ID, PROJECT_ID);
       await renderRow();

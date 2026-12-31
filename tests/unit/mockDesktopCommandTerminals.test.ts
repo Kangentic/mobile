@@ -13,8 +13,10 @@
  *    the moment it exists, and is refused with a typed code at four per project;
  *  - the agent "arrives" a beat later: until then the terminal's activity is
  *    null, which is what holds the phone's input;
- *  - there is no transcript record for a terminal, and no task, so the diff
- *    verb answers about the project folder when it names no task;
+ *  - its conversation is read as a task agent's is (kangentic #1559): empty
+ *    until the first prompt, then streamed; the rigs' second terminal has none;
+ *  - it has no task, so the diff verb answers about the project folder when it
+ *    names no task;
  *  - the first prompt names the terminal; `/exit` and Stop end it, both
  *    intentional (a deliberate end must never read as a failure).
  *
@@ -25,10 +27,11 @@
  * fake clock leaves alone, so awaiting a verb needs no timer advance.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BridgeEvent, CapabilityErrorCode, CommandTerminalWire } from '@kangentic/protocol';
+import type { BridgeEvent, CapabilityErrorCode, CommandTerminalWire, TranscriptEntryWire } from '@kangentic/protocol';
 import { CapabilityError, ChannelController } from '@/channel';
-import { createMockDesktop, MOCK_IDLE_STATIC_SESSION, type MockDesktop } from '@/connection/mockDesktop';
+import { createMockDesktop, MOCK_IDLE_STATIC_SESSION, type CreateMockDesktopOptions, type MockDesktop } from '@/connection/mockDesktop';
 import {
+  COMMAND_TERMINAL_RECORDED_ANSWER,
   COMMAND_TERMINAL_RECORDED_NAME,
   COMMAND_TERMINAL_RECORDED_PROMPT,
   COMMAND_TERMINAL_RECORDED_TURN_MS,
@@ -54,9 +57,9 @@ let mockDesktop: MockDesktop;
 let controller: ChannelController;
 let feedEvents: BridgeEvent[];
 
-beforeEach(async () => {
+async function connectTo(options: CreateMockDesktopOptions): Promise<void> {
   feedEvents = [];
-  mockDesktop = createMockDesktop();
+  mockDesktop = createMockDesktop(options);
   controller = new ChannelController({
     identity: mockDesktop.identity,
     desktopStaticPublicKey: mockDesktop.desktopStaticPublicKey,
@@ -70,16 +73,20 @@ beforeEach(async () => {
   await mockDesktop.start();
   await waitUntil(() => controller.session.isEstablished, { label: 'loopback session establishes' });
   vi.useFakeTimers();
-});
+}
 
-afterEach(() => {
+function disconnect(): void {
   // Real timers FIRST: the controller's own timers were created on the real
   // clock before the fake one was installed, and a fake clearTimeout cannot
   // clear a native timer. The mock's fake timers die with the fake clock.
   vi.useRealTimers();
   controller.dispose();
   mockDesktop.dispose();
-});
+}
+
+beforeEach(() => connectTo({}));
+
+afterEach(disconnect);
 
 function eventsFor(kind: BridgeEvent['kind'], sessionId: string): BridgeEvent[] {
   return feedEvents.filter((event) => event.kind === kind && 'sessionId' in event && event.sessionId === sessionId);
@@ -282,16 +289,156 @@ describe('the terminal\'s agent arriving', () => {
   });
 });
 
-describe('a terminal has no transcript and no task', () => {
-  it('answers the transcript window with an empty one rather than refusing or borrowing a transcript', async () => {
+/** What an entry says, as its speaker and its text. */
+function said(entry: TranscriptEntryWire): [string, string] {
+  if (entry.kind === 'user') return ['user', entry.text];
+  if (entry.kind !== 'assistant') throw new Error(`expected a message, got ${entry.kind}`);
+  return ['assistant', entry.blocks.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n')];
+}
+
+describe("a terminal's transcript", () => {
+  /** Asks one prompt through the Chat composer and lets its whole recorded turn play out. */
+  async function askAndLetItAnswer(sessionId: string, prompt: string): Promise<void> {
+    await controller.verbs.sendUserMessage(sessionId, prompt);
+    await vi.advanceTimersByTimeAsync(COMMAND_TERMINAL_RECORDED_TURN_MS + 100);
+  }
+
+  it('is empty until the first prompt, then holds the prompt as it was typed and the recorded answer', async () => {
     const started = await startTerminal();
     await letAgentArrive();
+    const before = await controller.verbs.readTranscriptWindow(started.sessionId);
+    expect(before.totalEntries).toBe(0);
+    expect(before.entries).toEqual([]);
 
-    const window = await controller.verbs.readTranscriptWindow(started.sessionId);
+    await askAndLetItAnswer(started.sessionId, 'review the migration');
 
-    expect(window).toEqual({ revision: 0, totalEntries: 0, startIndex: 0, entries: [] });
+    const after = await controller.verbs.readTranscriptWindow(started.sessionId);
+    expect(after.entries.map(said)).toEqual([
+      ['user', 'review the migration'],
+      ['assistant', COMMAND_TERMINAL_RECORDED_ANSWER],
+    ]);
+    expect(after.totalEntries).toBe(2);
+    expect(after.revision).toBeGreaterThan(before.revision);
   });
 
+  it('streams each entry as a delta: the prompt at once, the answer when the turn ends', async () => {
+    const started = await startTerminal();
+    await letAgentArrive();
+    const emptyRevision = (await controller.verbs.readTranscriptWindow(started.sessionId)).revision;
+
+    await controller.verbs.writeInteractiveTerminal(started.sessionId, 'review the migration\r');
+    await vi.advanceTimersByTimeAsync(10);
+    expect(eventsFor('transcript', started.sessionId)).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(COMMAND_TERMINAL_RECORDED_TURN_MS + 100);
+
+    const deltas = eventsFor('transcript', started.sessionId).map((event) => {
+      if (event.kind !== 'transcript' || event.payload.mode !== 'delta') throw new Error('expected a transcript delta');
+      return event.payload;
+    });
+    expect(deltas.map((delta) => [delta.revision, delta.totalEntries, delta.upserts.map((upsert) => upsert.index)])).toEqual([
+      [emptyRevision + 1, 1, [0]],
+      [emptyRevision + 2, 2, [1]],
+    ]);
+    expect(deltas.flatMap((delta) => delta.upserts.map((upsert) => said(upsert.entry)[0]))).toEqual(['user', 'assistant']);
+  });
+
+  it('gives every entry its own id, across turns and terminals', async () => {
+    const first = await startTerminal();
+    const second = await startTerminal();
+    await letAgentArrive();
+    for (const sessionId of [first.sessionId, second.sessionId]) {
+      await askAndLetItAnswer(sessionId, 'review the migration');
+      await askAndLetItAnswer(sessionId, 'and the rollback');
+    }
+
+    const windows = [await controller.verbs.readTranscriptWindow(first.sessionId), await controller.verbs.readTranscriptWindow(second.sessionId)];
+    const ids = windows.flatMap((window) => window.entries.map((entry) => entry.uuid));
+    expect(ids).toHaveLength(8);
+    expect(new Set(ids).size).toBe(8);
+  });
+
+  it('pages back from the newest entries to the first ones', async () => {
+    const started = await startTerminal();
+    await letAgentArrive();
+    await askAndLetItAnswer(started.sessionId, 'review the migration');
+    await askAndLetItAnswer(started.sessionId, 'and the rollback');
+
+    const newest = await controller.verbs.readTranscriptWindow(started.sessionId, { limit: 3 });
+    expect([newest.startIndex, newest.entries.length, newest.totalEntries]).toEqual([1, 3, 4]);
+    const older = await controller.verbs.readTranscriptWindow(started.sessionId, { limit: 3, beforeIndex: newest.startIndex });
+    expect(older.startIndex).toBe(0);
+    expect(older.entries.map(said)).toEqual([['user', 'review the migration']]);
+  });
+
+  it("pushes the agent's last message for its Agents row, when it answers and after a later subscribe", async () => {
+    const started = await startTerminal();
+    await letAgentArrive();
+    const previews = () =>
+      eventsFor('activity', started.sessionId).flatMap((event) =>
+        event.kind === 'activity' && event.payload.type === 'message-preview' ? [event.payload.text] : [],
+      );
+    await controller.verbs.sendUserMessage(started.sessionId, 'review the migration');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(previews()).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(COMMAND_TERMINAL_RECORDED_TURN_MS);
+    expect(previews()).toHaveLength(1);
+    // The words, on one line, with the Markdown gone.
+    expect(previews()[0]).toMatch(/^Two routes do it: Checkout \(src\/routes\/checkout\.tsx:7\)/);
+
+    await controller.verbs.readStreamSubscribe(started.sessionId, { terminal: false });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(previews()).toHaveLength(2);
+  });
+
+  it('comes back with the conversation when an Earlier one is resumed, and grows from there', async () => {
+    const started = await startTerminal();
+    await letAgentArrive();
+    await askAndLetItAnswer(started.sessionId, 'review the migration');
+    await controller.verbs.stopCommandTerminal(started.sessionId);
+    const [conversation] = (await controller.verbs.listEarlierCommandTerminalConversations(MOCK_PROJECT_ID)).conversations;
+
+    const resumed = await controller.verbs.resumeCommandTerminal(MOCK_PROJECT_ID, conversation.agentSessionId);
+    await letAgentArrive();
+    expect(resumed.sessionId).not.toBe(started.sessionId);
+    expect((await controller.verbs.readTranscriptWindow(resumed.sessionId)).entries.map(said)).toEqual([
+      ['user', 'review the migration'],
+      ['assistant', COMMAND_TERMINAL_RECORDED_ANSWER],
+    ]);
+
+    await controller.verbs.sendUserMessage(resumed.sessionId, 'and the rollback');
+    expect((await controller.verbs.readTranscriptWindow(resumed.sessionId)).totalEntries).toBe(3);
+  });
+
+  it("is never there for a rig's second terminal, which keeps the reading view reachable", async () => {
+    disconnect();
+    await connectTo({ secondTerminalHasNoTranscript: true });
+    const first = await startTerminal();
+    const second = await startTerminal();
+    await letAgentArrive();
+    await askAndLetItAnswer(first.sessionId, 'review the migration');
+    await askAndLetItAnswer(second.sessionId, 'review the migration');
+
+    expect((await controller.verbs.readTranscriptWindow(first.sessionId)).totalEntries).toBe(2);
+    expect(await controller.verbs.readTranscriptWindow(second.sessionId)).toEqual({ revision: 0, totalEntries: 0, startIndex: 0, entries: [] });
+    expect(eventsFor('transcript', second.sessionId)).toEqual([]);
+    // Only the conversation is missing: the turn itself still ran, and drew its answer.
+    expect(drawnOn(second.sessionId).join('')).toContain(COMMAND_TERMINAL_TURN.answered.seedFrame);
+  });
+
+  it('is there for every terminal without that option, which is what the shipped demo runs', async () => {
+    const terminals = [];
+    for (let started = 0; started < COMMAND_TERMINAL_LIMIT; started += 1) terminals.push(await startTerminal());
+    await letAgentArrive();
+    for (const terminal of terminals) await controller.verbs.sendUserMessage(terminal.sessionId, 'review the migration');
+
+    for (const terminal of terminals) {
+      expect((await controller.verbs.readTranscriptWindow(terminal.sessionId)).totalEntries, terminal.name).toBe(1);
+    }
+  });
+});
+
+describe('a terminal has no task', () => {
   it('answers a read-diff that names no task with an empty file list and zero totals, for either project', async () => {
     for (const projectId of [MOCK_PROJECT_ID, MOCK_PROJECT_2_ID]) {
       const list = await controller.verbs.readDiffFileList({ taskId: null, projectId });

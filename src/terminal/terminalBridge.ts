@@ -130,6 +130,12 @@ export type HostToTerminalMessage =
       linkStatsWindowMs: number;
     }
   | { type: 'write'; data: string }
+  /**
+   * Live output for the clean feed's parser ONLY, while Chat shows the
+   * reading view and the terminal is hidden: the text stays live and the
+   * hidden grid is never painted.
+   */
+  | { type: 'clean-write'; data: string }
   | { type: 'set-font-size'; fontSizePx: number }
   /**
    * The fit button: snap back to the fitted view from ANY state. Drops a
@@ -444,6 +450,9 @@ export function decodeHostMessage(raw: string): HostToTerminalMessage | null {
   }
   if (parsedObject.type === 'write' && typeof parsedObject.data === 'string') {
     return { type: 'write', data: parsedObject.data };
+  }
+  if (parsedObject.type === 'clean-write' && typeof parsedObject.data === 'string') {
+    return { type: 'clean-write', data: parsedObject.data };
   }
   if (parsedObject.type === 'set-font-size' && isFiniteNumber(parsedObject.fontSizePx)) {
     return { type: 'set-font-size', fontSizePx: parsedObject.fontSizePx };

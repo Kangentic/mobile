@@ -9,6 +9,8 @@ export interface TerminalTabProps {
   active: boolean;
   /** Enables the WebView's clean feed for the chat reading view (sessions without a structured transcript). */
   cleanFeedEnabled?: boolean;
+  /** True while Chat shows the reading view, so its text stays live; see TerminalPane's prop of the same name. */
+  readingViewShown?: boolean;
   /** False while the footer is in a state the lens is never read in; see TerminalPane's prop of the same name. */
   fitLayoutIsReference?: boolean;
   /** False drops every keystroke the pane would send; see TerminalPane's prop of the same name. */
@@ -27,6 +29,7 @@ export function TerminalTab({
   sessionId,
   active,
   cleanFeedEnabled = false,
+  readingViewShown = false,
   fitLayoutIsReference = true,
   inputEnabled = true,
   emptyMessage = 'No active session for this task',
@@ -45,6 +48,7 @@ export function TerminalTab({
       sessionId={sessionId}
       isActive={active}
       cleanFeedEnabled={cleanFeedEnabled}
+      readingViewShown={readingViewShown}
       fitLayoutIsReference={fitLayoutIsReference}
       inputEnabled={inputEnabled}
     />

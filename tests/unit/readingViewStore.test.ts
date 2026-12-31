@@ -30,6 +30,22 @@ describe('readingViewStore', () => {
     expect(lines[lines.length - 1]).toBe('tail-2');
   });
 
+  it('counts what the cap dropped, so a line keeps its number, and starts again on a reset', () => {
+    const droppedLineCount = () => useReadingViewStore.getState().bySessionId['sess-1'].droppedLineCount;
+    const bulk = Array.from({ length: 499 }, (_, index) => `line-${index}`);
+    useReadingViewStore.getState().applyCleanLines('sess-1', bulk, false);
+    expect(droppedLineCount()).toBe(0);
+    useReadingViewStore.getState().applyCleanLines('sess-1', ['tail-1', 'tail-2'], false);
+    expect(droppedLineCount()).toBe(1);
+    useReadingViewStore.getState().applyCleanLines('sess-1', ['tail-3', 'tail-4'], false);
+    expect(droppedLineCount()).toBe(3);
+
+    useReadingViewStore.getState().applyCleanLines('sess-1', ['fresh frame'], true);
+    expect(droppedLineCount()).toBe(0);
+    useReadingViewStore.getState().applyCleanLines('sess-1', Array.from({ length: 510 }, (_, index) => `frame-${index}`), true);
+    expect(droppedLineCount()).toBe(10);
+  });
+
   it('clears one session without touching others', () => {
     useReadingViewStore.getState().applyCleanLines('sess-1', ['a'], false);
     useReadingViewStore.getState().applyCleanLines('sess-2', ['b'], false);

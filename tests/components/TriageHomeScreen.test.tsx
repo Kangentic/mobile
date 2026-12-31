@@ -24,32 +24,6 @@ jest.mock('react-native-safe-area-context', () =>
   require('react-native-safe-area-context/jest/mock').default,
 );
 
-const mockFlashListScrollToOffset = jest.fn();
-// Wraps the REAL FlashList (every other test in this file keeps exercising
-// its actual virtualization and layout behavior) and only intercepts
-// scrollToOffset on the ref, so the top-anchor test below can assert on it
-// without reaching into native scroll-command dispatch.
-jest.mock('@shopify/flash-list', () => {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy require, evaluated inside the mock factory
-  const ReactModule = require('react');
-  const ActualFlashListModule = jest.requireActual('@shopify/flash-list');
-  const RealFlashList = ActualFlashListModule.FlashList;
-  const SpyingFlashList = ReactModule.forwardRef(function SpyingFlashList(
-    props: object,
-    forwardedRef: React.Ref<{ scrollToOffset: (params: { offset: number; animated?: boolean }) => void }>,
-  ) {
-    const innerRef = ReactModule.useRef(null);
-    ReactModule.useImperativeHandle(forwardedRef, () => ({
-      scrollToOffset: (params: { offset: number; animated?: boolean }) => {
-        mockFlashListScrollToOffset(params);
-        innerRef.current?.scrollToOffset(params);
-      },
-    }));
-    return ReactModule.createElement(RealFlashList, { ...props, ref: innerRef });
-  });
-  return { ...ActualFlashListModule, FlashList: SpyingFlashList };
-});
-
 const mockPeekAwaitedPrompt = jest.fn();
 // Only what this screen still calls. The task-mutation actions (archive,
 // delete, move, edit) left with the long-press sheets: the feed navigates to
@@ -277,7 +251,6 @@ describe('TriageHomeScreen', () => {
     jest.mocked(peekLastAssistantMessage).mockResolvedValue(null);
     jest.mocked(peekLastTerminalLine).mockReset();
     jest.mocked(peekLastTerminalLine).mockResolvedValue(null);
-    mockFlashListScrollToOffset.mockClear();
     // Before the render rather than at the end of a body, for the same reason
     // as the mocks above, and because a reset there lands while the screen is
     // still mounted, outside act().
@@ -1513,52 +1486,6 @@ describe('TriageHomeScreen', () => {
     useChannelStore.setState({ pairedState: 'unpaired' });
     await renderHome();
     expect(screen.getByTestId('triage-pair-cta')).toBeTruthy();
-  });
-
-  /**
-   * With 8+ agents, FlashList v2's maintainVisibleContentPosition held
-   * whatever row it first anchored while higher-priority rows inserted
-   * ABOVE it, so the feed opened parked at the bottom - showing the working
-   * sessions and hiding the ones waiting on you. The fix re-anchors to the
-   * top on every insertion while the user is resting there, and the anchor
-   * is derived from the live scroll offset on each onScroll (not a one-way
-   * latch that, once tripped, could never resume pinning).
-   */
-  it('re-anchors the feed to the top on every insertion while resting there, and resumes after scrolling back (not a one-way latch)', async () => {
-    await renderHome();
-    const list = screen.getByTestId('triage-home-list');
-
-    async function scrollTo(offsetFromTop: number): Promise<void> {
-      await fireEvent.scroll(list, { nativeEvent: { contentOffset: { x: 0, y: offsetFromTop } } });
-    }
-
-    // Fresh mount: resting at the top, so a row insertion re-anchors.
-    await fireEvent(list, 'contentSizeChange', 400, 800);
-    expect(mockFlashListScrollToOffset).toHaveBeenCalledTimes(1);
-    expect(mockFlashListScrollToOffset).toHaveBeenLastCalledWith({ offset: 0, animated: false });
-
-    // Still within the 8px tolerance: another insertion re-anchors again -
-    // this is NOT a one-shot "anchor once on mount" behavior.
-    await scrollTo(8);
-    await fireEvent(list, 'contentSizeChange', 400, 900);
-    expect(mockFlashListScrollToOffset).toHaveBeenCalledTimes(2);
-
-    // Scrolled past the tolerance: a later insertion must not yank the list
-    // back out from under the user.
-    await scrollTo(400);
-    await fireEvent(list, 'contentSizeChange', 400, 1000);
-    expect(mockFlashListScrollToOffset).toHaveBeenCalledTimes(2);
-
-    // Scrolling back to the top resumes anchoring - proves this reads the
-    // live offset each time rather than latching "the user scrolled away"
-    // permanently.
-    await scrollTo(0);
-    await fireEvent(list, 'contentSizeChange', 400, 1100);
-    expect(mockFlashListScrollToOffset).toHaveBeenCalledTimes(3);
-
-    // The lone row is prompt-pending, which kicks off an async snippet peek;
-    // let it settle so it does not bleed into the next test.
-    await act(async () => {});
   });
 
   /**

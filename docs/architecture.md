@@ -686,6 +686,26 @@ itself, so the adapter does: a tapped link goes to the OS handler only when it i
 (`src/lib/httpsUrl.ts`), and any other scheme is ignored, because link URLs are agent-authored and
 a `kangentic-pair://` link must never reach the app's own deep-link router.
 
+**The newest page is fetched again whenever the store has none it can use** (`useTranscriptTail`,
+task #195): after a first fetch that failed, a `reset` (the agent's conversation started over, as
+`/clear` does), a gap in the deltas, or a window dropped under memory pressure. The hook is called by
+`ChatPane` and `CompletedTaskScreen`, never by the feed. It lived in the feed once, and a `reset`
+then never recovered: with no window the lens draws "Loading conversation...", the feed unmounts, and
+the fetch that would have ended the loading state went with it. It tries again after 2, 5 and 10
+seconds while the channel is up, then waits for the next reconnect.
+
+**A reconnect is one of those times** (task #195). The desktop counts a transcript as known when a
+phone subscribes and sends only what changes after, so a turn that ended while the phone was away, or
+the app in the background, was missing from Chat until the next one. Every new session with the
+desktop therefore flags each window the phone still holds (`markWindowsBehind`, called from
+`connectionManager` just before the channel reads as up). The conversation stays on screen while the
+newest page is read, and older pages above it stay loaded when the two meet on the same entry
+(`applyWindow`), so someone who had scrolled back keeps their place. A page of history has its own
+way in (`applyOlderPage`): it goes above the held window or is dropped, and never counts as the
+newest page, whatever revision it was read at. One gap is left on purpose: a
+change that lands after that read and before the desktop has the phone subscribed again shows up with
+the next one.
+
 **A question is answered whole, in Chat** (task #194). One `AskUserQuestion` call can hold several
 questions, and one prompt ID covers them all, so `AskUserQuestionCard` shows them one at a time with
 Back and Next and sends nothing until Send. A lone question with one answer still sends on the tap.
@@ -717,7 +737,18 @@ the desktop itself is not seen at all. In either case an option already toggled 
 toggled back by a send from the phone.
 
 **Reading and searching Chat** (task #180). Everything in the feed is selectable text, so the
-phone's own long-press selects and copies; the app adds no menu. A tool result that folds keeps its
+phone's own long-press selects and copies; the app adds no menu. The reading view, the fallback for a
+session with no transcript, is copied the same way (task #195). A selection cannot cross two native
+text views, so the view draws its lines in blocks of 40 rather than one row each, cut by line number
+so that a block's text does not change as the 500-line cap drops lines off the front. A full-screen
+agent replaces every line several times a second, which would drop the selection, so a press of 250 ms
+holds the shown text still until the next tap or drag, until the keyboard opens or a message is sent,
+or for 30 seconds (`useHeldWhileSelecting`). A press that lifts before the platform's own long press
+(400 ms on Android, 500 on iOS) holds nothing. Its text comes from the terminal's page, which paints nothing while Chat is
+on screen, so the pane sends the output to the page's parser alone (`clean-write`, driven by
+`TerminalPane`'s `readingViewShown`); before task #195 the view stood still until the lens was
+switched. Android copies the range that was selected; on iOS a long press offers Copy for the whole
+block (read from React Native's source at 0.88, not run on a device). A tool result that folds keeps its
 tap on the header row once it is open ("Output"), so a press on the text under it selects rather
 than folding. An agent's replies name their model as the desktop does (`humanizeModelId`:
 `claude-opus-5-5` reads "Opus 5.5"). The bar over the feed is the desktop's search
@@ -2119,8 +2150,13 @@ protocol 0.24.0 (task #160) lists and resumes the conversations of ones that end
   `app/_layout.tsx` for what was measured and what is only read from source).
 - **The terminal's screen** (`CommandTerminalScreen`, its own route, not a mode of the task
   SessionScreen, whose swap, Resume and archive machinery a terminal has none of) has the three
-  lenses: Terminal, Chat (the reading view, since a terminal has no transcript record) and
-  Changes (the project folder, `read-diff` with no `taskId`). The header shows the terminal mark,
+  lenses: Terminal, Chat and Changes (the project folder, `read-diff` with no `taskId`). Chat is a
+  task session's Chat, prompt cards included, and its conversation comes over the same
+  `transcript-window` and deltas (task #195, desktop kangentic #1559): a new terminal's is empty, so it
+  shows the reading view until its first message. It stays on the reading view for an agent whose
+  conversation the desktop cannot read, and on an older desktop, which answers every terminal with an
+  empty window. A card's "Open in terminal" goes to the Terminal lens through `terminalUiStore`, as on
+  a task. The header shows the terminal mark,
   its name, the "Command Terminal" pill once it has a name of its own, and the desktop's round
   Stop. It LEAVES whenever the terminal ends: its own Stop (one tap), a `session-ended`, a listed
   terminal leaving the board, or one the loaded board never lists past
@@ -2174,6 +2210,19 @@ before its agent exists. A resumable one goes in Paused; a labelled one (a first
 desktop classes as an active phase) in Active. The card is the session row minus everything a
 session supplies (no status icon, no wait time, no snippet, no usage), ordered by the row's
 `updated_at`, keyed `task-<id>`, and opens the session screen with no session id.
+
+**The feed stays where it is as agents come and go** (task #195). FlashList keeps the first visible
+row in place, which suits a feed that is scrolled down. At the top it would hold the lead header as
+sections appear above it and open the feed away from what needs you, so the row that leads always has
+one key (`LEAD_HEADER_KEY`) and never moves. FlashList also draws rows for the offset it believes, not
+the one on screen, and three things could part the two and leave an empty gap in the list until a
+refresh: pinning the list to 0 against FlashList's own correction (gone with the key), a row count that
+changed while the tab was hidden and Android had detached the list (keeping the position is off while
+the screen is not focused), and a dropped last scroll event (`scrollEventThrottle` is 16, since
+Android sends nothing for a dropped one). `tests/components/TriageHomeScreen.anchor.test.tsx` runs each
+against the real FlashList with the native half scripted, and all of them left a gap before the fix.
+That one of them is what was reported is inferred: on an emulator release build the gap did not show
+even without the fix, in 32 returns to the tab, flings and row changes behind it.
 
 **The section filter** is the phone's own addition (the desktop Monitor has no equivalent): a
 filter button beside Settings in the Agents header opens the "Show sections" form sheet
