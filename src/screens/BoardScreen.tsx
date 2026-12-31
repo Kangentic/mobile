@@ -72,7 +72,6 @@ export function BoardScreen(): React.JSX.Element {
   // cannot reach in here to set it.
   const selectedProjectId = useBoardStore((state) => state.selectedProjectId);
   const [activeColumnId, setActiveColumnId] = useState<string | null>(null);
-  const pagerRef = useRef<PagerView>(null);
 
   const projectId = selectedProjectId ?? projects[0]?.id ?? null;
   // Switching project starts at its first column rather than carrying over an
@@ -204,8 +203,10 @@ export function BoardScreen(): React.JSX.Element {
     }
   }
 
-  // Chip tap only sets intent; the sync effect below is the sole setPage
-  // caller, so a tap and a swipe converge on the exact same code path.
+  // A chip tap and a swipe both only name the active column. ColumnPager alone
+  // decides whether the pager still has to move to it. Reads the CURRENT columns
+  // (not a stale closure) so a swipe lands on the right column even if the set
+  // changed underneath.
   const selectColumn = useCallback(
     (columnIndex: number) => {
       const column = columns[columnIndex];
@@ -213,25 +214,6 @@ export function BoardScreen(): React.JSX.Element {
     },
     [columns],
   );
-
-  // Swipe -> chip sync. Reads the CURRENT columns (not a stale closure) so a
-  // swipe lands on the right column even if the set changed underneath.
-  const onPageSelected = useCallback(
-    (event: { nativeEvent: { position: number } }) => {
-      const column = columns[event.nativeEvent.position];
-      if (column) setActiveColumnId(column.id);
-    },
-    [columns],
-  );
-
-  // Chip tap -> pager sync (the only setPage call site). The jest mock
-  // forwards the ref to a plain View with no imperative API; on-device it
-  // always has one. After a real swipe this is a no-op (the pager already
-  // shows activeColumnIndex).
-  useEffect(() => {
-    const pager = pagerRef.current;
-    if (pager && typeof pager.setPage === 'function') pager.setPage(activeColumnIndex);
-  }, [activeColumnIndex]);
 
   // Stable identity: an inline arrow here would be a fresh prop on every
   // BoardScreen render, which defeats BoardTaskCard's React.memo for every
@@ -303,15 +285,7 @@ export function BoardScreen(): React.JSX.Element {
           >
             <ColumnChipBar columns={columns} taskCounts={taskCounts} activeIndex={activeColumnIndex} onSelect={selectColumn} />
           </View>
-          <PagerView
-            ref={pagerRef}
-            key={projectId}
-            testID="board-list"
-            style={styles.flex}
-            initialPage={activeColumnIndex}
-            offscreenPageLimit={1}
-            onPageSelected={onPageSelected}
-          >
+          <ColumnPager key={projectId} activeColumnIndex={activeColumnIndex} onSelectColumn={selectColumn}>
             {columns.map((column) => (
               <View key={column.id} testID={`board-column-${column.id}`} style={styles.flex}>
                 <ColumnPage
@@ -324,7 +298,7 @@ export function BoardScreen(): React.JSX.Element {
                 />
               </View>
             ))}
-          </PagerView>
+          </ColumnPager>
         </>
       )}
 
@@ -343,6 +317,60 @@ export function BoardScreen(): React.JSX.Element {
       </View>
 
     </Screen>
+  );
+}
+
+/**
+ * The Board's pager, and the only caller of `setPage`. Its own component so that
+ * what it remembers about the native pager lives exactly as long as that pager,
+ * which unmounts while a board loads and starts over for each project.
+ */
+function ColumnPager({
+  activeColumnIndex,
+  onSelectColumn,
+  children,
+}: {
+  activeColumnIndex: number;
+  onSelectColumn: (columnIndex: number) => void;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  const pagerRef = useRef<PagerView>(null);
+  // The page the pager is on or already heading to: `initialPage` at mount, then
+  // whatever it last reported or was last told.
+  const pagerPageRef = useRef(activeColumnIndex);
+
+  // Swipe -> chip sync. Android reports the page as soon as the fling starts
+  // (pager-view 10.0.4), so the swipe is still running when this fires.
+  const onPageSelected = useCallback(
+    (event: { nativeEvent: { position: number } }) => {
+      pagerPageRef.current = event.nativeEvent.position;
+      onSelectColumn(event.nativeEvent.position);
+    },
+    [onSelectColumn],
+  );
+
+  // Chip tap -> pager sync. The early return is what keeps a swipe alive: a
+  // setPage for the page the finger's own fling is heading to is NOT a no-op, it
+  // replaces that fling with a new scroll from rest. The typeof check is for the
+  // shared jest mock, a plain View with no imperative API.
+  useEffect(() => {
+    if (pagerPageRef.current === activeColumnIndex) return;
+    pagerPageRef.current = activeColumnIndex;
+    const pager = pagerRef.current;
+    if (pager && typeof pager.setPage === 'function') pager.setPage(activeColumnIndex);
+  }, [activeColumnIndex]);
+
+  return (
+    <PagerView
+      ref={pagerRef}
+      testID="board-list"
+      style={styles.flex}
+      initialPage={activeColumnIndex}
+      offscreenPageLimit={1}
+      onPageSelected={onPageSelected}
+    >
+      {children}
+    </PagerView>
   );
 }
 
