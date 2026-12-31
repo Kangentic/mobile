@@ -55,6 +55,23 @@ jest.mock('expo-router', () => {
   };
 });
 
+// The shared pager mock (jest.setup.ts) is a bare View with no imperative API, so
+// it cannot tell whether the screen told the pager to move. This one can.
+const mockSetPage = jest.fn();
+jest.mock('react-native-pager-view', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy require, evaluated inside the mock factory
+  const ReactModule = require('react');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy require, evaluated inside the mock factory
+  const { View } = require('react-native');
+  return {
+    __esModule: true,
+    default: ReactModule.forwardRef(function MockPagerView(props: object, ref: unknown) {
+      ReactModule.useImperativeHandle(ref, () => ({ setPage: mockSetPage }), []);
+      return ReactModule.createElement(View, props);
+    }),
+  };
+});
+
 const mockOpenUrl = jest.fn().mockResolvedValue(undefined);
 jest.mock('expo-linking', () => ({ openURL: (url: string) => mockOpenUrl(url) }));
 
@@ -187,6 +204,7 @@ describe('BoardScreen', () => {
     mockLaunchCommandTerminal.mockClear();
     mockFetchProjectWorkflows.mockClear();
     mockReportHandledError.mockClear();
+    mockSetPage.mockClear();
     useWorkflowStore.getState().reset();
     // Without this, a prior test's selectProject('project-2') (or an
     // archived-page cursor, or a pending move) survives into the next test's
@@ -1346,6 +1364,77 @@ describe('BoardScreen', () => {
 
     expect(screen.getByTestId('board-column-chip-lane-doing').props.accessibilityState).toEqual({ selected: true });
     expect(screen.getByTestId('board-column-chip-lane-todo').props.accessibilityState).toEqual({ selected: false });
+  });
+
+  /**
+   * Since pager-view 10.0.4, Android reports the page a swipe is heading to when
+   * the fling STARTS. A setPage sent back at that moment takes the pager over
+   * from the finger's own fling, so a swipe must never cause one.
+   */
+  it('a pager swipe never tells the pager to move', async () => {
+    await render(
+      <ThemeProvider>
+        <BoardScreen />
+      </ThemeProvider>,
+    );
+    mockSetPage.mockClear();
+
+    await fireEvent(screen.getByTestId('board-list'), 'pageSelected', { nativeEvent: { position: 1 } });
+
+    expect(screen.getByTestId('board-column-chip-lane-doing').props.accessibilityState).toEqual({ selected: true });
+    expect(mockSetPage).not.toHaveBeenCalled();
+  });
+
+  it('a chip tap moves the pager, whether a swipe or another tap came before it', async () => {
+    await render(
+      <ThemeProvider>
+        <BoardScreen />
+      </ThemeProvider>,
+    );
+    await fireEvent(screen.getByTestId('board-list'), 'pageSelected', { nativeEvent: { position: 1 } });
+    mockSetPage.mockClear();
+
+    await fireEvent.press(screen.getByTestId('board-column-chip-lane-todo'));
+    expect(mockSetPage.mock.calls).toEqual([[0]]);
+
+    // Tapped again before the pager has reported the first tap's page.
+    await fireEvent.press(screen.getByTestId('board-column-chip-lane-doing'));
+    expect(mockSetPage.mock.calls).toEqual([[0], [1]]);
+  });
+
+  /**
+   * The pager unmounts while another project's board loads, and the next one
+   * starts at the first column. What the screen remembers about the old pager
+   * must go with it, or a tap on the column the old one was showing does nothing.
+   */
+  it('a chip tap moves the pager after a project switch that showed the skeleton', async () => {
+    const fullBoard = useBoardStore.getState().boardsByProjectId['project-1'];
+    const showSecondProject = (view: ProjectBoard['view']): void =>
+      useBoardStore.setState({
+        projects: [
+          { id: 'project-1', name: 'Alpha' },
+          { id: 'project-2', name: 'Beta' },
+        ],
+        boardsByProjectId: { 'project-1': fullBoard, 'project-2': { ...fullBoard, view } },
+      });
+    showSecondProject('sessions');
+    await render(
+      <ThemeProvider>
+        <BoardScreen />
+      </ThemeProvider>,
+    );
+    await fireEvent(screen.getByTestId('board-list'), 'pageSelected', { nativeEvent: { position: 1 } });
+
+    await act(() => {
+      useBoardStore.getState().selectProject('project-2');
+    });
+    expect(screen.getByTestId('board-loading')).toBeTruthy();
+    await act(() => showSecondProject('full'));
+    expect(screen.getByTestId('board-column-chip-lane-todo').props.accessibilityState).toEqual({ selected: true });
+    mockSetPage.mockClear();
+
+    await fireEvent.press(screen.getByTestId('board-column-chip-lane-doing'));
+    expect(mockSetPage.mock.calls).toEqual([[1]]);
   });
 
   it('resets the active column id (not just the clamped display index) when it disappears, so a later re-add does not re-select it', async () => {
