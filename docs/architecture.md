@@ -380,9 +380,16 @@ unknown. The likelier shape is a JS thread that never ran the stop at all, which
 the native stop alarm below exists. The ceiling is also checked against the **wall clock**
 (`enforceKeepaliveCeiling`) from the two wake sources that reach JS by another route: the desktop's
 ~2 minute rekey, which arrives as an inbound relay frame, and a transport state change (the shape a
-closed laptop takes, where the socket drops and retries on its own backoff and no rekey ever
-arrives again). Worst case the service lives for the ceiling plus one rekey interval rather than
-forever. Returning to the foreground needs no ceiling check of its own: the `'active'` transition
+closed laptop takes, where the socket drops, redials and parks on an empty slot, and no rekey ever
+arrives again). How late that check can land, when the timer has not fired, depends on who is still
+there (read from source, task #198). While the phone can reach the relay and the desktop is there,
+it is one rekey interval past the ceiling at worst, rather than never. Once the desktop is gone,
+the next state change is the relay closing the parked socket (4408), so the check waits on that
+relay's `PARK_TIMEOUT_MS`: inside one rekey interval at the default 60 s, but possibly after the
+native stop alarm below on a relay that parks for more than the two minutes between the ceiling and
+that alarm. With the relay out of reach the check does not run again after the drop until a dial
+opens, because a failed redial raises no new state. In those last two cases the alarm is the bound
+that holds. Returning to the foreground needs no ceiling check of its own: the `'active'` transition
 stops the keepalive outright. What it does need is a **dial**: a keepalive that survived the stretch
 leaves `activeConnection` in place, so `openConnection()` has nothing to open, and if the socket
 died while the phone was away the transport is mid-backoff with its retry timer ratcheted towards
@@ -461,8 +468,11 @@ a local Expo module):
 - `startConnectedForegroundService` arms it synchronously, before `displayNotification` can create
   the service. It is an inexact `setAndAllowWhileIdle` `ELAPSED_REALTIME_WAKEUP` alarm 7 minutes
   out: the 5-minute ceiling plus one ~2-minute rekey interval, the latest the JS wall-clock check
-  can land, so the orderly JS teardown gets first chance. It needs no exact-alarm permission
-  (denied by default from Android 14), fires in Doze, and can land late but never early.
+  can land while the relay and the desktop are both there, so the orderly JS teardown gets first
+  chance. If the ceiling timer has not fired, the alarm can be first when the relay is out of
+  reach, or when the desktop is gone and the relay parks for more than two minutes. It needs no
+  exact-alarm permission (denied by default from Android 14), fires in Doze, and can land late but
+  never early.
   **Measured** in `dumpsys alarm` on an API 36 emulator, 2026-10-06, at the original 10-minute
   setting: a +7m30s batching window, 75% of the delay, and it fired at the very end of it, 17m29s
   in. That is why the delay was cut to 7 minutes. With JS frozen, the Stay connected

@@ -20,6 +20,10 @@ const BACKOFF_MULTIPLIER = 2;
  * PARK_TIMEOUT means "the desktop peer never showed up on this slot" - from
  * the phone's perspective indistinguishable from the desktop being offline,
  * so it gets a slower retry rather than a fast loop against an empty slot.
+ * It arrives once per park, and the length of a park is the relay's own
+ * PARK_TIMEOUT_MS (60 s by default, and an operator can raise it). The floor
+ * does not depend on that length: the open that began the park reset the
+ * ladder, so each one is followed by the same 5 s and the wait never ratchets.
  * SLOT_BUSY used to share that floor, but on a slot this phone itself just
  * occupied it means something else: the relay is pinging the phone's own
  * zombie socket (rendezvous.ts probePairedSlot) and will terminate it when
@@ -463,8 +467,8 @@ function backoffForCloseCode(code: number): number {
     case RELAY_CLOSE_CODE.slotBusy:
       return SLOT_BUSY_RETRY_BACKOFF_MS;
     case RELAY_CLOSE_CODE.parkTimeout:
-      // The desktop peer never showed up on this slot - retry slower
-      // rather than hammering an empty rendezvous.
+      // The desktop peer never showed up on this slot for a whole park -
+      // retry slower rather than hammering an empty rendezvous.
       return SLOW_RETRY_BACKOFF_MS;
     default:
       return INITIAL_BACKOFF_MS;

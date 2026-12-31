@@ -514,9 +514,15 @@ async function performOpenConnection(): Promise<void> {
     useChannelStore.getState().setTransportState(state);
     // The third non-Choreographer wake source, and the one that covers the most
     // likely shape of MOBILE-3: the desktop goes away (a closed laptop), the
-    // transport drops and retries on its own backoff forever, and no rekey ever
-    // arrives again. Without this the wall-clock ceiling check has nothing left
-    // driving it and the service is back to relying on the timer alone.
+    // transport drops and redials, and no rekey ever arrives again. Without this
+    // the wall-clock ceiling check has nothing left driving it and the service
+    // is back to relying on the timer alone.
+    //
+    // How often it fires is the relay's to decide. The redialed socket parks on
+    // an empty slot, and the next state change is the relay closing it (4408)
+    // after its PARK_TIMEOUT_MS. With the relay out of reach it does not fire
+    // again until a dial opens. enforceKeepaliveCeiling below says what bounds
+    // the service in each case.
     //
     // Deferred for the same reason the rekey listener is: this fires inside the
     // transport's own callback, and the teardown disposes that transport.
@@ -968,8 +974,18 @@ function retireKeepaliveWithoutNotifications(): void {
  * is only as reliable as frame delivery. Rather than settle what that does on a
  * locked phone, the ceiling is enforced from the two wake sources that reach JS
  * by another route: an inbound relay frame (the desktop rekeys roughly every
- * two minutes) and a transport state change. Worst case the service lives for
- * the ceiling plus one rekey interval instead of forever.
+ * two minutes) and a transport state change.
+ *
+ * How late this check can land, when the timer has not fired:
+ * - Relay and desktop both there: one rekey interval past the ceiling at worst.
+ * - Desktop gone: there is no rekey, and the next state change is the relay
+ *   closing the parked socket after its PARK_TIMEOUT_MS. That is inside one
+ *   rekey interval at the default 60 s. On a relay that parks for more than the
+ *   two minutes between the ceiling and the native stop alarm in
+ *   foregroundService.ts, the alarm can come first.
+ * - Relay out of reach: after the drop itself, not until a dial opens. A redial
+ *   that fails raises no new state (RelayTransport.setState dedupes), so the
+ *   alarm is the bound.
  *
  * Partly settled since, and not in the direction the inference pointed. On an
  * API 36 emulator with the display verifiably off, the ceiling timer fired on

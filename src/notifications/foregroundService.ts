@@ -64,10 +64,16 @@ import { ANDROID_NOTIFICATION_PRESENTATION, CONNECTION_CHANNEL_ID } from './chan
 /**
  * When the native stop alarm fires. That is connectionManager's five-minute JS
  * ceiling (BACKGROUND_KEEPALIVE_MAX_MS) plus one of the desktop's ~2 minute
- * rekey intervals, which is the latest the JS wall-clock check can land when the
- * timer half is not firing. So the orderly JS teardown, which stops the service
- * and THEN closes the channel, gets first chance. If both happen to land
- * together, the second stop is a no-op.
+ * rekey intervals, which is the latest the JS wall-clock check can land while the
+ * relay and the desktop are both there and the timer half is not firing. So the
+ * orderly JS teardown, which stops the service and THEN closes the channel, gets
+ * first chance. If both happen to land together, the second stop is a no-op.
+ *
+ * With the timer half still not firing, this alarm can be the one that stops the
+ * service, which is what it is for, in two cases: the relay is out of reach, or
+ * the desktop is gone and the relay parks a socket (PARK_TIMEOUT_MS, 60 s by
+ * default) for more than the two minutes between the ceiling and this alarm. See
+ * enforceKeepaliveCeiling in connectionManager.ts.
  *
  * The alarm is inexact, so it never fires early but can fire later. Measured at
  * the earlier 10-minute setting (`dumpsys alarm`, API 36 emulator, 2026-10-06):

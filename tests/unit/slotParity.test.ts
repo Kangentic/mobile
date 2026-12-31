@@ -66,8 +66,8 @@ describe('deriveSlotId', () => {
  * canonical protocol export `src/channel/slot.ts` calls, so a future edit
  * that reintroduces `bytesToHex(pairingToken)` (the pre-0.12.0 behavior,
  * which also published the Noise PSK in the relay URL) fails here instead
- * of failing silently as a `dev:stub` rendezvous that hangs until the
- * relay's park timeout.
+ * of failing silently as a `dev:stub` pairing where the two never meet and
+ * the phone times out after 20 s.
  */
 describe('scripts/stubDesktopPeer.mjs pairing slot matches src/channel/slot.ts', () => {
   const stubSource = readFileSync(join(scriptsDir, 'stubDesktopPeer.mjs'), 'utf8');

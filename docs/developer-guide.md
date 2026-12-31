@@ -637,7 +637,7 @@ bound into the Noise prologue and forces all peers to upgrade in lockstep.
 (`derivePairingSlotId`) instead of dialing the pairing token verbatim, which took
 `PROTOCOL_VERSION` from `2` to `3` even though no message shape changed: a slot derivation
 counts as wire-breaking because the slot is a zero-negotiation rendezvous value, so peers
-deriving it differently never meet and simply hang until the relay's park timeout. Because the
+deriving it differently never meet, and pairing just times out on the phone after 20 s. Because the
 version is bound into the KK **session** prologue and not only the pairing one, **every
 already-paired device went dark until both ends ran matching software**, which is acceptable
 only because the app has not rolled out. Budget for that outage whenever `PROTOCOL_VERSION`

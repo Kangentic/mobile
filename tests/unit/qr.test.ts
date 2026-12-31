@@ -301,7 +301,7 @@ describe('validateScannedQr', () => {
    * someone later waving v2 through for "backwards compatibility". They derive
    * the pairing slot differently (bytesToHex of the token, not
    * derivePairingSlotId), so admitting one would trade a clear "update the
-   * desktop" for a hang until the relay's 4408 park timeout.
+   * desktop" for a 20 s wait and a bare "Pairing timed out".
    */
   it("rejects protocolVersion '2', the version a pre-derived-slot desktop sends", () => {
     const payload = buildValidPayload({ protocolVersion: '2' });
