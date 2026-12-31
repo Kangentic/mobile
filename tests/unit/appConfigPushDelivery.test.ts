@@ -1,22 +1,24 @@
 /**
- * Pins three settings that are the entire difference between background push
- * working and dying silently on a FORCE-QUIT Android app. All three fail with
- * zero signal if removed or refactored away: no crash locally, no lint
- * failure, a green CI pipeline, and background push simply stops once the
- * change reaches production.
+ * Pins three settings behind background push on Android. Each fails with zero
+ * signal if removed or refactored away: no crash locally, no lint failure and a
+ * green CI pipeline. What is lost differs.
  *
- * The two ProGuard rules stop R8 stripping `RNHeadlessAppLoader`: nothing
- * references that class statically, only a manifest meta-data string
- * resolved through `Class.forName`, so without the `-keep` rule the loader
- * cannot be created (`ClassNotFoundException`) and a push to a killed app gets
- * none. Since 58.0.15 `expo-task-manager` guards that null and leaves the
- * event queued, so the push never renders; before it, it dereferenced the null
- * and killed the process. `SourceFile,LineNumberTable` is what makes a stripped frame
- * elsewhere still readable in a mapping file. See the `extraProguardRules`
- * comment in app.config.ts for the full incident.
+ * The `-keep` rule is the one a push to a FORCE-QUIT app cannot do without. It
+ * stops R8 stripping `RNHeadlessAppLoader`: nothing references that class
+ * statically, only a manifest meta-data string resolved through
+ * `Class.forName`, so without the rule the loader cannot be created
+ * (`ClassNotFoundException`) and a push to a killed app gets none. Since
+ * 58.0.15 `expo-task-manager` guards that null and leaves the event queued, so
+ * the push never renders; before it, it dereferenced the null and killed the
+ * process. See the `extraProguardRules` comment in app.config.ts for the full
+ * incident.
  *
- * `buildFromSource` is the other half: it is what makes
- * `patches/expo-task-manager+58.0.17.patch` actually reach the APK. Both
+ * `-keepattributes SourceFile,LineNumberTable` delivers nothing. Without it a
+ * frame in a minified crash cannot be read back to a source line.
+ *
+ * `buildFromSource` is what makes
+ * `patches/expo-task-manager+58.0.17.patch` actually reach the APK. Without it
+ * push still arrives, and the patch's keepalive guard is silently gone. Both
  * `expo-task-manager` and `unimodules-app-loader` have to be named, because
  * expo-task-manager's build.gradle references
  * `project(':unimodules-app-loader')`, which only exists as a source project

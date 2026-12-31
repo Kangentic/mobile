@@ -19,13 +19,13 @@
  * without the lock, and MOBILE-M would come back with every check green. So the lockfile's version is
  * held to both floors (the last block below).
  *
- * Semver alone is not enough past SDK 58: 59.0.0 lacks the lock and 59.0.1 added it. Moving to that
- * SDK means reading TaskService.java again, not trusting the floor here.
+ * Semver alone is not enough past SDK 58: 59.0.0 lacks the lock and 59.0.1 added it. So the lock's
+ * check refuses every other major until someone reads that SDK's TaskService.java.
  *
  * This reads the committed patch, not node_modules (which a worktree may share with a checkout whose
  * patch is older), and checks the patched code the hunk produces. Seen failing first, per
- * regression-tests-fail-first.md: with only the finish runnable's early return deleted, and with the
- * lock's floor set above the locked version.
+ * regression-tests-fail-first.md: with only the finish runnable's early return deleted, with the
+ * lock's floor set above the locked version, and (59.0.0) with the lock's check comparing versions only.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -43,8 +43,6 @@ const GUARDED_ACCESS = /\b(?:sEvents|sTaskCallbacks)\./;
 
 interface PatchHunk {
   header: string;
-  /** Context and removed lines: the pristine source this hunk covers. */
-  oldSide: string[];
   /** Context and added lines: the patched source this hunk covers. */
   newSide: string[];
 }
@@ -93,7 +91,7 @@ function taskServiceHunks(patchText: string): PatchHunk[] {
     }
     let oldRemaining = hunkHeader[1] === undefined ? 1 : Number(hunkHeader[1]);
     let newRemaining = hunkHeader[2] === undefined ? 1 : Number(hunkHeader[2]);
-    const hunk: PatchHunk = { header: line, oldSide: [], newSide: [] };
+    const hunk: PatchHunk = { header: line, newSide: [] };
     lineIndex += 1;
     while (oldRemaining > 0 || newRemaining > 0) {
       const body = lines[lineIndex];
@@ -103,12 +101,10 @@ function taskServiceHunks(patchText: string): PatchHunk[] {
       const marker = body[0];
       const source = body.slice(1);
       if (marker === ' ') {
-        hunk.oldSide.push(source);
         hunk.newSide.push(source);
         oldRemaining -= 1;
         newRemaining -= 1;
       } else if (marker === '-') {
-        hunk.oldSide.push(source);
         oldRemaining -= 1;
       } else if (marker === '+') {
         hunk.newSide.push(source);
@@ -250,10 +246,7 @@ describe('expo-task-manager patch: the keepalive finish leaves a live batch alon
 
 /** The first expo-task-manager release that guards a null app loader itself (expo/expo#54355). */
 const FIRST_VERSION_WITH_UPSTREAM_GUARD: readonly [number, number, number] = [58, 0, 15];
-/**
- * The first SDK 58 release that puts every sEvents access under a lock itself (expo/expo#45029).
- * 59.0.0 lacks it and 59.0.1 has it, so this floor speaks for the 58 line only.
- */
+/** The first SDK 58 release that puts every sEvents access under a lock itself (expo/expo#45029). */
 const FIRST_VERSION_WITH_UPSTREAM_LOCK: readonly [number, number, number] = [58, 0, 16];
 
 function lockedTaskManagerVersion(): string {
@@ -277,6 +270,15 @@ function isAtLeast(version: string, minimum: readonly [number, number, number]):
     if (parts[index] !== minimum[index]) return parts[index] > minimum[index];
   }
   return match[4] === undefined;
+}
+
+/**
+ * Whether upstream's own lock is known to be in a version. The fix did not reach the majors in version
+ * order (59.0.0 lacks it, 59.0.1 has it), so only the 58 line is accepted. Moving to another SDK means
+ * reading its TaskService.java, then adding that line here.
+ */
+function carriesUpstreamLock(version: string): boolean {
+  return version.startsWith('58.') && isAtLeast(version, FIRST_VERSION_WITH_UPSTREAM_LOCK);
 }
 
 describe('expo-task-manager: the null HeadlessAppLoader guard comes from upstream', () => {
@@ -310,12 +312,21 @@ describe('expo-task-manager: the null HeadlessAppLoader guard comes from upstrea
 describe('expo-task-manager: the sEvents lock (Sentry MOBILE-M) comes from upstream', () => {
   // The patch carried this lock (two close pushes to a WARM app) until 58.0.16, which ships it as
   // expo/expo#45029, so those hunks were dropped on 2026-12-30. The hunk that is left applies to an
-  // unlocked version just as well, so only this floor stops the crash returning unseen.
+  // unlocked version just as well, so only this check stops the crash returning unseen.
+  it('refuses a version without the lock, and an SDK whose TaskService.java nobody has read', () => {
+    expect(carriesUpstreamLock('58.0.15')).toBe(false);
+    expect(carriesUpstreamLock('58.0.16')).toBe(true);
+    expect(carriesUpstreamLock('58.1.0')).toBe(true);
+    // Sorts above the floor, and its published TaskService.java has no lock at all.
+    expect(carriesUpstreamLock('59.0.0')).toBe(false);
+  });
+
   it('locks a version that carries the lock, so the patch need not', () => {
     const version = lockedTaskManagerVersion();
     expect(
-      isAtLeast(version, FIRST_VERSION_WITH_UPSTREAM_LOCK),
-      `package-lock.json installs expo-task-manager ${version}, older than the first release with expo/expo#45029`
+      carriesUpstreamLock(version),
+      `package-lock.json installs expo-task-manager ${version}, which is not known to carry expo/expo#45029: ` +
+        'read every sEvents access in its TaskService.java before accepting it here'
     ).toBe(true);
   });
 });

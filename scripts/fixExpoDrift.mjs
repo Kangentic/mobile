@@ -59,9 +59,9 @@ const PATCH_HINT =
   'For expo-task-manager that is one site: the finish runnable in TaskService.java\'s maybeFinishHeadlessTask, which ' +
   're-reads sEvents and leaves the keepalive to a batch that went live after the finish was posted. Upstream had no fix ' +
   'for it in 58.0.17. The sEvents lock (Sentry MOBILE-M, 58.0.16) and the null HeadlessAppLoader guard (58.0.15) are ' +
-  'upstream, so do not bring them back. Drop only the lines of a fix upstream shipped (see the patches/ note in ' +
-  'CLAUDE.md). Regenerate the rest against the new version, name the file after that version, and commit both with ' +
-  'the lockfile.';
+  'upstream, so do not bring them back. If upstream has this one now, delete the patch and the ' +
+  'expo.autolinking.buildFromSource entries that exist only for it (see the patches/ note in CLAUDE.md). If not, ' +
+  'regenerate the patch against the new version, name the file after that version, and commit it with the lockfile.';
 
 /**
  * @typedef {{ name: string, file: string, patchedVersion: string, resolved: string | null }} StalePatch

@@ -20,10 +20,11 @@ import { allowlistBreadcrumb, scrubEvent } from './scrubEvent';
  * ON by default, which is why they are turned off explicitly below.
  *
  * KNOW WHERE THAT ARGUMENT STOPS. Only some of these options reach native.
- * `@sentry/react-native` destructures `beforeSend`, `beforeBreadcrumb` and
- * `integrations` out of the options before calling `initNativeSdk` (see
- * dist/js/wrapper.js), so the breadcrumb hardening below governs the JS
- * scope ONLY. sentry-android keeps its own default auto-breadcrumbs and
+ * `@sentry/react-native` strips `beforeSend`, `beforeBreadcrumb` and
+ * `integrations` from the options before calling `initNativeSdk` (read at
+ * 8.41.0 in dist/js/wrapper.js: `integrations` by name, the other two because
+ * `withoutFunctionValues` drops every function), so the breadcrumb hardening
+ * below governs the JS scope ONLY. sentry-android keeps its own default auto-breadcrumbs and
  * those ride a native crash unfiltered. Observed directly on a delivered
  * payload, not inferred: `app.lifecycle` (foreground/background),
  * `device.event` (battery level, charging, screen on/off), and
@@ -47,7 +48,8 @@ import { allowlistBreadcrumb, scrubEvent } from './scrubEvent';
  * One family has NO switch here: `app.anr` (sentry-android 8.69.0, in this
  * app from @sentry/react-native 8.41.0), the warning Android 17 and later
  * sends when the app is about to be judged not responding. Only manifest
- * meta-data turns it off. It is kept and disclosed like the rest.
+ * meta-data could turn it off, and whether that is honoured under the React
+ * Native init was not checked. It is kept and disclosed like the rest.
  * A crash the OS catches also carries a
  * per-install identifier (`contexts.device.id`, promoted into `user.id`)
  * that `sendDefaultPii: false` does not stop and `scrubEvent` never sees;

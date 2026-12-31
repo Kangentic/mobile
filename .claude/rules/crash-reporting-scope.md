@@ -9,6 +9,7 @@ paths:
   - "app/+native-intent.ts"
   - "src/navigation/screenTracking.tsx"
   - "src/state/connectionBreadcrumbs.ts"
+  - "metro.config.js"
 ---
 # Rule: crash reporting reports crashes, never content
 
@@ -94,6 +95,12 @@ scrubber is therefore a second line of defence, never the control itself.
   `DROPPED_DEFAULT_INTEGRATIONS`. `tests/unit/crashReporting.test.ts` pins the INSTALLED SDK's
   full default-integration list, so the next default an upgrade adds fails CI until it is
   reviewed here, rather than shipping because nothing asked.
+- **Nothing from the crash reporter wraps the terminal's WebView.** One control sits outside
+  `Sentry.init()`: since 8.41.0 Sentry's Metro config swaps every `react-native-webview` import
+  for a tracing wrapper by default. The app's one WebView is the terminal, whose content is session
+  content, so `metro.config.js` passes `includeWebViewTracing: false`.
+  `tests/unit/metroConfigWebView.test.ts` resolves the import through the real config and fails if
+  the wrapper comes back.
 - **The app itself ADDS exactly five things to the payload, and this is the whole list.** Each is
   a bare count, a member of a closed set, or (item 5 alone) a random value checked against a fixed
   format; none is content; none is a capture call.
@@ -205,9 +212,10 @@ a check that can never fire is worse than none, because it reads as protection.
 
 **The breadcrumb controls are JavaScript-side only.** This is the sharpest edge of the
 `beforeSend`-cannot-reach-native fact above, and it cuts the other way too:
-`@sentry/react-native` destructures `beforeSend`, `beforeBreadcrumb` and `integrations` out of
-the options object before passing the rest to `initNativeSdk`
-(`node_modules/@sentry/react-native/dist/js/wrapper.js`), and neither `RNSentryModuleImpl.java`
+`@sentry/react-native` strips `beforeSend`, `beforeBreadcrumb` and `integrations` from the options
+object before passing the rest to `initNativeSdk` (read at 8.41.0 in
+`node_modules/@sentry/react-native/dist/js/wrapper.js`: `integrations` by name, the other two
+because `withoutFunctionValues` drops every function), and neither `RNSentryModuleImpl.java`
 nor `RNSentry.mm` bridges a replacement. So `breadcrumbsIntegration({ console: false, ... })`
 and `allowlistBreadcrumb` govern the JS scope only. sentry-android keeps its own default
 auto-breadcrumbs and those ride a NATIVE crash unfiltered. **Observed directly** (a
@@ -558,5 +566,6 @@ how often.
 
 `src/observability/**`, the two files outside it that feed the door
 (`src/navigation/screenTracking.tsx` and `src/state/connectionBreadcrumbs.ts`), and the
-directories (plus `app/+native-intent.ts`) banned from reporting. Does not govern what the
+directories (plus `app/+native-intent.ts`) banned from reporting, and `metro.config.js` for the
+WebView option above. Does not govern what the
 desktop or relay log about themselves.

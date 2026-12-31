@@ -155,10 +155,11 @@ patches/                      # patch-package patches, applied by the `postinsta
                               #   WARM app raced executeTask (Firebase worker, which read sEvents
                               #   twice) against notifyTaskFinished (the AsyncFunction queue, which
                               #   can unmap the list between those reads), and appEvents.add() threw
-                              #   NPE. The same test holds the lockfile to 58.0.15 and 58.0.16 or
-                              #   later: the one small hunk could still apply to an older release and
-                              #   either crash would return with every check green. Semver is not
-                              #   enough past SDK 58: 59.0.0 lacks the lock and 59.0.1 has it.
+                              #   NPE. The same test holds the lockfile to 58.0.16 or later, which
+                              #   covers both: the one small hunk could still apply to an older
+                              #   release and either crash would return with every check green. It
+                              #   refuses any other major until that SDK's TaskService.java is read,
+                              #   because 59.0.0 lacks the lock and 59.0.1 has it.
                               #   Generate the patch as one `git diff` from the pristine
                               #   npm tarball's file, never by hand-counting hunk headers.
                               #   Re-pinned from 57.0.17 to 57.0.19 on 2026-09-18, to 57.0.21
@@ -823,7 +824,7 @@ names its enforcement (live now, or planned where mechanical coverage does not e
   because a JS `beforeSend` cannot filter native crashes; and the canonical list of the five
   things the app itself adds to a report (`src/observability/`, `src/pairing/`,
   `src/channel/`, `src/demo/`, `src/devsupport/`, `src/notifications/`, `app/+native-intent.ts`,
-  `src/navigation/screenTracking.tsx`, `src/state/connectionBreadcrumbs.ts`).
+  `src/navigation/screenTracking.tsx`, `src/state/connectionBreadcrumbs.ts`, `metro.config.js`).
 - `usage-analytics-scope.md` - one door to Umami; closed event names and data checked at runtime,
   the format-pinned values listed exhaustively, never content; the analytics ID only as Umami's
   `id`; separate from crash reporting; store builds only; nothing from the demo; any change also
