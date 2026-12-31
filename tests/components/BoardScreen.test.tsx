@@ -1421,6 +1421,31 @@ describe('BoardScreen', () => {
     expect(screen.getByTestId('board-column-chip-lane-doing').props.accessibilityState).toEqual({ selected: true });
   });
 
+  it('a pager swipe names the column at that position now, not at the position it had at mount', async () => {
+    await render(
+      <ThemeProvider>
+        <BoardScreen />
+      </ThemeProvider>,
+    );
+    await act(() => {
+      useBoardStore.setState((state) => ({
+        boardsByProjectId: {
+          ...state.boardsByProjectId,
+          'project-1': {
+            ...state.boardsByProjectId['project-1'],
+            columns: [column('lane-backlog', 'Backlog', 0), column('lane-todo', 'To Do', 1), column('lane-doing', 'Doing', 2)],
+          },
+        },
+      }));
+    });
+
+    // Position 1 held Doing at mount and holds To Do since the insert.
+    await fireEvent(screen.getByTestId('board-list'), 'pageSelected', { nativeEvent: { position: 1 } });
+
+    expect(screen.getByTestId('board-column-chip-lane-todo').props.accessibilityState).toEqual({ selected: true });
+    expect(screen.getByTestId('board-column-chip-lane-doing').props.accessibilityState).toEqual({ selected: false });
+  });
+
   /**
    * A swipe lands while the page is still sliding, so it must not re-render the
    * column pages. The list's content style is a new object on every ColumnPage
