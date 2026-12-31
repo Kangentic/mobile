@@ -1,3 +1,4 @@
-- The usage strip under a session's title is rebalanced: model, effort and context each sit in their own pill.
-- A delete or message whose answer was lost on the way no longer reads as failed.
+- Answer every question an agent asks in one go from Chat, including ones with several choices.
+- The Board no longer sticks on its loading screen after a reconnect.
+- Clearer messages when a send or action fails.
 - Stability fixes and library updates.
