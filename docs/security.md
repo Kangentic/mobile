@@ -726,6 +726,9 @@ configured, and `.claude/rules/crash-reporting-scope.md` is the rule that keeps 
   only ever sent inside a failure report, so it is declared to both app stores as such
   (`docs/store-listing.md`) and disclosed in the privacy policy.
   Screenshots and view hierarchy are the two that reach native, and both are off there too.
+  Since @sentry/react-native 8.41.0 its Metro config also wraps every WebView for tracing by default.
+  The app's one WebView is the terminal, so `metro.config.js` turns that off
+  (`includeWebViewTracing: false`, pinned by `tests/unit/metroConfigWebView.test.ts`).
   Transcripts, terminal output, diff content, board data, pairing material and notification
   payloads are never collected, and `src/pairing/`, `src/channel/`, `src/demo/`,
   `src/devsupport/`, `src/notifications/` and `app/+native-intent.ts` are forbidden by lint (and

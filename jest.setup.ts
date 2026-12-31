@@ -74,16 +74,21 @@ jest.mock('react-native-reanimated', () => {
   };
 });
 
+// The real pager is moved through its ref, so the mock's ref carries `setPage` too.
+// A test reads the spy with `jest.requireMock('react-native-pager-view').mockSetPage`.
 jest.mock('react-native-pager-view', () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy require, evaluated inside the mock factory
   const React = require('react');
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy require, evaluated inside the mock factory
   const { View } = require('react-native');
+  const mockSetPage = jest.fn();
   const MockPagerView = React.forwardRef(function MockPagerView(props: object, ref: unknown) {
-    return React.createElement(View, { ...props, ref });
+    React.useImperativeHandle(ref, () => ({ setPage: mockSetPage }), []);
+    return React.createElement(View, props);
   });
   return {
     __esModule: true,
     default: MockPagerView,
+    mockSetPage,
   };
 });

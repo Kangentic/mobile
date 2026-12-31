@@ -33,8 +33,11 @@ function mockSetFocused(nextFocused: boolean): void {
 jest.mock('expo-router', () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy require, evaluated inside the mock factory
   const ReactModule = require('react');
+  // One object for every render, as the real hook memoizes it. A fresh one each time
+  // would change the callbacks built on it and hide whether the screen's memos hold.
+  const router = { replace: jest.fn(), back: jest.fn(), push: (destination: unknown) => mockPush(destination) };
   return {
-    useRouter: () => ({ replace: jest.fn(), back: jest.fn(), push: mockPush }),
+    useRouter: () => router,
     // The real one throws outside a navigator. It runs the effect while the
     // route is focused, runs its cleanup on blur, and runs it again when focus
     // returns, which is all the screen's focus effects depend on.
@@ -55,22 +58,8 @@ jest.mock('expo-router', () => {
   };
 });
 
-// The shared pager mock (jest.setup.ts) is a bare View with no imperative API, so
-// it cannot tell whether the screen told the pager to move. This one can.
-const mockSetPage = jest.fn();
-jest.mock('react-native-pager-view', () => {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy require, evaluated inside the mock factory
-  const ReactModule = require('react');
-  // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy require, evaluated inside the mock factory
-  const { View } = require('react-native');
-  return {
-    __esModule: true,
-    default: ReactModule.forwardRef(function MockPagerView(props: object, ref: unknown) {
-      ReactModule.useImperativeHandle(ref, () => ({ setPage: mockSetPage }), []);
-      return ReactModule.createElement(View, props);
-    }),
-  };
-});
+// The shared pager mock's spy (jest.setup.ts): whether the screen told the pager to move.
+const { mockSetPage } = jest.requireMock<{ mockSetPage: jest.Mock }>('react-native-pager-view');
 
 const mockOpenUrl = jest.fn().mockResolvedValue(undefined);
 jest.mock('expo-linking', () => ({ openURL: (url: string) => mockOpenUrl(url) }));
@@ -1403,9 +1392,61 @@ describe('BoardScreen', () => {
   });
 
   /**
+   * The desktop can insert a column ahead of the one being viewed. iOS's pager
+   * keeps its page INDEX, not the view, so without a setPage it would show the
+   * neighbor under a chip that still names the column the user was on.
+   */
+  it('moves the pager to follow the viewed column when the desktop inserts one before it', async () => {
+    await render(
+      <ThemeProvider>
+        <BoardScreen />
+      </ThemeProvider>,
+    );
+    await fireEvent(screen.getByTestId('board-list'), 'pageSelected', { nativeEvent: { position: 1 } });
+    mockSetPage.mockClear();
+
+    await act(() => {
+      useBoardStore.setState((state) => ({
+        boardsByProjectId: {
+          ...state.boardsByProjectId,
+          'project-1': {
+            ...state.boardsByProjectId['project-1'],
+            columns: [column('lane-backlog', 'Backlog', 0), column('lane-todo', 'To Do', 1), column('lane-doing', 'Doing', 2)],
+          },
+        },
+      }));
+    });
+
+    expect(mockSetPage.mock.calls).toEqual([[2]]);
+    expect(screen.getByTestId('board-column-chip-lane-doing').props.accessibilityState).toEqual({ selected: true });
+  });
+
+  /**
+   * A swipe lands while the page is still sliding, so it must not re-render the
+   * column pages. The list's content style is a new object on every ColumnPage
+   * render, so the same object afterwards means the page did not render again.
+   */
+  it('a pager swipe re-renders no column page', async () => {
+    await render(
+      <ThemeProvider>
+        <BoardScreen />
+      </ThemeProvider>,
+    );
+    const listContentStyle = (): unknown => screen.getByTestId('board-column-lane-todo-list').props.contentContainerStyle;
+    const styleBeforeSwipe = listContentStyle();
+    expect(styleBeforeSwipe).toBeDefined();
+
+    await fireEvent(screen.getByTestId('board-list'), 'pageSelected', { nativeEvent: { position: 1 } });
+
+    // The swipe took effect, so an unchanged style is not just nothing happening.
+    expect(screen.getByTestId('board-column-chip-lane-doing').props.accessibilityState).toEqual({ selected: true });
+    expect(listContentStyle()).toBe(styleBeforeSwipe);
+  });
+
+  /**
    * The pager unmounts while another project's board loads, and the next one
-   * starts at the first column. What the screen remembers about the old pager
-   * must go with it, or a tap on the column the old one was showing does nothing.
+   * starts at the first column. A tap on the column the old pager was showing
+   * still has to move the new one.
    */
   it('a chip tap moves the pager after a project switch that showed the skeleton', async () => {
     const fullBoard = useBoardStore.getState().boardsByProjectId['project-1'];

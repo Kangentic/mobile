@@ -351,13 +351,11 @@ function ColumnPager({
 
   // Chip tap -> pager sync. The early return is what keeps a swipe alive: a
   // setPage for the page the finger's own fling is heading to is NOT a no-op, it
-  // replaces that fling with a new scroll from rest. The typeof check is for the
-  // shared jest mock, a plain View with no imperative API.
+  // replaces that fling with a new scroll from rest.
   useEffect(() => {
     if (pagerPageRef.current === activeColumnIndex) return;
     pagerPageRef.current = activeColumnIndex;
-    const pager = pagerRef.current;
-    if (pager && typeof pager.setPage === 'function') pager.setPage(activeColumnIndex);
+    pagerRef.current?.setPage(activeColumnIndex);
   }, [activeColumnIndex]);
 
   return (
@@ -379,8 +377,13 @@ function ColumnPager({
  * none. Pull-to-refresh works on both branches - the FlashList and the
  * empty-state ScrollView call the same global refreshSnapshots(), so an
  * empty column is not a dead end for the gesture.
+ *
+ * Memoized because a swipe changes only which column is active, and on Android
+ * that lands while the page is still sliding (see ColumnPager). It works only
+ * while every prop keeps its identity across that change. What it saves has not
+ * been measured.
  */
-function ColumnPage({
+const ColumnPage = React.memo(function ColumnPage({
   column,
   tasks,
   projectId,
@@ -456,7 +459,7 @@ function ColumnPage({
       onEndReachedThreshold={0.5}
     />
   );
-}
+});
 
 const styles = StyleSheet.create({
   flex: {
