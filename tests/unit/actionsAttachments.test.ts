@@ -15,6 +15,7 @@ import {
 import { useActivityStore } from '@/state/activityStore';
 import { useAttachmentStore } from '@/state/attachmentStore';
 import { useBoardStore } from '@/state/boardStore';
+import { useReadingViewStore } from '@/state/readingViewStore';
 
 const mocks = vi.hoisted(() => ({
   sendUserMessage: vi.fn(),
@@ -49,6 +50,7 @@ beforeEach(() => {
   useActivityStore.getState().reset();
   useBoardStore.getState().reset();
   useAttachmentStore.getState().reset();
+  useReadingViewStore.getState().reset();
 });
 
 describe('sendUserMessage upload ids', () => {
@@ -62,6 +64,23 @@ describe('sendUserMessage upload ids', () => {
     await sendUserMessage('session-1', 'plain');
 
     expect(mocks.sendUserMessage).toHaveBeenCalledWith('session-1', 'plain', []);
+  });
+
+  /**
+   * The reading view holds its text still under a selection, and follows the
+   * output again when a message goes out: at once, since the desktop may answer
+   * the request long after the reply has started.
+   *
+   * Mutation that reddens this: drop the `noteMessageSent` call.
+   */
+  it('tells the session\'s reading view a message is going out, before the desktop answers', () => {
+    mocks.sendUserMessage.mockReturnValue(new Promise(() => undefined));
+    const sentCount = (sessionId: string): number => useReadingViewStore.getState().sentMessageCountBySessionId[sessionId] ?? 0;
+
+    void sendUserMessage('session-1', 'plain');
+
+    expect(sentCount('session-1')).toBe(1);
+    expect(sentCount('session-2')).toBe(0);
   });
 });
 

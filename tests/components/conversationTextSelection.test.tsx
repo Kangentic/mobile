@@ -7,6 +7,7 @@ import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { ThemeProvider } from '@/components';
 import { MonoBlock } from '@/components/conversation/MonoBlock';
+import { ThinkingCell } from '@/components/conversation/ThinkingCell';
 import { ToolResultBlock } from '@/components/conversation/ToolResultCell';
 import { UserMessageCell } from '@/components/conversation/UserMessageCell';
 
@@ -50,5 +51,32 @@ describe('selecting text in the Chat lens', () => {
     await fireEvent.press(screen.getByTestId('result'));
     expect(screen.queryByTestId('result-content')).toBeNull();
     expect(screen.getByText('line one\nline two\nline three').props.numberOfLines).toBe(2);
+  });
+
+  /**
+   * Mutation that reddens this: drop `selectable` from the expanded text. The
+   * press on the text goes red with the text moved inside the toggle's Pressable.
+   */
+  it('selects open thinking text, whose tap is on the row above it', async () => {
+    await renderInTheme(
+      <ThinkingCell
+        cell={{
+          kind: 'thinking',
+          key: 'thinking:1',
+          entryUuid: 'thinking',
+          text: 'The guard runs before the session loads.',
+          turn: { role: 'assistant', position: 'middle' },
+        }}
+      />,
+    );
+    await fireEvent.press(screen.getByTestId('thinking-toggle-thinking-1'));
+
+    const content = screen.getByText('The guard runs before the session loads.');
+    expect(content.props.selectable).toBe(true);
+    await fireEvent.press(content);
+    expect(screen.getByText('The guard runs before the session loads.')).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId('thinking-toggle-thinking-1'));
+    expect(screen.queryByText('The guard runs before the session loads.')).toBeNull();
   });
 });
