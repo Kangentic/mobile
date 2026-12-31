@@ -14,7 +14,7 @@ import {
   type JsonValue,
 } from '@kangentic/protocol';
 import { SessionManager } from '@/channel/sessionManager';
-import { CapabilityClient, CapabilityTimeoutError } from '@/channel/capabilityClient';
+import { CapabilityClient, CapabilityTimeoutError, ChannelDisconnectedError } from '@/channel/capabilityClient';
 import {
   COMMAND_TERMINAL_START_TIMEOUT_MS,
   CapabilityError,
@@ -22,6 +22,7 @@ import {
   VerbClient,
   isDesktopRefusal,
   isNotGrantedRefusal,
+  taskActionFailureLine,
   unsavedWorkRefusal,
 } from '@/channel/verbClient';
 import { createLoopbackPair } from '@/devsupport/loopbackTransport';
@@ -211,6 +212,47 @@ describe('VerbClient', () => {
       expect(isNotGrantedRefusal(new CapabilityError('move-task', 'No'))).toBe(false);
       expect(isNotGrantedRefusal(new Error('not-granted'))).toBe(false);
       expect(isNotGrantedRefusal('not-granted')).toBe(false);
+    });
+  });
+
+  /**
+   * Task #197: the one rule every task screen's failure line follows. The
+   * phone's own errors were written for logs, so they never reach the screen.
+   */
+  describe('taskActionFailureLine', () => {
+    const FIXED_LINE = 'Archive failed - check the connection';
+
+    it("shows the desktop's own sentence", () => {
+      expect(taskActionFailureLine(new CapabilityError('move-task', 'The desktop refused'), FIXED_LINE)).toBe('The desktop refused');
+    });
+
+    /** Mutation seen failing: dropping the `isNotGrantedRefusal` line. */
+    it('shows nothing for a verb this phone was not granted', () => {
+      expect(taskActionFailureLine(new CapabilityError('move-task', 'This phone may not do that', 'not-granted'), FIXED_LINE)).toBeNull();
+    });
+
+    /** Mutation seen failing: dropping the blank check, which showed the blank text itself. */
+    it.each([
+      ['empty', ''],
+      ['whitespace-only', '  \n\t '],
+    ])('shows the fixed line for a refusal whose text is %s', (_label, desktopText) => {
+      expect(taskActionFailureLine(new CapabilityError('move-task', desktopText), FIXED_LINE)).toBe(FIXED_LINE);
+    });
+
+    /**
+     * Mutations seen failing: `error instanceof Error ? error.message :
+     * fallback`, the rule before it (every row but the last), and
+     * `instanceof CapabilityError` in place of `isDesktopRefusal` (the
+     * unreadable reply).
+     */
+    it.each([
+      ['a timeout', new CapabilityTimeoutError('move-task')],
+      ['a dropped channel', new ChannelDisconnectedError('Relay socket closed (1006)')],
+      ['a reply it could not read', new UnreadableReplyError('board-tool-write', 'board-tool response is missing "result"')],
+      ['any other error', new Error('Not connected to the desktop')],
+      ['something that is not an Error', 'no reason'],
+    ])('shows the fixed line for %s', (_label, error) => {
+      expect(taskActionFailureLine(error, FIXED_LINE)).toBe(FIXED_LINE);
     });
   });
 
@@ -493,9 +535,9 @@ describe('VerbClient', () => {
    * than a lookup. An older desktop awaits the whole of handleTaskMove - PTY
    * suspend, worktree removal, respawn - and 9% of measured task:move calls ran
    * past the shared 10s default, slowest 24.4s. Those rejected as a plain
-   * timeout, which MoveTaskScreen shows as "Move failed - check the
-   * connection" while moveTaskOptimistic rolls the card back, for a move the
-   * desktop had already committed.
+   * timeout, which the phone then showed as a failed move with the card rolled
+   * back, for a move the desktop had already committed. A timeout is no longer
+   * a failure (task #197), but each one is still an answer lost.
    */
   it('gives move-task a longer timeout than every other verb', async () => {
     // Harness first, on real timers: the handshake flush needs them.

@@ -2,7 +2,7 @@ import React from 'react';
 import { StyleSheet } from 'react-native';
 import type { BoardTaskWire } from '@kangentic/protocol';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { CapabilityError } from '@/channel';
+import { CapabilityError, CapabilityTimeoutError, ChannelDisconnectedError } from '@/channel';
 import { ThemeProvider } from '@/components';
 import { EditTaskScreen } from '@/screens/EditTaskScreen';
 import { useAttachmentStore } from '@/state/attachmentStore';
@@ -152,8 +152,8 @@ describe('EditTaskScreen', () => {
     expect(mockUpdateTaskFields).not.toHaveBeenCalled();
   });
 
-  it('keeps the form open with the reason when the save fails', async () => {
-    mockUpdateTaskFields.mockRejectedValueOnce(new Error('The desktop rejected the edit'));
+  it('keeps the form open with the reason when the desktop refuses the save', async () => {
+    mockUpdateTaskFields.mockRejectedValueOnce(new CapabilityError('board-tool-write', 'The desktop rejected the edit'));
     await renderEditTaskScreen();
     await fireEvent.changeText(screen.getByTestId('edit-task-title'), 'Renamed title');
     await act(async () => {
@@ -162,6 +162,32 @@ describe('EditTaskScreen', () => {
 
     expect(screen.getByText('The desktop rejected the edit')).toBeTruthy();
     expect(mockBack).not.toHaveBeenCalled();
+  });
+
+  /**
+   * Task #197. An error the phone made itself was written for a log, so the
+   * form's fixed line is shown. A timeout stays open too, unlike Move and
+   * Archive: a save that never arrived would lose what was typed. Seen failing
+   * against the code before it: each showed its own raw text.
+   */
+  it.each([
+    ['the connection drops', new ChannelDisconnectedError('Relay socket closed (1006)')],
+    ['the desktop never answers', new CapabilityTimeoutError('board-tool-write')],
+  ])('shows the fixed line and keeps what was typed when %s', async (_label, failure) => {
+    mockUpdateTaskFields.mockRejectedValueOnce(failure);
+    await renderEditTaskScreen();
+    await fireEvent.changeText(screen.getByTestId('edit-task-title'), 'Renamed title');
+    await fireEvent.changeText(screen.getByTestId('edit-task-description'), 'Rewritten description');
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('edit-task-save'));
+    });
+
+    expect(screen.getByText('Edit failed - check the connection')).toBeTruthy();
+    expect(screen.queryByText(failure.message)).toBeNull();
+    expect(mockBack).not.toHaveBeenCalled();
+    expect(screen.getByTestId('edit-task-title').props.value).toBe('Renamed title');
+    expect(screen.getByTestId('edit-task-description').props.value).toBe('Rewritten description');
+    expect(screen.getByTestId('edit-task-save').props.accessibilityState).toEqual(expect.objectContaining({ disabled: false }));
   });
 
   /** A task the board has not located yet must not render a form over empty values, but a full screen still needs a way back. */
@@ -373,17 +399,18 @@ describe('EditTaskScreen', () => {
       return localId;
     }
 
-    it('sends the gone files again, shows the refusal and stays open when the desktop forgot an upload', async () => {
+    it('sends the gone files again, says the upload failed and stays open when the desktop forgot an upload', async () => {
       setTask({});
       pickHeld('ready');
-      mockUpdateTaskFields.mockRejectedValueOnce(Object.assign(new Error('The upload is gone'), { code: 'unknown-upload' }));
+      mockUpdateTaskFields.mockRejectedValueOnce(new CapabilityError('board-tool-write', 'The upload is gone', 'unknown-upload'));
       await renderEditTaskScreen();
       await act(async () => {
         await fireEvent.press(screen.getByTestId('edit-task-save'));
       });
 
       expect(mockRefreshExpiredAttachments).toHaveBeenCalledWith(DRAFT_KEY);
-      expect(screen.getByText('The upload is gone')).toBeTruthy();
+      expect(screen.getByText('Upload failed')).toBeTruthy();
+      expect(screen.queryByText('The upload is gone')).toBeNull();
       expect(mockBack).not.toHaveBeenCalled();
     });
 

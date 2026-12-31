@@ -16,6 +16,7 @@ import {
   CapabilityError,
   CapabilityTimeoutError,
   ChannelDisconnectedError,
+  isDesktopRefusal,
   isNotGrantedRefusal,
   unsavedWorkRefusal,
   type VerbClient,
@@ -181,9 +182,10 @@ export async function resumeTaskSession(taskId: string, projectId: string): Prom
       clearResumeAttempt(taskId, startedAt);
       return { phase: 'not-granted' };
     }
-    // A blank refusal reads as no refusal text: null makes every surface show
-    // its generic line rather than an empty one.
-    const refusalText = error instanceof CapabilityError ? error.message.trim().slice(0, DESKTOP_REFUSAL_MESSAGE_MAX_LENGTH) : '';
+    // A blank refusal, or a reply the phone could not read (its text is for a
+    // log), reads as no refusal text: null makes every surface show its generic
+    // line rather than an empty one.
+    const refusalText = isDesktopRefusal(error) ? error.message.trim().slice(0, DESKTOP_REFUSAL_MESSAGE_MAX_LENGTH) : '';
     const failed: ResumeAttempt = { phase: 'failed', message: refusalText.length > 0 ? refusalText : null };
     useResumeStore.getState().markFailed(taskId, failed.message);
     return failed;
@@ -364,8 +366,11 @@ export async function pauseTaskSession(taskId: string, projectId: string): Promi
     }
     if (isNotGrantedRefusal(error)) return { kind: 'not-granted' };
     if (error instanceof CapabilityError) {
+      // A reply the phone could not read lands here too: the desktop took the
+      // pause, so the board is re-read, and its text, written for a log, is not
+      // shown.
       void refreshSnapshots().catch(() => undefined);
-      const refusalText = error.message.trim().slice(0, DESKTOP_REFUSAL_MESSAGE_MAX_LENGTH);
+      const refusalText = isDesktopRefusal(error) ? error.message.trim().slice(0, DESKTOP_REFUSAL_MESSAGE_MAX_LENGTH) : '';
       return { kind: 'refused', message: refusalText.length > 0 ? refusalText : null };
     }
     // Not connected, or the channel dropped mid-request: nothing reached the
@@ -385,7 +390,7 @@ export async function pauseTaskSession(taskId: string, projectId: string): Promi
 export function commandTerminalStartFailureLine(error: unknown): string {
   if (error instanceof CapabilityTimeoutError) return "The desktop didn't answer.";
   if (error instanceof NotConnectedError || error instanceof ChannelDisconnectedError) return 'Not connected to the desktop.';
-  if (!(error instanceof CapabilityError)) return "The desktop couldn't start it.";
+  if (!isDesktopRefusal(error)) return "The desktop couldn't start it.";
   switch (error.code) {
     case COMMAND_TERMINAL_LIMIT_ERROR_CODE:
       // Another start (this phone's, or the desktop's own New) got there
@@ -585,6 +590,15 @@ export interface MoveTaskInput {
  * Do or Done. Those two delete work, so a desktop that finds some refuses them
  * until the person has been asked (protocol 0.34.0, `unsavedWorkRefusal`), and
  * a card that went ahead would jump there and back.
+ *
+ * A `CapabilityTimeoutError` is not a failure (task #197): the desktop answers
+ * once the row is written, so the move most likely landed with only the answer
+ * lost. A card that went ahead stays there, the board is read again, and that
+ * board decides. One going into To Do or Done stays where it is until then,
+ * since the lost answer may have been that refusal. A finished task leaving Done
+ * keeps its archive row until Done is read again, asked for here because no
+ * board read carries the archive: without it a move that landed shows the task
+ * in both columns. The timeout is still thrown so the caller can report it.
  */
 export async function moveTaskOptimistic(input: MoveTaskInput): Promise<void> {
   const targetColumn = useBoardStore
@@ -599,25 +613,32 @@ export async function moveTaskOptimistic(input: MoveTaskInput): Promise<void> {
       toSwimlaneId: input.targetSwimlaneId,
       toPosition: input.targetPosition,
     });
+  // A finished task leaving Done, never one arriving: a read of the archive
+  // that landed while the move was in flight may already hold a task just sent
+  // there.
+  const leavesArchive = (): boolean =>
+    targetColumn !== undefined &&
+    !isDoneColumn(targetColumn) &&
+    findArchivedTaskById(useBoardStore.getState(), input.taskId) !== null;
   let moveId = deletesWork ? null : moveCard();
   try {
     await sendMove(input, intoDone);
     if (deletesWork) moveId = moveCard();
     if (moveId) useBoardStore.getState().commitMove(moveId);
     // Authoritative positions arrive via the BoardEvent-triggered snapshot refresh.
-    // A finished task leaving Done, never one arriving: a read of the archive
-    // that landed while this was in flight may already hold a task just sent
-    // there. It was on no board to move optimistically, so the board is read
-    // again for it.
-    if (
-      targetColumn !== undefined &&
-      !isDoneColumn(targetColumn) &&
-      findArchivedTaskById(useBoardStore.getState(), input.taskId) !== null
-    ) {
+    // A finished task was on no board to move optimistically, so the board is
+    // read again for it.
+    if (leavesArchive()) {
       useBoardStore.getState().removeArchivedTask(input.projectId, input.taskId);
       refreshProjectBoard(input.projectId);
     }
   } catch (error) {
+    if (error instanceof CapabilityTimeoutError) {
+      if (moveId) useBoardStore.getState().commitMove(moveId);
+      refreshProjectBoard(input.projectId);
+      if (leavesArchive()) void loadArchivedTasks({ projectId: input.projectId }).catch(() => undefined);
+      throw error;
+    }
     if (moveId) useBoardStore.getState().rollbackMove(moveId);
     throw error;
   }
@@ -704,6 +725,12 @@ export async function createTask(input: {
  * `uploadIds` (protocol 0.32.0) are Edit task's ready chips, stored as the
  * task's attachments. The attachment count is not applied optimistically: the
  * desktop's `task-updated` board event brings the new `attachment_count`.
+ *
+ * On a `CapabilityTimeoutError` the edit most likely landed (the desktop writes
+ * the row before it answers), so the board is read again and decides (task
+ * #197). Until it does, an edit carrying the automations switch stays as made,
+ * since its sheet closes (that sheet sends the switch alone). Any other edit
+ * goes back, since Edit task stays open to keep what was typed.
  */
 export async function updateTaskFields(
   input: TaskEdit & { projectId: string; taskId: string; uploadIds?: readonly string[] },
@@ -723,7 +750,12 @@ export async function updateTaskFields(
     await requireVerbClient().boardToolWrite('update_task', params);
     if (editId) useBoardStore.getState().commitTaskEdit(editId);
   } catch (error) {
-    if (editId) useBoardStore.getState().rollbackTaskEdit(editId);
+    const unanswered = error instanceof CapabilityTimeoutError;
+    if (editId) {
+      if (unanswered && input.automationsDisabled !== undefined) useBoardStore.getState().commitTaskEdit(editId);
+      else useBoardStore.getState().rollbackTaskEdit(editId);
+    }
+    if (unanswered) refreshProjectBoard(input.projectId);
     throw error;
   }
 }

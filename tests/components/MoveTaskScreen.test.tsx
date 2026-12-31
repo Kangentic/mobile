@@ -7,7 +7,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider } from '@/components';
 import { darkTerminalTheme } from '@/components/theme/tokens';
 import { MoveTaskScreen } from '@/screens/MoveTaskScreen';
-import { CapabilityError } from '@/channel';
+import { CapabilityError, CapabilityTimeoutError, UnreadableReplyError } from '@/channel';
 import { useBoardStore } from '@/state/boardStore';
 import { boardColumnFixture, boardTaskFixture } from '@/devsupport/desktopFixtures';
 import { WORKFLOW_LOCK_REASON, workflowWireFixture } from '../helpers/workflows';
@@ -64,6 +64,14 @@ jest.mock('@/analytics/analytics', () => ({
 const mockReportHandledError = jest.fn();
 jest.mock('@/observability/crashReporting', () => ({
   reportHandledError: (site: string, error: unknown) => mockReportHandledError(site, error),
+}));
+
+// The cue a move fires, recorded: a move with no answer must feel as one with
+// its answer does (task #197).
+const mockTriggerHaptic = jest.fn();
+jest.mock('@/lib/haptics', () => ({
+  triggerHaptic: (cue: string) => mockTriggerHaptic(cue),
+  useHaptics: () => (cue: string) => mockTriggerHaptic(cue),
 }));
 
 /** Two tasks already sitting in Doing, so an append is distinguishable from a hardcoded 0. */
@@ -158,10 +166,10 @@ describe('MoveTaskScreen', () => {
 
   /**
    * A desktop refusal carries a reason worth showing; any other failure is a
-   * transport blip whose raw message would mean nothing to the user. This path
-   * is deliberately narrower than the edit/archive/delete handling.
+   * transport blip whose raw message would mean nothing to the user. Every task
+   * screen follows this rule (`taskActionFailureLine`, task #197).
    */
-  it('shows a CapabilityError verbatim but generalises any other failure', async () => {
+  it('shows a desktop refusal verbatim but generalises any other failure', async () => {
     mockMoveTaskOptimistic.mockRejectedValueOnce(new CapabilityError('move-task', 'The desktop rejected the move'));
     const refused = await renderMoveTaskScreen();
     await fireEvent.press(screen.getByTestId('move-target-lane-doing'));
@@ -183,6 +191,72 @@ describe('MoveTaskScreen', () => {
     expect(screen.queryByText('some transport blip')).toBeNull();
     expect(mockReportHandledError).toHaveBeenLastCalledWith('task-move', failure);
     expect(mockTrackAnalyticsEvent).not.toHaveBeenCalled();
+    expect(mockTriggerHaptic).not.toHaveBeenCalledWith('taskMoved');
+  });
+
+  /**
+   * Task #197: a reply the phone could not read carries text written for a log.
+   * Mutation seen failing: `error instanceof Error ? error.message` in place of
+   * `taskActionFailureLine`.
+   */
+  it('shows the fixed line, never the log text, for a reply it could not read', async () => {
+    const logText = 'move-task response is missing "ok"';
+    mockMoveTaskOptimistic.mockRejectedValueOnce(new UnreadableReplyError('move-task', logText));
+    await renderMoveTaskScreen();
+    await fireEvent.press(screen.getByTestId('move-target-lane-doing'));
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('move-confirm'));
+    });
+
+    expect(screen.getByText('Move failed - check the connection')).toBeTruthy();
+    expect(screen.queryByText(logText)).toBeNull();
+    expect(mockBack).not.toHaveBeenCalled();
+  });
+
+  /**
+   * Task #197: the desktop answers a move once the row is written, so one with
+   * no answer most likely landed and is not shown as a failure. It is not
+   * counted either, since nothing confirmed it. Seen failing against the code
+   * before it: the sheet stayed open on "Move failed - check the connection".
+   */
+  it('closes the sheet when the move gets no answer, as a move with its answer does, and still reports it', async () => {
+    const timeout = new CapabilityTimeoutError('move-task');
+    mockMoveTaskOptimistic.mockRejectedValueOnce(timeout);
+    await renderMoveTaskScreen();
+    await fireEvent.press(screen.getByTestId('move-target-lane-doing'));
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('move-confirm'));
+    });
+
+    expect(mockBack).toHaveBeenCalledTimes(1);
+    expect(mockTriggerHaptic).toHaveBeenCalledWith('taskMoved');
+    expect(screen.queryByText('Move failed - check the connection')).toBeNull();
+    expect(screen.queryByText(/timed out/)).toBeNull();
+    expect(mockReportHandledError).toHaveBeenCalledTimes(1);
+    expect(mockReportHandledError).toHaveBeenCalledWith('task-move', timeout);
+    expect(mockTrackAnalyticsEvent).not.toHaveBeenCalled();
+  });
+
+  /** Mutation seen failing: the timeout branch calling `router.back()` without the mounted check. */
+  it('does not pop a screen underneath when the sheet is dismissed before an unanswered move times out', async () => {
+    let rejectMove: (error: Error) => void = () => undefined;
+    mockMoveTaskOptimistic.mockReturnValueOnce(
+      new Promise<void>((_resolve, reject) => {
+        rejectMove = reject;
+      }),
+    );
+    const { unmount } = await renderMoveTaskScreen();
+    await fireEvent.press(screen.getByTestId('move-target-lane-doing'));
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId('move-confirm'));
+    });
+
+    await unmount();
+    await act(async () => {
+      rejectMove(new CapabilityTimeoutError('move-task'));
+    });
+
+    expect(mockBack).not.toHaveBeenCalled();
   });
 
   /**

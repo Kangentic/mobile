@@ -1335,9 +1335,11 @@ shows the switch and flips it. Editing a column's automations stays on the deskt
   through the board store's pending edits, which a racing snapshot re-applies and a refusal
   rolls back, touching only the fields the edit named. The sheet closes once the desktop
   accepts; a refusal stays in the sheet with the desktop's sentence, since the phone has no
-  toasts. A failure with no sentence names its direction in the desktop's toast words ("Couldn't
-  pause automations" / "Couldn't resume automations", plus the phone's "- check the
-  connection").
+  toasts. Any other failure (a lost connection, a reply the phone cannot read) names its direction
+  in the desktop's toast words ("Couldn't pause automations" / "Couldn't resume automations", plus
+  the phone's "- check the connection"). No answer at all is not a failure (task #197): the desktop
+  writes the row before it answers, so the switch stays flipped, the sheet closes, and the board is
+  read again and decides.
 
 ## Notification pipeline
 
@@ -1937,6 +1939,14 @@ task among the loaded archive rows when no board holds it (`useLiveOrArchivedTas
 Current in the Move sheet. It moves to any other column, To Do only on a desktop that can ask first
 (below). An accepted move or delete drops the archive row at once (`removeArchivedTask`), and the
 board is read again for the unarchived card.
+
+**A move, archive or edit with no answer most likely landed** (task #197), because the desktop writes
+the row before it answers, so the board is read again and decides. The Move sheet and the hub close as
+if it had, and a card that went ahead stays in its new column. A finished task leaving Done keeps its
+archive row, since it may not have moved, and Done is read again too, because no board read carries
+the archive. Edit task stays open under its failure line, so what was typed is not lost. For any other
+failure the task screens show the desktop's own sentence when it refused, and a fixed line when it did
+not (`taskActionFailureLine`).
 
 **Delete asks first**, in the hub's own sheet (`UnsavedWorkAsk`): what goes, then Delete above
 Cancel, so a double tap on the row lands on Cancel. It asks every time, because the desktop counts no
