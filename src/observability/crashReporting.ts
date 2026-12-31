@@ -35,8 +35,8 @@ import { allowlistBreadcrumb, scrubEvent } from './scrubEvent';
  * every JS event before `beforeSend` - which is why scrubEvent applies the
  * allowlist to `event.breadcrumbs` as well. They carry no session content,
  * but do not read the block below as covering a NATIVE crash's breadcrumbs.
- * Since @sentry/react-native 8.28 each family has its own off switch in
- * `Sentry.init` (`enableAppLifecycleBreadcrumbs`,
+ * Since @sentry/react-native 8.28 each of those families has its own off
+ * switch in `Sentry.init` (`enableAppLifecycleBreadcrumbs`,
  * `enableSystemEventBreadcrumbs`, `enableNetworkEventBreadcrumbs` and two
  * more on Android, `enableAutoBreadcrumbTracking` and
  * `enableNetworkBreadcrumbs` on iOS). They are deliberately left at their
@@ -44,6 +44,10 @@ import { allowlistBreadcrumb, scrubEvent } from './scrubEvent';
  * .claude/rules/crash-reporting-scope.md and disclosed in
  * docs/privacy-policy.md, not a pending TODO. Reversing it is a privacy-policy
  * change that edits both documents, never a side effect of an upgrade.
+ * One family has NO switch here: `app.anr` (sentry-android 8.69.0, in this
+ * app from @sentry/react-native 8.41.0), the warning Android 17 and later
+ * sends when the app is about to be judged not responding. Only manifest
+ * meta-data turns it off. It is kept and disclosed like the rest.
  * A crash the OS catches also carries a
  * per-install identifier (`contexts.device.id`, promoted into `user.id`)
  * that `sendDefaultPii: false` does not stop and `scrubEvent` never sees;
@@ -52,15 +56,20 @@ import { allowlistBreadcrumb, scrubEvent } from './scrubEvent';
  * left at their native defaults (on) deliberately, because a hang and an
  * out-of-memory kill are the app breaking, which is what this reports.
  * `sendDefaultPii`, `attachScreenshot`, `attachViewHierarchy`,
- * `maxBreadcrumbs`, `ignoreErrors` and `enableAutoSessionTracking` DO reach
- * native (on Android, RNSentryStart.java reads each one out of the options,
- * read at 8.34.0). `ignoreErrors`
+ * `maxBreadcrumbs` and `enableAutoSessionTracking` DO reach native (on
+ * Android, RNSentryStart.java reads each one out of the options, read again
+ * at 8.41.0). `ignoreErrors`
  * is the one to read carefully: wrapper.js DOES list it in the destructure
  * that strips options, so it looks stripped, but the lines just above that
  * first translate it into `ignoreErrorsStr` / `ignoreErrorsRegex`, and those
- * survive. The effect reaches native; only the key name changes. One real
- * limit falls out of that translation - it keeps strings and RegExps only,
- * so a function predicate would filter in JS and not natively.
+ * survive. Whether native then USES them has changed: this comment said it
+ * did, but on Android nothing read either key at 8.37.0 or 8.39.0. Since
+ * 8.40.0 RNSentryIgnoreErrors.java does, and drops a matching native event, a
+ * crash included, before any `beforeSend`. Two limits fall out of the
+ * translation: a function predicate would filter in JS and not natively, and
+ * a RegExp arrives as its source alone, so its flags are lost and the `/i`
+ * patterns below match case-sensitively on native events. No native crash is
+ * expected to carry any of the three (inferred, not observed).
  *
  * See docs/security.md and .claude/rules/crash-reporting-scope.md.
  */

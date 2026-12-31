@@ -221,8 +221,8 @@ not of the native one. Say "JS breadcrumbs are allowlisted", not "breadcrumbs ar
 
 **It is now closable from `Sentry.init()`, and is deliberately kept open: a maintainer decision.**
 An earlier revision said closing it needed a config plugin and that iOS had no switch at all.
-Since @sentry/react-native 8.28 (in this app from 8.29, task #102) every family has an init option
-that reaches native: Android `enableAppLifecycleBreadcrumbs` (`app.lifecycle`),
+Since @sentry/react-native 8.28 (in this app from 8.29, task #102) each of the families above has an
+init option that reaches native: Android `enableAppLifecycleBreadcrumbs` (`app.lifecycle`),
 `enableSystemEventBreadcrumbs` (`device.event`), `enableNetworkEventBreadcrumbs`
 (`network.event`), `enableActivityLifecycleBreadcrumbs` and `enableAppComponentBreadcrumbs`; iOS
 `enableAutoBreadcrumbTracking` and `enableNetworkBreadcrumbs` (the latter a native breadcrumb per
@@ -234,6 +234,18 @@ lookup; the app has no location permission). Both are disclosed in `docs/privacy
 The line this does NOT move is session content: the scrubber, the breadcrumb allowlist and the
 handled-error door stay exactly as they are. Reversing either native decision is still a
 privacy-policy change that edits `docs/privacy-policy.md` and `docs/security.md` together.
+
+**One native family has no init option: `app.anr`** (sentry-android 8.69.0, in this app from
+@sentry/react-native 8.41.0, task #196). On Android 17 and later (API 37) the system warns an app
+while an ANR timeout is still running, and sentry-android records that warning by default. The
+breadcrumb carries `anr_type` (a fixed name), `anr_id`, `timeout_ms`, `consumed_ms` and, when the
+system gives one, its own `description`. For a broadcast that is `Intent.toString()`, which redacts
+the data URI and omits the extras' values. It rides native events; on a JS-captured event
+`scrubEvent`'s allowlist drops it. **Kept and disclosed, under the 2026-10-06 decision above.**
+`RNSentryStart.java` passes no option for it, so switching it off would take the manifest meta-data
+`io.sentry.breadcrumbs.anr-warnings` through a config plugin, and whether that is honoured under
+the React Native init was not checked. All of this is read from source at 8.69.1; no such
+breadcrumb has been observed.
 
 **A report must say where, doing what, and since when. Decided 2026-11-18, and what was
 considered and not adopted.** The maintainer's directive, extending the 2026-10-06 standard
@@ -325,12 +337,24 @@ different strengths of evidence, kept apart on purpose (see
   8.67.0 compares were not opened. That matters more than usual, because sentry-cocoa 9.36.1
   changed breadcrumb handling in exactly this area (a scope applied with more crumbs than
   `maxBreadcrumbs` now keeps the newest; read from its release notes only). No delivered event
-  has been read at 8.39.0 on either platform yet. When the Android readback is repeated, know that
-  getsentry/sentry-react-native#7209 reports a native crash on the Expo host handler's path (the
-  path this app's native crash row takes) can be lost because the handler rethrows without a
-  flush: relaunch once and record a missing or one-launch-late event before calling it a
-  failure. Its fix, #7212, is in no release yet (8.39.0 is the latest), and the handler is
-  unchanged since 8.37.0, so the move neither adds nor worsens that gap.
+  was read at 8.39.0 on either platform.
+- **At 8.41.0 (task #196; sentry-cocoa 9.38.0, sentry-android 8.69.1) both halves were re-read and
+  held.** React Native package, in the installed 8.41.0: `dist/js/sdk.js` still calls
+  `enableSyncToNative` on the global and isolation scopes only, and `RNSentryStart.java` still
+  passes `maxBreadcrumbs` and `enableNdkScopeSync`. sentry-cocoa, at the 9.38.0 tag, closing the
+  gap 8.39.0 left: `Options+Dictionary.swift` parses `maxBreadcrumbs`, the hang integration applies
+  the scope with it, and the watchdog restore reads the previous tags and trims its breadcrumbs to
+  it. The default integration list is unchanged (`crashReporting.test.ts` still passes). The
+  sentry-java 8.67.0 to 8.69.1 and sentry-cocoa 9.37.0 to 9.38.0 compares were too long for GitHub
+  to show whole, so only the files named here were read. **No delivered event has been read at
+  8.41.0 on either platform yet.**
+- **A native crash on the Expo host handler's path** (the path this app's native crash row takes)
+  could be lost up to 8.39.0, because the handler rethrew without waiting for the event to be
+  stored (getsentry/sentry-react-native#7209). 8.40.0 carries the fix, #7212: without
+  `expo-updates`, which this app does not install, the handler waits until the event is on disk and
+  reports it as `fatal`, where it was `error` (read in the installed
+  `SentryReactNativeHostHandler.java`). Until an Android readback at 8.40.0 or later shows it, keep
+  relaunching once and record a missing or one-launch-late event before calling it a failure.
 - **Observed on a delivered event** (2026-11-18; the crash reporting section of
   `docs/developer-guide.md` has the runs, the event times and the trails): a native crash on
   Android (the Java uncaught path) and on the iOS simulator each carried `screen`, `lens` and

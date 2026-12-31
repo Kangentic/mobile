@@ -369,6 +369,11 @@ privacy manifest declares all three. Source of truth for the wording is
   text, no byte figure and no session content. It collects no new data TYPE on either store, so
   both forms stand as submitted. It is not a new capture call either - a breadcrumb is scope
   data attached to an event that was already going to be sent.
+
+  The same answer, re-checked on 2026-12-30, for the `app.anr` breadcrumb that sentry-android
+  records by itself on Android 17 and later (task #196): the system's warning that the app was
+  about to be judged not responding, with its type, timings and the system's own description. It is
+  technical state riding a crash report, so no console change is needed on either store.
 - **Device or other IDs.** Collected: **yes**. sentry-android attaches a per-install identifier
   on its own (`contexts.device.id`) and, on a crash the operating system catches rather than the
   app's own code, additionally promotes it into `user.id` - the `user.id` half confirmed by
