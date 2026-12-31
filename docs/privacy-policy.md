@@ -1,6 +1,6 @@
 # Kangentic Privacy Policy
 
-Last updated: 2026-12-06
+Last updated: 2026-12-30
 
 Kangentic Mobile is a remote-control companion for agent sessions running in the desktop
 Kangentic app. This policy explains what the app accesses and why.
@@ -55,7 +55,10 @@ task you had open or anything shown on it:
   trail of technical state changes leading up to it: the app moving to the foreground or
   background, battery level and charging state, the screen turning on or off, and network
   conditions such as connection type, whether a VPN is active, signal strength, and approximate
-  data throughput. These describe the app's and device's technical state, never yours
+  data throughput. On Android 17 and later it can also include the system's warning that the app
+  was about to be judged not responding: what the app was slow to do, how long it had taken, and
+  the system's own short description. These describe the app's and device's technical state, never
+  yours
 - a note that the system warned the app it was running low on memory, and how many such warnings
   there had been since the app started. It is a count and nothing more. The app records this
   itself because the system can shut it down for using too much memory without producing a crash

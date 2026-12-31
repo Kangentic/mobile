@@ -344,7 +344,8 @@ its own board.
 - **Native vs JS, one-field discriminator.** A native-captured event carries `platform: java`
   and an unhandled mechanism (`UncaughtExceptionHandler` up to @sentry/react-native 7.11;
   `expoReactHost` on 8.29, observed 2026-10-06 on a crash-test `Sentry.nativeCrash()`; why it
-  changed was not traced), native auto-breadcrumbs (`app.lifecycle`,
+  changed was not traced; its level is `fatal` from 8.40.0, where it was `error`, read from
+  source), native auto-breadcrumbs (`app.lifecycle`,
   `device.event`, `network.event`), and a `user.id`. A JS-caught event has no `user`,
   `request`, `extra`, or `server_name` at all - `scrubEvent` strips them, and `beforeSend`
   never runs for a native-captured event in the first place. So: an event carrying `user` was

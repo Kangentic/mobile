@@ -760,10 +760,14 @@ configured, and `.claude/rules/crash-reporting-scope.md` is the rule that keeps 
   screen on/off), and `network.event`, which carries `action`, `network_type`, `vpn_active`,
   `signal_strength`, `download_bandwidth`, and `upload_bandwidth` - more detail than "coarse
   app-lifecycle timing" suggested before this was verified. None of it is session content.
-  Since @sentry/react-native 8.28 each of these families has an init option that reaches native
-  (`enableAppLifecycleBreadcrumbs`, `enableSystemEventBreadcrumbs`,
+  On Android 17 and later there is one more since @sentry/react-native 8.41.0, read from source and
+  not observed: `app.anr`, the system's warning that the app is about to be judged not responding,
+  with its type, id, timings and the system's own short description.
+  Since @sentry/react-native 8.28 each of the first three families has an init option that reaches
+  native (`enableAppLifecycleBreadcrumbs`, `enableSystemEventBreadcrumbs`,
   `enableNetworkEventBreadcrumbs` and two more on Android; `enableAutoBreadcrumbTracking` and
-  `enableNetworkBreadcrumbs` on iOS), so this is no longer a gap that needs a config plugin. They
+  `enableNetworkBreadcrumbs` on iOS), so switching those off no longer needs a config plugin.
+  `app.anr` has none: only manifest meta-data, through a config plugin, could switch it off. All
   are left on BY DECISION (the maintainer, 2026-10-06): a crash report must carry the context
   needed to fix the failure, and this trail is that context. The same decision keeps the
   approximate city-level location Sentry derives server-side from a report's IP address; the app
